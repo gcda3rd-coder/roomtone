@@ -10,6 +10,13 @@ if (APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "" FORCE)
 endif()
 
+# The effects need nothing else: ROOMTONE_FX_ONLY builds just them and their tests (quick)
+option(ROOMTONE_FX_ONLY "Build only the effects library and its tests" OFF)
+add_subdirectory(Effects)
+if (ROOMTONE_FX_ONLY)
+    return()
+endif()
+
 include(FetchContent)
 # JUCE: a local checkout (ROOMTONE_JUCE_DIR) or the pinned JUCE develop commit from GitHub
 set(ROOMTONE_JUCE_DIR "" CACHE PATH "Local JUCE checkout (optional)")
