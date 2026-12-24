@@ -8,3 +8,9 @@ licences is fine; selling a closed-source product needs commercial licences for 
 
 Build: `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build` (downloads JUCE and Tracktion Engine),
 then run `roomtone_engine_check` (renders a short song headless and checks the mix).
+
+## Support Roomtone
+
+Roomtone is free. If it helps your music, you can support its development at
+**[buymeacoffee.com/gcda3rd](https://buymeacoffee.com/gcda3rd)**. Donations are optional and never unlock
+anything: every feature stays free for everyone.

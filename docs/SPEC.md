@@ -10,6 +10,10 @@ No BandLab logos, artwork, sounds, loops, presets or code are copied; the layout
   with the owner's Apple ID (free: re-sign every 7 days; paid developer account: a year, or TestFlight / App Store).
 - No AUv3 / VST3 / AU plug-in builds of Roomtone itself (owner's decision, 2026-12-24).
 
+## Donationware
+- Free, with an optional "Support Roomtone" button (Help menu and About box) linking to
+  https://buymeacoffee.com/gcda3rd. Nothing is locked behind donations.
+
 ## Engine
 - Tracktion Engine 3.x (GPLv3 or commercial) on JUCE 9: tracks, clips, MIDI, plug-in hosting, automation, rendering,
   time-stretch, recording. Personal use under GPLv3 is fine; selling a closed-source product needs Tracktion and JUCE
