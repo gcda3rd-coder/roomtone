@@ -1,14 +1,14 @@
 # Roomtone Studio — specification (working name)
 
 A music-making studio laid out and working like BandLab's Studio, with its own look, name, sounds and code, plus
-improvements. Desktop (Windows, macOS) and iPad, with the effects also available as plug-ins (VST3 / AU / AUv3).
+improvements. A stand-alone app for Windows, macOS and iPad (no plug-in versions: the effects live inside the studio).
 No BandLab logos, artwork, sounds, loops, presets or code are copied; the layout and workflow are the model.
 
 ## Platforms
 - Desktop app: Windows x64, macOS (Apple silicon + Intel). Built on GitHub Actions (no MSVC / Apple SDK here).
-- iPad app (standalone) and AUv3 effects for other iPad hosts. Built unsigned on GitHub's macOS runners; installing
-  needs signing with the owner's Apple ID (free: re-sign every 7 days; paid developer account: permanent / TestFlight).
-- Effects suite as VST3 / AU / AUv3 plug-ins too.
+- iPad app (stand-alone, downloadable .ipa). Built unsigned on GitHub's macOS runners; installing needs signing
+  with the owner's Apple ID (free: re-sign every 7 days; paid developer account: a year, or TestFlight / App Store).
+- No AUv3 / VST3 / AU plug-in builds of Roomtone itself (owner's decision, 2026-12-24).
 
 ## Engine
 - Tracktion Engine 3.x (GPLv3 or commercial) on JUCE 9: tracks, clips, MIDI, plug-in hosting, automation, rendering,
@@ -80,10 +80,10 @@ shown per band, mid/side and stereo modes.
 
 ## Phases
 1. Spec, architecture, engine skeleton (Tracktion Engine builds; headless create/record/play/render test), CI.
-2. Effects suite with the 6-band visual display (shared DSP + plug-in builds VST3/AU/AUv3) and tests.
+2. Effects suite with the 6-band visual display (built into the studio) and tests.
 3. Studio UI: layout above, tracks, regions, editors, mixer, browser, transport, project files, undo.
 4. Instruments and content: Blenda engines, drum machine, sampler, looper, CC0 loop packs, FX presets.
 5. Vocal and AI tools: AutoPitch, Retune, mastering, Splitter, voice cleaner, audio-to-MIDI, song ideas, AutoMix.
-6. iPad build (standalone + AUv3 effects), touch layout.
+6. iPad build (stand-alone app, .ipa download), touch layout.
 7. Online: server, accounts, sync, collaboration, sharing, feed; distribution partner integration.
 8. Testing, optimisation, releases (one-click downloads from GitHub releases).
