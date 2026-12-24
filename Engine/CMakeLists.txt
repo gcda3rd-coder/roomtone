@@ -1,0 +1,23 @@
+# Studio engine library (wraps Tracktion Engine). JUCE "shared code" pattern: the JUCE and Tracktion modules are
+# compiled once into this static library; apps and plug-ins link it and inherit its include paths and definitions.
+add_library(roomtone_engine STATIC Source/Studio.cpp Source/Studio.h)
+target_compile_features(roomtone_engine PUBLIC cxx_std_20)
+target_include_directories(roomtone_engine PUBLIC Source)
+target_compile_definitions(roomtone_engine PUBLIC
+    JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_MODAL_LOOPS_PERMITTED=1
+    JUCE_STRICT_REFCOUNTEDPOINTER=1 TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1 TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1
+    TRACKTION_LOG_DEVICES=0 JUCE_STANDALONE_APPLICATION=1)
+target_link_libraries(roomtone_engine
+    PRIVATE tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph
+            juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils
+    PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
+target_compile_definitions(roomtone_engine INTERFACE $<TARGET_PROPERTY:roomtone_engine,COMPILE_DEFINITIONS>)
+target_include_directories(roomtone_engine INTERFACE $<TARGET_PROPERTY:roomtone_engine,INCLUDE_DIRECTORIES>)
+set_target_properties(roomtone_engine PROPERTIES POSITION_INDEPENDENT_CODE TRUE VISIBILITY_INLINES_HIDDEN TRUE
+                                                  C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(roomtone_engine PUBLIC atomic)
+endif()
+
+add_executable(roomtone_engine_check ../Tests/EngineCheck.cpp)
+target_link_libraries(roomtone_engine_check PRIVATE roomtone_engine)
