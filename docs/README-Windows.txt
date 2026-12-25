@@ -113,3 +113,15 @@ vocals and the other parts sit at usual levels, and spreads the other parts left
 Tracks are recognised by their names (drum, beat, bass, vocal, voice...) and vocal effects.
 It's a starting balance - adjust by ear. Undo puts the faders back. Fader and pan moves are
 now undoable too.
+
+AUDIO SETTINGS, ASIO and RECORDING
+----------------------------------
+Menu > Audio settings. At the top: what's open right now, a "Test sound" button and an input meter.
+  - Type: ASIO (audio interfaces - lowest delay), Windows Audio, or DirectSound.
+    With an interface (Focusrite, Behringer, PreSonus...) choose ASIO and its ASIO driver.
+  - No sound out: pick your speakers or interface under Output and press Test sound.
+  - Input meter not moving: pick the input device and tick its channels. On Windows also check
+    Settings > Privacy & security > Microphone > "Let desktop apps access your microphone" = On.
+  - Each audio track records from the input set in its right-click menu > Input.
+Roomtone must be run from the extracted folder (right-click the zip > Extract All), not from inside
+the zip, or the Sounds and Loops folders beside Roomtone.exe aren't found.

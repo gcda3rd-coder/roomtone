@@ -219,6 +219,15 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
         juce::PopupMenu m;
         m.addItem (1, "Rename");
         m.addItem (2, "Delete track");
+        if (! view.st.trackInfo (track).instrument)
+        {
+            juce::PopupMenu ins;
+            auto names = view.st.audioInputs();
+            for (int i = 0; i < (int) names.size(); ++i)
+                ins.addItem (100 + i, names[(size_t) i], true, view.st.trackInput (track) == i);
+            if (names.empty()) ins.addItem (99, "No audio inputs - see Menu > Audio settings", false);
+            m.addSubMenu ("Input", ins);
+        }
         juce::PopupMenu colours;
         const uint32_t pal[] = { 0xff8a7cf0, 0xff4fc3c9, 0xfff2a65a, 0xffe8607a, 0xff7cc96b, 0xff5a9cf2, 0xffd47ce0, 0xfff2d35a };
         for (int i = 0; i < 8; ++i)
@@ -227,6 +236,7 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
         m.showMenuAsync ({}, [this, pal = std::vector<uint32_t> (pal, pal + 8)] (int r) {
             if (r == 1) name.showEditor();
             else if (r == 2) { view.st.deleteTrack (track); view.selectedTrack = -1; }
+            else if (r >= 100) view.st.setTrackInput (track, r - 100);
             else if (r >= 10) view.st.setTrackColour (track, pal[(size_t) (r - 10)]);
             if (r && view.changed) view.changed();
         });
@@ -1560,7 +1570,9 @@ void StudioView::showSounds (std::function<void (std::string)> picked)
     if (all.empty())
     {
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "No sounds found",
-            "Roomtone's Blenda sounds weren't found next to the app (the Sounds folder).");
+            "Roomtone's Blenda sounds weren't found. They're in the \"Sounds\" folder that comes in the download, next to Roomtone.exe.\n\n"
+            "If you opened Roomtone straight from inside the zip, Windows runs only the .exe without its folders: right-click the zip > "
+            "Extract All..., then run Roomtone.exe from the extracted Roomtone folder. Keep Sounds and Loops beside it.");
         return;
     }
     juce::PopupMenu m;
@@ -1617,16 +1629,85 @@ void StudioView::exportMix()
     });
 }
 
+namespace {
+// Audio settings: the device chooser (driver type - ASIO, Windows Audio, DirectSound - devices, channels, rate,
+// buffer), what's open right now, a test beep and a live input meter, and help for the usual Windows problems.
+struct AudioSettings : juce::Component, juce::Timer
+{
+    explicit AudioSettings (Studio& s) : st (s), selector (s.audioDevices(), 0, 256, 0, 256, false, false, true, false)
+    {
+        addAndMakeVisible (selector);
+        summary.setFont (font (12.5f, true));
+        summary.setColour (juce::Label::textColourId, col::text);
+        addAndMakeVisible (summary);
+        test.onClick = [this] { st.playTestSound(); };
+        addAndMakeVisible (test);
+        help.setMultiLine (true);
+        help.setReadOnly (true);
+        help.setCaretVisible (false);
+        help.setColour (juce::TextEditor::backgroundColourId, col::panel2);
+        help.setColour (juce::TextEditor::textColourId, col::dim);
+        help.setFont (font (12));
+        help.setText ("No sound out? Pick your speakers or interface under Output, then press Test sound.\n"
+                      "Input meter not moving? Pick your microphone or interface under Input and tick its channels. On Windows also check "
+                      "Settings > Privacy & security > Microphone: \"Let desktop apps access your microphone\" must be On.\n"
+                      "Audio interface (Focusrite, Behringer, PreSonus...): choose ASIO as the type and your interface's ASIO driver for the "
+                      "lowest delay. Close other apps that use the interface in ASIO. A smaller buffer = less delay, a bigger one = fewer clicks.\n"
+                      "Each audio track records from the input chosen in its right-click menu (Input).");
+        addAndMakeVisible (help);
+        setSize (620, 640);
+        startTimerHz (20);
+    }
+    void timerCallback() override
+    {
+        summary.setText (st.audioDeviceSummary(), juce::dontSendNotification);
+        level = juce::jmax (st.inputLevel(), level * 0.85f);
+        repaint (meter);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (col::panel);
+        g.setColour (col::dim);
+        g.setFont (font (12));
+        g.drawText ("Input", meter.withWidth (50).translated (-56, 0), juce::Justification::centredRight);
+        g.setColour (col::bg);
+        g.fillRoundedRectangle (meter.toFloat(), 4);
+        const float db = level > 1e-6f ? 20 * std::log10 (level) : -100;
+        const float w = meter.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 60) / 60);
+        g.setColour (db > -3 ? col::mute : col::accent);
+        g.fillRoundedRectangle (meter.toFloat().withWidth (w), 4);
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (12);
+        summary.setBounds (r.removeFromTop (36));
+        auto row = r.removeFromTop (28);
+        test.setBounds (row.removeFromLeft (110));
+        row.removeFromLeft (70);
+        meter = row.reduced (0, 6);
+        r.removeFromTop (8);
+        help.setBounds (r.removeFromBottom (140));
+        r.removeFromBottom (8);
+        selector.setBounds (r);
+    }
+    Studio& st;
+    juce::AudioDeviceSelectorComponent selector;
+    juce::Label summary;
+    juce::TextButton test { "Test sound" };
+    juce::TextEditor help;
+    juce::Rectangle<int> meter;
+    float level = 0;
+};
+}
+
 void StudioView::audioSettings()
 {
-    auto* sel = new juce::AudioDeviceSelectorComponent (st.audioDevices(), 0, 2, 0, 2, true, false, true, false);
-    sel->setSize (520, 440);
     juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (sel);
+    o.content.setOwned (new AudioSettings (st));
     o.dialogTitle = "Audio settings";
     o.dialogBackgroundColour = col::panel;
     o.useNativeTitleBar = true;
-    o.resizable = false;
+    o.resizable = true;
     o.launchAsync();
 }
 

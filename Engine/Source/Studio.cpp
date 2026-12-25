@@ -49,6 +49,30 @@ struct Studio::Impl : private juce::ChangeListener
         auto& dm = engine.getDeviceManager();
         (void) dm.createVirtualMidiDevice (kKeyboardName);   // fails harmlessly once it exists (it is remembered)
         dm.rescanMidiDeviceList();                            // the list is rebuilt on the next message-loop tick
+        dm.addChangeListener (&deviceWatch);
+    }
+
+    mutable juce::AudioDeviceManager::LevelMeter::Ptr inputMeter;
+
+    // after the audio device changes (settings, unplugging), armed audio tracks are armed again on the new inputs
+    struct DeviceWatch : juce::ChangeListener
+    {
+        explicit DeviceWatch (Impl& o) : owner (o) {}
+        void changeListenerCallback (juce::ChangeBroadcaster*) override
+        {
+            juce::Timer::callAfterDelay (300, [this, alive = std::weak_ptr<int> (owner.alive)] { if (! alive.expired()) owner.rearm(); });
+        }
+        Impl& owner;
+    };
+    std::shared_ptr<int> alive = std::make_shared<int> (0);
+    DeviceWatch deviceWatch { *this };
+    void rearm()
+    {
+        if (! edit) return;
+        auto tracks = te::getAudioTracks (*edit);
+        for (int i = 0; i < tracks.size(); ++i)
+            if ((bool) tracks[i]->state.getProperty ("roomtoneArmed", false) && ! isInstrument (tracks[i]))
+                owner.setTrackArmed (i, true);
     }
 
     static constexpr const char* kKeyboardName = "Roomtone keyboard";
@@ -159,7 +183,7 @@ struct Studio::Impl : private juce::ChangeListener
         l.insertPlugin (p, 0, nullptr);   // first on the master
         return dynamic_cast<EqPlugin*> (p.get());
     }
-    ~Impl() override { close(); }
+    ~Impl() override { engine.getDeviceManager().removeChangeListener (&deviceWatch); alive.reset(); close(); }
 
     void close()
     {
@@ -604,9 +628,28 @@ bool Studio::setTrackArmed (int ti, bool armed)
         return false;
     impl->edit->getTransport().ensureContextAllocated();
     const auto wanted = impl->isInstrument (t) ? te::InputDevice::physicalMidiDevice : te::InputDevice::waveDevice;
+    t->state.setProperty ("roomtoneArmed", armed, nullptr);   // re-armed when the audio device changes
     bool any = false;
+    // an audio track records from its chosen input (or the first one); clear any other audio input first
+    te::InputDeviceInstance* chosen = nullptr;
+    if (wanted == te::InputDevice::waveDevice)
+    {
+        std::vector<te::InputDeviceInstance*> waves;
+        for (auto* in : impl->edit->getAllInputDevices())
+            if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice && in->getInputDevice().isEnabled()) waves.push_back (in);
+        const int want = (int) t->state.getProperty ("roomtoneInput", 0);
+        if (! waves.empty()) chosen = waves[(size_t) juce::jlimit (0, (int) waves.size() - 1, want)];
+        if (armed)
+            for (auto* in : waves)
+                if (in != chosen && in->isRecordingEnabled (t->itemID))
+                {
+                    in->setRecordingEnabled (t->itemID, false);
+                    (void) in->removeTarget (t->itemID, &impl->undo());
+                }
+    }
     for (auto* in : impl->edit->getAllInputDevices())
     {
+        if (armed && chosen && in != chosen) continue;
         const auto type = in->getInputDevice().getDeviceType();
         const bool midi = type == te::InputDevice::physicalMidiDevice || type == te::InputDevice::virtualMidiDevice;
         if (wanted == te::InputDevice::waveDevice ? type != te::InputDevice::waveDevice : ! midi)
@@ -629,6 +672,52 @@ bool Studio::setTrackArmed (int ti, bool armed)
         }
     }
     return armed ? any : true;
+}
+
+std::vector<std::string> Studio::audioInputs() const
+{
+    std::vector<std::string> out;
+    for (auto* in : impl->edit->getAllInputDevices())
+        if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice && in->getInputDevice().isEnabled())
+            out.push_back (in->getInputDevice().getName().toStdString());
+    return out;
+}
+
+int Studio::trackInput (int ti) const
+{
+    auto* t = impl->track (ti);
+    return t ? (int) t->state.getProperty ("roomtoneInput", 0) : 0;
+}
+
+void Studio::setTrackInput (int ti, int input)
+{
+    auto* t = impl->track (ti);
+    if (! t) return;
+    const bool wasArmed = trackInfo (ti).armed;
+    t->state.setProperty ("roomtoneInput", juce::jmax (0, input), nullptr);
+    if (wasArmed) setTrackArmed (ti, true);
+}
+
+float Studio::inputLevel() const
+{
+    if (! impl->inputMeter) impl->inputMeter = impl->engine.getDeviceManager().deviceManager.getInputLevelGetter();
+    return impl->inputMeter ? (float) impl->inputMeter->getCurrentLevel() : 0.0f;
+}
+
+void Studio::playTestSound() { impl->engine.getDeviceManager().deviceManager.playTestSound(); }
+
+std::string Studio::audioDeviceSummary() const
+{
+    auto& dm = impl->engine.getDeviceManager().deviceManager;
+    auto* d = dm.getCurrentAudioDevice();
+    if (! d) return "No audio device is open. Pick one below.";
+    auto setup = dm.getAudioDeviceSetup();
+    juce::String s = dm.getCurrentAudioDeviceType() + ": out " + (setup.outputDeviceName.isEmpty() ? "(none)" : setup.outputDeviceName)
+                   + ", in " + (setup.inputDeviceName.isEmpty() ? "(none)" : setup.inputDeviceName)
+                   + ", " + juce::String ((int) d->getCurrentSampleRate()) + " Hz, " + juce::String (d->getCurrentBufferSizeSamples()) + " samples ("
+                   + juce::String (1000.0 * d->getCurrentBufferSizeSamples() / juce::jmax (1.0, d->getCurrentSampleRate()), 1) + " ms)"
+                   + ", " + juce::String (d->getActiveInputChannels().countNumberOfSetBits()) + " input channels on";
+    return s.toStdString();
 }
 
 bool Studio::setLiveTrack (int ti)

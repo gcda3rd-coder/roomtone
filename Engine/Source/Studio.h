@@ -110,7 +110,14 @@ public:
     void setTrackPan (int track, float pan);   // -1..1
     void setTrackMute (int track, bool);
     void setTrackSolo (int track, bool);
-    bool setTrackArmed (int track, bool);      // audio track: the default audio input; instrument: MIDI inputs
+    bool setTrackArmed (int track, bool);      // audio track: its audio input (trackInput); instrument: MIDI inputs
+    // audio inputs of the current audio device ("Input 1 + 2" ...), and which one an audio track records from
+    std::vector<std::string> audioInputs() const;
+    int trackInput (int track) const;              // index into audioInputs(); 0 by default
+    void setTrackInput (int track, int input);      // re-arms the track on the new input if it was armed
+    float inputLevel() const;                        // 0..1, the audio device's input right now (for a meter)
+    void playTestSound();                            // a short beep on the outputs
+    std::string audioDeviceSummary() const;          // the device type, devices, rate and buffer in words
     // live playing: MIDI keyboards and Roomtone's own keyboard (computer keys / on-screen) play this instrument track
     bool setLiveTrack (int track);             // -1 = none
     int liveTrack() const;
