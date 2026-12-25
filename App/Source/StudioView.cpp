@@ -2,8 +2,10 @@
 #include "FxPanel.h"
 #include "PianoRoll.h"
 #include "KeysPanel.h"
+#include "DrumGrid.h"
 #include <cmath>
 #include <map>
+#include <set>
 
 namespace roomtone::ui {
 
@@ -885,7 +887,17 @@ StudioView::StudioView (Studio& s) : st (s)
     top.onAddTrack = [this] { showAddTrack(); };
     tracks.addTrackMenu = [this] { showAddTrack(); };
     view.openEq = [this] (int t) { showEq (t); };
-    view.openPianoRoll = [this] (uint64_t id) { showRoll (id); };
+    view.openPianoRoll = [this] (uint64_t id) {
+        for (int t = 0; t < st.numTracks(); ++t)
+            for (auto& r : st.regions (t))
+                if (r.id == id && view.isDrums && view.isDrums (t)) { showDrums (id); return; }
+        showRoll (id);
+    };
+    view.isDrums = [this] (int t) {
+        static std::set<std::string> kits;
+        if (kits.empty()) for (auto& s : Studio::sounds()) if (s.category == "Percussion") kits.insert (s.name);
+        return kits.count (st.trackSound (t)) > 0;
+    };
     view.chooseSound = [this] (std::function<void (std::string)> f) { showSounds (std::move (f)); };
     top.onToggleKeys = [this] { toggleKeys (top.keysButton.getToggleState()); };
     top.onToggleMixer = [this] {
@@ -954,6 +966,13 @@ void StudioView::refresh()
             for (auto& r : st.regions (t)) exists |= r.id == roll->region;
         if (exists) roll->refresh(); else { closePanels(); resized(); }
     }
+    if (drumPanel)
+    {
+        bool exists = false;
+        for (int t = 0; t < st.numTracks() && ! exists; ++t)
+            for (auto& r : st.regions (t)) exists |= r.id == drumPanel->region;
+        if (exists) drumPanel->refresh(); else { closePanels(); resized(); }
+    }
     top.update();
     ruler.repaint();
     updateScroll();
@@ -987,6 +1006,22 @@ void StudioView::closePanels()
 {
     if (eqPanel) { removeChildComponent (eqPanel.get()); eqPanel.reset(); }
     if (roll) { removeChildComponent (roll.get()); roll.reset(); }
+    if (drumPanel) { removeChildComponent (drumPanel.get()); drumPanel.reset(); }
+}
+
+void StudioView::showDrums (uint64_t id)
+{
+    closePanels();
+    for (int t = 0; t < st.numTracks(); ++t)   // hear the drums while editing
+        for (auto& r : st.regions (t)) if (r.id == id) { view.selectedTrack = t; st.setLiveTrack (t); }
+    drumPanel = std::make_unique<DrumPanel> (view, id);
+    drumPanel->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] {
+        if (sp) { sp->closePanels(); sp->resized(); } }); };
+    showMixer = false;
+    top.mixerButton.setToggleState (false, juce::dontSendNotification);
+    mixer.setVisible (false);
+    addAndMakeVisible (*drumPanel);
+    resized();
 }
 
 void StudioView::showEq (int t)
@@ -1066,6 +1101,8 @@ void StudioView::resized()
         eqPanel->setBounds (r.removeFromBottom (juce::jmin (400, r.getHeight() - 160)));
     else if (roll)
         roll->setBounds (r.removeFromBottom (juce::jmin (420, r.getHeight() / 2 + 60)));
+    else if (drumPanel)
+        drumPanel->setBounds (r.removeFromBottom (juce::jmin (12 * DrumSteps::rowH + 90, r.getHeight() - 140)));
     else if (showMixer)
         mixer.setBounds (r.removeFromBottom (300));
     hbar.setBounds (r.removeFromBottom (12).withTrimmedLeft (TracksArea::headerW));
@@ -1095,6 +1132,7 @@ void StudioView::timerCallback()
     }
     if (showMixer) mixer.meters();
     if (roll && st.isPlaying()) roll->tick();
+    if (drumPanel && st.isPlaying()) drumPanel->tick();
     static int n = 0;
     if (st.isRecording() && ++n % 15 == 0) tracks.update();   // recorded regions grow
 }
@@ -1145,6 +1183,7 @@ void StudioView::showAddTrack()
     m.addItem (1, "Voice / Audio  (record or import)");
     m.addItem (2, "Instrument  (choose a Blenda sound)");
     m.addItem (20, "Instrument with a starter chord part");
+    m.addItem (4, "Drums  (drum kit + step sequencer)");
     m.addItem (3, "Import audio file...");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (top.mixerButton), [this] (int r) {
         if (r == 1) view.selectedTrack = st.addAudioTrack ("Audio " + std::to_string (st.numTracks() + 1));
@@ -1159,6 +1198,20 @@ void StudioView::showAddTrack()
                 st.setLiveTrack (t);
                 refresh();
             });
+        }
+        if (r == 4)
+        {
+            std::string kit;
+            for (auto& s : Studio::sounds())
+                if (s.category == "Percussion" && (kit.empty() || s.name == "Tight Dry Kit")) kit = s.path;
+            if (kit.empty()) return;
+            int t = st.addInstrumentTrack ("Drums", kit);
+            const int per = st.timeSigNumerator();
+            const double at = std::floor (st.secondsToBeats (st.position()) / per) * per;
+            st.addMidiRegion (t, at, per * 4.0, DrumPanel::starterBeat (4, per));
+            view.selectedTrack = t;
+            for (auto& rg : st.regions (t)) showDrums (rg.id);
+            refresh();
         }
         if (r == 20)
         {

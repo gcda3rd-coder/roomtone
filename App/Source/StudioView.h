@@ -21,6 +21,7 @@ struct View
     std::function<void (int track)> openEq;
     std::function<void (uint64_t region)> openPianoRoll;
     std::function<void (std::function<void (std::string)>)> chooseSound;   // shows the sound browser
+    std::function<bool (int track)> isDrums;   // a drum-kit sound: its regions open in the step grid
 
     double xToTime (float x) const { return viewStart + x / pps; }
     float timeToX (double t) const { return (float) ((t - viewStart) * pps); }
@@ -174,6 +175,7 @@ private:
 class FxPanel;
 class PianoRoll;
 class KeysPanel;
+class DrumPanel;
 
 class StudioView : public juce::Component, private juce::Timer, public juce::KeyListener
 {
@@ -215,6 +217,8 @@ private:
     std::unique_ptr<FxPanel> eqPanel;   // the track's effects (EQ first)
     std::unique_ptr<PianoRoll> roll;
     std::unique_ptr<KeysPanel> keysPanel;
+    std::unique_ptr<DrumPanel> drumPanel;
+    void showDrums (uint64_t region);
     void toggleKeys (bool on);
     void showEq (int track);
     void showRoll (uint64_t region);

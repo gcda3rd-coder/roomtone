@@ -1,5 +1,5 @@
 # Roomtone Studio app (desktop). JUCE and Tracktion are compiled once into roomtone_engine; the app only adds its UI.
-add_executable(roomtone_app WIN32 MACOSX_BUNDLE Source/Main.cpp Source/StudioView.cpp Source/EqPanel.cpp Source/PianoRoll.cpp Source/KeysPanel.cpp Source/FxPanel.cpp)
+add_executable(roomtone_app WIN32 MACOSX_BUNDLE Source/Main.cpp Source/StudioView.cpp Source/EqPanel.cpp Source/PianoRoll.cpp Source/KeysPanel.cpp Source/FxPanel.cpp Source/DrumGrid.cpp)
 target_link_libraries(roomtone_app PRIVATE roomtone_engine roomtone_fx)
 target_compile_definitions(roomtone_app PRIVATE ROOMTONE_VERSION="${PROJECT_VERSION}" ROOMTONE_BLENDA_PRESETS="${ROOMTONE_BLENDA_PRESETS}")
 set_target_properties(roomtone_app PROPERTIES

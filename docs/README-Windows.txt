@@ -28,6 +28,9 @@ Getting started
 - Instruments: double-click an instrument region to open the piano roll (click to draw notes, drag to move,
   drag a note's right edge to change its length, right-click to delete; velocity lane below; grid and quantize).
   Double-click empty space on an instrument track for a new 1-bar region.
+- Drums: "+ Track" > Drums gives a drum kit with a starter beat and opens the step sequencer (click steps,
+  drag to paint, Shift for accents, Alt for soft hits; 8th, 16th, triplet or 32nd steps). Double-click a drum
+  region to edit it; change the kit with the sound button (Percussion).
 - Keys (top right): play the selected instrument with your computer keyboard (A W S E D F T G Y H U J K O L P ;
   with Z / X for octaves), the on-screen keys, or a MIDI keyboard. Arm the instrument track (R) and press Rec to
   record what you play.
