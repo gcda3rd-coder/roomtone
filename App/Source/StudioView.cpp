@@ -289,7 +289,18 @@ void Lane::paint (juce::Graphics& g)
         g.drawRoundedRectangle (box, 5, sel ? 2.0f : 1.0f);
         g.setColour (juce::Colours::black.withAlpha (0.8f * alpha));
         g.setFont (font (11.5f, true));
-        g.drawText (r.name, box.withHeight (16).reduced (6, 0).toNearestInt(), juce::Justification::centredLeft, true);
+        juce::String label (r.name);
+        if (std::abs (r.transpose) > 0.001f) label << "  " << (r.transpose > 0 ? "+" : "") << juce::String (r.transpose, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") << " st";
+        if (r.reversed) label << "  (reversed)";
+        if (std::abs (r.gainDb) > 0.05f) label << "  " << juce::String (r.gainDb, 1) << " dB";
+        g.drawText (label, box.withHeight (16).reduced (6, 0).toNearestInt(), juce::Justification::centredLeft, true);
+        if (r.fadeIn > 0 || r.fadeOut > 0)   // fade shapes
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.6f * alpha));
+            const float fi = (float) (r.fadeIn * view.pps), fo = (float) (r.fadeOut * view.pps);
+            if (fi > 1) g.drawLine (box.getX(), box.getBottom(), box.getX() + fi, box.getY() + 16, 1.2f);
+            if (fo > 1) g.drawLine (box.getRight() - fo, box.getY() + 16, box.getRight(), box.getBottom(), 1.2f);
+        }
 
         auto body = box.withTrimmedTop (18).reduced (2, 3);
         g.saveState();
@@ -472,6 +483,65 @@ void Lane::mouseDoubleClick (const juce::MouseEvent& e)
     }
 }
 
+namespace {
+    // the region's own settings, in a pop-up next to it
+    struct RegionSettings : juce::Component
+    {
+        RegionSettings (View& v, const Region& rg) : view (v), r (rg)
+        {
+            auto setup = [this] (juce::Slider& s, juce::Label& l, const char* name, double lo, double hi, double val, const char* suffix, double step) {
+                s.setSliderStyle (juce::Slider::LinearHorizontal);
+                s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 70, 20);
+                s.setRange (lo, hi, step);
+                s.setValue (val, juce::dontSendNotification);
+                s.setTextValueSuffix (suffix);
+                s.onDragStart = [this] { view.st.beginEdit(); };
+                l.setText (name, juce::dontSendNotification);
+                l.setFont (font (12));
+                addAndMakeVisible (s); addAndMakeVisible (l);
+            };
+            setup (gain, gainL, "Gain", -30, 12, r.gainDb, " dB", 0.1);
+            gain.onValueChange = [this] { view.st.setRegionGain (r.id, (float) gain.getValue()); changed(); };
+            setup (transpose, transL, r.midi ? "Transpose (notes)" : "Transpose", -24, 24, r.transpose, " st", r.midi ? 1.0 : 0.01);
+            transpose.onValueChange = [this] {
+                if (r.midi) { const float by = (float) transpose.getValue() - lastMidi; lastMidi = (float) transpose.getValue(); view.st.setRegionTranspose (r.id, by); }
+                else view.st.setRegionTranspose (r.id, (float) transpose.getValue());
+                changed();
+            };
+            if (! r.midi)
+            {
+                setup (fadeIn, inL, "Fade in", 0, juce::jmin (10.0, r.length), r.fadeIn, " s", 0.01);
+                setup (fadeOut, outL, "Fade out", 0, juce::jmin (10.0, r.length), r.fadeOut, " s", 0.01);
+                fadeIn.onValueChange = fadeOut.onValueChange = [this] { view.st.setRegionFades (r.id, fadeIn.getValue(), fadeOut.getValue()); changed(); };
+                reverse.setClickingTogglesState (true);
+                reverse.setToggleState (r.reversed, juce::dontSendNotification);
+                reverse.onClick = [this] { view.st.setRegionReversed (r.id, reverse.getToggleState()); changed(); };
+                addAndMakeVisible (reverse);
+            }
+            setSize (360, r.midi ? 80 : 190);
+        }
+        void changed() { if (view.changed) view.changed(); }
+        void resized() override
+        {
+            auto b = getLocalBounds().reduced (10);
+            for (auto [s, l] : { std::pair { &gain, &gainL }, std::pair { &transpose, &transL }, std::pair { &fadeIn, &inL }, std::pair { &fadeOut, &outL } })
+            {
+                if (! s->isVisible()) continue;
+                auto row = b.removeFromTop (30);
+                l->setBounds (row.removeFromLeft (120));
+                s->setBounds (row);
+            }
+            if (reverse.isVisible()) reverse.setBounds (b.removeFromTop (28).withWidth (100));
+        }
+        View& view;
+        Region r;
+        float lastMidi = 0;
+        juce::Slider gain, transpose, fadeIn, fadeOut;
+        juce::Label gainL, transL, inL, outL;
+        juce::TextButton reverse { "Reverse" };
+    };
+}
+
 void Lane::showRegionMenu (const Region& r)
 {
     juce::PopupMenu m;
@@ -482,6 +552,7 @@ void Lane::showRegionMenu (const Region& r)
     m.addSeparator();
     m.addItem (4, "Play from here");
     if (r.midi) m.addItem (5, "Edit notes (piano roll)");
+    m.addItem (6, "Region settings (gain, transpose" + juce::String (r.midi ? ")..." : ", fades, reverse)..."));
     const auto id = r.id; const auto start = r.start;
     m.showMenuAsync ({}, [this, id, start, ph] (int res) {
         bool ch = false;
@@ -490,6 +561,14 @@ void Lane::showRegionMenu (const Region& r)
         if (res == 3) { ch = view.st.deleteRegion (id); view.selected = 0; }
         if (res == 4) view.st.setPosition (start);
         if (res == 5 && view.openPianoRoll) view.openPianoRoll (id);
+        if (res == 6)
+            for (auto& rg : view.st.regions (track))
+                if (rg.id == id)
+                {
+                    const float x = view.timeToX (rg.start + rg.length * 0.5);
+                    juce::CallOutBox::launchAsynchronously (std::make_unique<RegionSettings> (view, rg),
+                                                            localAreaToGlobal (juce::Rectangle<int> ((int) x, 4, 1, getHeight() - 8)), nullptr);
+                }
         if (ch && view.changed) view.changed();
     });
 }

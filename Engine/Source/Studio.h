@@ -34,6 +34,9 @@ struct Region
     bool midi = false;
     std::string file;               // audio source file
     uint32_t colour = 0;            // 0 = use the track's colour
+    float gainDb = 0, transpose = 0;   // transpose: semitones (audio keeps its timing)
+    double fadeIn = 0, fadeOut = 0;    // seconds (audio)
+    bool reversed = false;             // audio
 };
 
 struct Level { float leftDb = -100, rightDb = -100; };
@@ -128,6 +131,10 @@ public:
     bool splitRegion (uint64_t region, double atSeconds);
     bool duplicateRegion (uint64_t region);   // puts a copy right after it
     bool deleteRegion (uint64_t region);
+    bool setRegionGain (uint64_t region, float db);
+    bool setRegionFades (uint64_t region, double fadeInSeconds, double fadeOutSeconds);   // audio
+    bool setRegionReversed (uint64_t region, bool);                                      // audio
+    bool setRegionTranspose (uint64_t region, float semitones);   // audio: pitch shift; MIDI: moves the notes
     double lengthSeconds() const;
     // peaks (0..1) of an audio file at `pointsPerSecond`, for drawing waveforms (cached)
     const std::vector<float>& peaks (const std::string& audioPath, int pointsPerSecond = 200);

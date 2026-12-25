@@ -10,7 +10,8 @@ Getting started
 - "+ Track" (top right) or "+ Add track": a Voice/Audio track, an Instrument (synth with a starter chord region),
   or import audio files. You can also drag audio files (wav, aiff, flac, ogg, mp3) from Explorer onto a track.
 - Drag a region to move it (also onto another track). Drag its left or right edge to trim it.
-  Right-click a region: split at the playhead, duplicate, delete.
+  Right-click a region: split at the playhead, duplicate, delete, or Region settings: gain, transpose (audio keeps
+  its timing), fade in/out and reverse.
 - Click the ruler's lower half (or an empty part of a track) to move the playhead. Drag in the ruler's upper half to
   set the loop; click there to switch looping on or off.
 - Recording: Menu > Audio settings to pick your audio interface, press R on a track to arm it, then Rec.

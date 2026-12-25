@@ -709,7 +709,16 @@ std::vector<Region> Studio::regions (int ti) const
         r.offset = pos.getOffset().inSeconds();
         r.midi = dynamic_cast<te::MidiClip*> (c) != nullptr;
         if (auto* w = dynamic_cast<te::WaveAudioClip*> (c))
+        {
             r.file = w->getOriginalFile().getFullPathName().toStdString();
+            r.gainDb = w->getGainDB();
+            r.fadeIn = w->getFadeIn().inSeconds();
+            r.fadeOut = w->getFadeOut().inSeconds();
+            r.reversed = w->getIsReversed();
+            r.transpose = w->getPitchChange();
+        }
+        else if (auto* m = dynamic_cast<te::MidiClip*> (c))
+            r.gainDb = m->getVolumeDb();
         out.push_back (r);
     }
     return out;
@@ -874,6 +883,61 @@ bool Studio::deleteRegion (uint64_t id)
     return true;
 }
 
+bool Studio::setRegionGain (uint64_t id, float db)
+{
+    auto* c = impl->clip (id);
+    beginEdit();
+    if (auto* w = dynamic_cast<te::WaveAudioClip*> (c)) { w->setGainDB (juce::jlimit (-60.0f, 24.0f, db)); return true; }
+    if (auto* m = dynamic_cast<te::MidiClip*> (c)) { m->setVolumeDb (juce::jlimit (-60.0f, 0.0f, db)); return true; }
+    return false;
+}
+
+bool Studio::setRegionFades (uint64_t id, double in, double out)
+{
+    auto* w = dynamic_cast<te::WaveAudioClip*> (impl->clip (id));
+    if (! w) return false;
+    const double len = w->getPosition().getLength().inSeconds();
+    in = juce::jlimit (0.0, len, in);
+    out = juce::jlimit (0.0, len - in, out);
+    beginEdit();
+    w->setFadeIn (te::TimeDuration::fromSeconds (in));
+    w->setFadeOut (te::TimeDuration::fromSeconds (out));
+    return true;
+}
+
+bool Studio::setRegionReversed (uint64_t id, bool r)
+{
+    auto* w = dynamic_cast<te::WaveAudioClip*> (impl->clip (id));
+    if (! w) return false;
+    beginEdit();
+    w->setIsReversed (r);
+    return true;
+}
+
+bool Studio::setRegionTranspose (uint64_t id, float semis)
+{
+    auto* c = impl->clip (id);
+    semis = juce::jlimit (-24.0f, 24.0f, std::round (semis * 100) / 100);
+    if (auto* w = dynamic_cast<te::WaveAudioClip*> (c))
+    {
+        beginEdit();
+        if (semis != 0 && w->getTimeStretchMode() == te::TimeStretcher::disabled)
+            w->setTimeStretchMode (te::TimeStretcher::signalsmithDefault);
+        w->setPitchChange (semis);
+        return true;
+    }
+    if (auto* m = dynamic_cast<te::MidiClip*> (c))   // MIDI: move every note by the (whole) change
+    {
+        const int by = (int) std::round (semis);
+        if (by == 0) return true;
+        beginEdit();
+        for (auto* n : m->getSequence().getNotes())
+            n->setNoteNumber (juce::jlimit (0, 127, n->getNoteNumber() + by), &impl->undo());
+        return true;
+    }
+    return false;
+}
+
 double Studio::lengthSeconds() const { return impl->edit->getLength().inSeconds(); }
 
 const std::vector<float>& Studio::peaks (const std::string& path, int pps)
@@ -954,6 +1018,20 @@ bool Studio::renderTo (const std::string& wav)
 {
     juce::File out (wav);
     out.deleteFile();
+    // reversed or transposed audio plays from a prepared copy, made in the background: wait for those first
+    // (the preparing needs the message loop, so keep it running while waiting; at most 2 minutes)
+    const auto until = juce::Time::getMillisecondCounter() + 120000u;
+    for (;;)
+    {
+        bool ready = true;
+        for (auto* t : te::getAudioTracks (*impl->edit))
+            for (auto* c : t->getClips())
+                if (auto* w = dynamic_cast<te::WaveAudioClip*> (c))
+                    if (! w->getPlaybackFile().isValid()) ready = false;
+        if (ready || juce::Time::getMillisecondCounter() > until) break;
+        if (auto* mm = juce::MessageManager::getInstanceWithoutCreating())
+            mm->runDispatchLoopUntil (50);
+    }
     // the song plus the longest effect tail (reverb, echoes), so the mix doesn't stop dead
     double tail = 0;
     for (auto* t : te::getAudioTracks (*impl->edit))

@@ -152,6 +152,54 @@ int main()
         CHECK (again.numTracks() == 2);
         CHECK (std::abs (again.tempo() - 120) < 1e-6);
     }
+    // ---- audio region settings: gain, fades, reverse, transpose (pitch moves, length doesn't)
+    {
+        roomtone::Studio st;
+        st.newProject (dir.getChildFile ("regionfx.roomtone").getFullPathName().toStdString());
+        int t = st.addAudioTrack ("Tone");
+        auto wav = writeSine (dir.getChildFile ("tone440b.wav"), 440, 2.0);
+        CHECK (st.addAudioRegion (t, wav.getFullPathName().toStdString(), 0.0));
+        auto id = st.regions (t)[0].id;
+        auto readMix = [&] (juce::AudioBuffer<float>& b, double& sr) {
+            auto out = dir.getChildFile ("regionfx.wav");
+            if (! st.renderTo (out.getFullPathName().toStdString())) return false;
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            if (! r) return false;
+            sr = r->sampleRate;
+            b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            return true;
+        };
+        juce::AudioBuffer<float> a, b; double sr = 44100;
+        CHECK (readMix (a, sr));
+        const float base = a.getRMSLevel (0, (int) (0.8 * sr), (int) (0.4 * sr));
+        CHECK (st.setRegionGain (id, -6));
+        CHECK (readMix (b, sr));
+        CHECK (std::abs (20 * std::log10 (b.getRMSLevel (0, (int) (0.8 * sr), (int) (0.4 * sr)) / base) + 6) < 0.2);
+        CHECK (st.setRegionGain (id, 0));
+        CHECK (st.setRegionFades (id, 0.5, 0.5));
+        CHECK (readMix (b, sr));
+        CHECK (b.getRMSLevel (0, 0, (int) (0.05 * sr)) < base * 0.2f);   // fades in from silence
+        CHECK (std::abs (st.regions (t)[0].fadeIn - 0.5) < 1e-6);
+        CHECK (st.setRegionFades (id, 0, 0));
+        CHECK (st.setRegionTranspose (id, 12));
+        CHECK (readMix (b, sr));
+        // zero crossings in 0.4 s: twice as many an octave up, and the region is still 2 s long
+        auto crossings = [&] (const juce::AudioBuffer<float>& buf) {
+            int n = 0; const int s0 = (int) (0.8 * sr), s1 = (int) (1.2 * sr);
+            for (int i = s0 + 1; i < s1; ++i) n += (buf.getSample (0, i - 1) < 0) != (buf.getSample (0, i) < 0);
+            return n;
+        };
+        const double ratio = (double) crossings (b) / juce::jmax (1, crossings (a));
+        std::printf ("  transpose +12: %.2f x the zero crossings (2.00 = an octave up)\n", ratio);
+        CHECK (std::abs (ratio - 2.0) < 0.08);
+        CHECK (std::abs (st.regions (t)[0].length - 2.0) < 1e-3);
+        CHECK (st.undo() && std::abs (st.regions (t)[0].transpose) < 1e-6);
+        CHECK (st.setRegionReversed (id, true) && st.regions (t)[0].reversed);
+        CHECK (readMix (b, sr) && b.getRMSLevel (0, (int) (0.8 * sr), (int) (0.4 * sr)) > base * 0.5f);
+    }
+
     // ---- piano-roll editing: add, change, remove, quantize; undo; a trimmed region keeps its notes in place
     {
         roomtone::Studio st;
