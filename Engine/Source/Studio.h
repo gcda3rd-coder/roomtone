@@ -1,14 +1,38 @@
 // Roomtone Studio engine: a thin, testable layer over Tracktion Engine. The app, the iPad build and tests use it.
+// Tracks are addressed by index (top to bottom); regions by a stable id within the song.
 #pragma once
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
-namespace juce { class File; }
-
 namespace roomtone {
 
 struct Note { int pitch; double startBeat; double lengthBeats; int velocity = 100; };
+
+struct TrackInfo
+{
+    std::string name;
+    uint32_t colour = 0xff8a7cf0;   // ARGB
+    bool instrument = false;
+    float volumeDb = 0, pan = 0;
+    bool mute = false, solo = false, armed = false;
+};
+
+struct Region
+{
+    uint64_t id = 0;
+    int track = 0;
+    std::string name;
+    double start = 0, length = 0;   // seconds on the timeline
+    double offset = 0;              // seconds into the source file (audio)
+    bool midi = false;
+    std::string file;               // audio source file
+    uint32_t colour = 0;            // 0 = use the track's colour
+};
+
+struct Level { float leftDb = -100, rightDb = -100; };
 
 class Studio
 {
@@ -16,26 +40,82 @@ public:
     Studio();                       // creates the engine (headless-safe; call from the message thread)
     ~Studio();
 
+    // songs
     void newProject (const std::string& editFilePath);
     bool openProject (const std::string& editFilePath);
     bool save();
+    bool saveAs (const std::string& editFilePath);
+    std::string projectPath() const;
+    bool hasChanges() const;
 
     void setTempo (double bpm);
     double tempo() const;
     void setKey (int rootPitchClass, bool minor);
+    int keyRoot() const;
+    bool keyMinor() const;
     void setTimeSignature (int numerator, int denominator);
+    int timeSigNumerator() const;
+    int timeSigDenominator() const;
+    double beatsToSeconds (double beats) const;
+    double secondsToBeats (double seconds) const;
 
+    // tracks
     int addAudioTrack (const std::string& name);                        // returns track index
     int addInstrumentTrack (const std::string& name);                   // built-in synth for now
-    bool addAudioRegion (int track, const std::string& wavPath, double startSeconds);
-    bool addMidiRegion (int track, double startBeat, double lengthBeats, const std::vector<Note>& notes);
+    void deleteTrack (int track);
+    int numTracks() const;
+    TrackInfo trackInfo (int track) const;
+    void setTrackName (int track, const std::string&);
+    void setTrackColour (int track, uint32_t argb);
     void setTrackVolumeDb (int track, float db);
     void setTrackPan (int track, float pan);   // -1..1
     void setTrackMute (int track, bool);
-    int numTracks() const;
+    void setTrackSolo (int track, bool);
+    bool setTrackArmed (int track, bool);      // record from the default audio input; false if there is none
+    Level trackLevel (int track);              // peak since the last call (meters)
+    Level masterLevel();
+    void setMasterVolumeDb (float db);
+    float masterVolumeDb() const;
+
+    // regions
+    bool addAudioRegion (int track, const std::string& audioPath, double startSeconds);   // wav/aiff/flac/ogg/mp3
+    bool addMidiRegion (int track, double startBeat, double lengthBeats, const std::vector<Note>& notes);
+    std::vector<Region> regions (int track) const;
+    std::vector<Note> regionNotes (uint64_t region) const;
+    bool moveRegion (uint64_t region, double newStartSeconds, int newTrack);
+    bool trimRegion (uint64_t region, double newStartSeconds, double newLengthSeconds);   // changes its edges
+    bool splitRegion (uint64_t region, double atSeconds);
+    bool duplicateRegion (uint64_t region);   // puts a copy right after it
+    bool deleteRegion (uint64_t region);
     double lengthSeconds() const;
+    // peaks (0..1) of an audio file at `pointsPerSecond`, for drawing waveforms (cached)
+    const std::vector<float>& peaks (const std::string& audioPath, int pointsPerSecond = 200);
+
+    // transport
+    void play();
+    void stop();
+    void record();
+    bool isPlaying() const;
+    bool isRecording() const;
+    double position() const;
+    void setPosition (double seconds);
+    void setLoop (bool on, double startSeconds, double endSeconds);
+    bool looping() const;
+    double loopStart() const;
+    double loopEnd() const;
+    void setMetronome (bool);
+    bool metronome() const;
+
+    // undo
+    bool undo();
+    bool redo();
+    bool canUndo() const;
+    bool canRedo() const;
+    void beginEdit();   // groups the following changes into one undo step (called by each change anyway)
 
     bool renderTo (const std::string& wavPath);   // offline mixdown of the whole song
+
+    std::function<void()> onChange;   // fires (on the message thread) after the song changes
 
 private:
     struct Impl;

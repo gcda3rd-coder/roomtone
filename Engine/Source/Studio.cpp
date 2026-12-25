@@ -1,85 +1,189 @@
 #include "Studio.h"
 #include <tracktion_engine/tracktion_engine.h>
+#include <map>
 
 namespace te = tracktion;
 using namespace std::literals;
 
 namespace roomtone {
 
-struct Studio::Impl
+namespace {
+    // track colours for new tracks (own palette)
+    constexpr uint32_t kPalette[] = { 0xff8a7cf0, 0xff4fc3c9, 0xfff2a65a, 0xffe8607a, 0xff7cc96b, 0xff5a9cf2,
+                                      0xffd47ce0, 0xfff2d35a };
+
+    struct Meter : te::LevelMeasurer::Client
+    {
+        explicit Meter (te::LevelMeasurer& m) : measurer (m) { measurer.addClient (*this); }
+        ~Meter() { measurer.removeClient (*this); }
+        Level read()
+        {
+            return { getAndClearAudioLevel (0).dB, getAndClearAudioLevel (1).dB };
+        }
+        te::LevelMeasurer& measurer;
+    };
+}
+
+struct Studio::Impl : private juce::ChangeListener
 {
+    Studio& owner;
     te::Engine engine { "Roomtone", nullptr, nullptr };
     std::unique_ptr<te::Edit> edit;
     juce::File file;
+    std::map<uint64_t, std::unique_ptr<Meter>> meters;   // by track id
+    std::unique_ptr<Meter> masterMeter;
+    te::LevelMeasurer* masterMeasurer = nullptr;
+    std::map<std::string, std::vector<float>> peakCache;
+    juce::AudioFormatManager formats;
+
+    explicit Impl (Studio& o) : owner (o) { formats.registerBasicFormats(); }
+    ~Impl() override { close(); }
+
+    void close()
+    {
+        meters.clear();
+        masterMeter.reset();
+        masterMeasurer = nullptr;
+        if (edit)
+        {
+            edit->getUndoManager().removeChangeListener (this);
+            edit->getTransport().stop (false, true);
+        }
+        edit.reset();
+    }
+
+    void opened()
+    {
+        edit->getUndoManager().addChangeListener (this);
+        edit->editFileRetriever = [this] { return file; };
+        edit->getUndoManager().clearUndoHistory();
+    }
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
+    {
+        if (owner.onChange)
+            owner.onChange();
+    }
+
+    juce::UndoManager& undo() { return edit->getUndoManager(); }
 
     te::AudioTrack* track (int i) const
     {
         auto tracks = te::getAudioTracks (*edit);
         return juce::isPositiveAndBelow (i, tracks.size()) ? tracks[i] : nullptr;
     }
+
+    int indexOf (te::Track* t) const { return te::getAudioTracks (*edit).indexOf (dynamic_cast<te::AudioTrack*> (t)); }
+
+    te::Clip* clip (uint64_t id) const
+    {
+        for (auto* t : te::getAudioTracks (*edit))
+            for (auto* c : t->getClips())
+                if (c->itemID.getRawID() == id)
+                    return c;
+        return nullptr;
+    }
+
+    te::TimePosition tp (double s) const { return te::TimePosition::fromSeconds (juce::jmax (0.0, s)); }
 };
 
-Studio::Studio() : impl (std::make_unique<Impl>()) {}
-Studio::~Studio()
-{
-    if (impl->edit)
-        impl->edit->getTransport().stop (false, true);
-    impl->edit.reset();
-}
+Studio::Studio() : impl (std::make_unique<Impl> (*this)) {}
+Studio::~Studio() = default;
+
+// ---------------------------------------------------------------- songs
 
 void Studio::newProject (const std::string& path)
 {
+    impl->close();
     impl->file = juce::File (path);
     impl->edit = te::createEmptyEdit (impl->engine, impl->file);
     for (auto* t : te::getAudioTracks (*impl->edit))   // a new song starts with no tracks; the user adds them
         impl->edit->deleteTrack (t);
+    impl->opened();
 }
 
 bool Studio::openProject (const std::string& path)
 {
-    impl->file = juce::File (path);
-    if (! impl->file.existsAsFile())
+    juce::File f (path);
+    if (! f.existsAsFile())
         return false;
-    impl->edit = te::loadEditFromFile (impl->engine, impl->file);
-    return impl->edit != nullptr;
+    auto e = te::loadEditFromFile (impl->engine, f);
+    if (! e)
+        return false;
+    impl->close();
+    impl->file = f;
+    impl->edit = std::move (e);
+    impl->opened();
+    return true;
 }
 
 bool Studio::save()
 {
     if (! impl->edit)
         return false;
-    te::EditFileOperations (*impl->edit).save (true, true, false);
+    te::EditFileOperations (*impl->edit).save (false, true, false);
     return impl->file.existsAsFile();
 }
 
-void Studio::setTempo (double bpm)
+bool Studio::saveAs (const std::string& path)
 {
-    impl->edit->tempoSequence.getTempos()[0]->setBpm (bpm);
+    if (! impl->edit)
+        return false;
+    impl->file = juce::File (path);
+    return save();
 }
 
-double Studio::tempo() const
+std::string Studio::projectPath() const { return impl->file.getFullPathName().toStdString(); }
+bool Studio::hasChanges() const { return impl->edit && impl->edit->hasChangedSinceSaved(); }
+
+void Studio::setTempo (double bpm)
 {
-    return impl->edit->tempoSequence.getTempos()[0]->getBpm();
+    beginEdit();
+    impl->edit->tempoSequence.getTempos()[0]->setBpm (juce::jlimit (20.0, 400.0, bpm));
 }
+
+double Studio::tempo() const { return impl->edit->tempoSequence.getTempos()[0]->getBpm(); }
 
 void Studio::setKey (int root, bool minor)
 {
+    beginEdit();
     auto& p = *impl->edit->pitchSequence.getPitch (0);
-    p.setPitch (60 + (root % 12));
+    p.setPitch (60 + (((root % 12) + 12) % 12));
     p.setScaleID (minor ? te::Scale::minor : te::Scale::major);
 }
 
+int Studio::keyRoot() const { return impl->edit->pitchSequence.getPitch (0)->getPitch() % 12; }
+bool Studio::keyMinor() const { return impl->edit->pitchSequence.getPitch (0)->getScale() == te::Scale::minor; }
+
 void Studio::setTimeSignature (int num, int den)
 {
+    beginEdit();
     impl->edit->tempoSequence.getTimeSigs()[0]->setStringTimeSig (juce::String (num) + "/" + juce::String (den));
 }
 
+int Studio::timeSigNumerator() const { return impl->edit->tempoSequence.getTimeSigs()[0]->numerator; }
+int Studio::timeSigDenominator() const { return impl->edit->tempoSequence.getTimeSigs()[0]->denominator; }
+
+double Studio::beatsToSeconds (double b) const
+{
+    return impl->edit->tempoSequence.toTime (te::BeatPosition::fromBeats (b)).inSeconds();
+}
+
+double Studio::secondsToBeats (double s) const
+{
+    return impl->edit->tempoSequence.toBeats (impl->tp (s)).inBeats();
+}
+
+// ---------------------------------------------------------------- tracks
+
 int Studio::addAudioTrack (const std::string& name)
 {
+    beginEdit();
     auto n = te::getAudioTracks (*impl->edit).size();
     impl->edit->ensureNumberOfAudioTracks (n + 1);
     auto* t = impl->track (n);
     t->setName (name);
+    t->setColour (juce::Colour (kPalette[n % (int) std::size (kPalette)]));
     return n;
 }
 
@@ -93,18 +197,153 @@ int Studio::addInstrumentTrack (const std::string& name)
     return i;
 }
 
-bool Studio::addAudioRegion (int ti, const std::string& wav, double start)
+void Studio::deleteTrack (int ti)
+{
+    if (auto* t = impl->track (ti))
+    {
+        beginEdit();
+        impl->meters.erase (t->itemID.getRawID());
+        impl->edit->deleteTrack (t);
+    }
+}
+
+int Studio::numTracks() const { return impl->edit ? te::getAudioTracks (*impl->edit).size() : 0; }
+
+TrackInfo Studio::trackInfo (int ti) const
+{
+    TrackInfo info;
+    auto* t = impl->track (ti);
+    if (! t)
+        return info;
+    info.name = t->getName().toStdString();
+    info.colour = t->getColour().getARGB();
+    if (info.colour == 0)
+        info.colour = kPalette[ti % (int) std::size (kPalette)];
+    info.instrument = t->pluginList.getPluginsOfType<te::FourOscPlugin>().size() > 0;
+    if (auto vp = t->getVolumePlugin())
+        info.volumeDb = vp->getVolumeDb(), info.pan = vp->getPan();
+    info.mute = t->isMuted (false);
+    info.solo = t->isSolo (false);
+    for (auto* in : impl->edit->getAllInputDevices())
+        if (in->isRecordingEnabled (t->itemID))
+            info.armed = true;
+    return info;
+}
+
+void Studio::setTrackName (int ti, const std::string& n)
+{
+    if (auto* t = impl->track (ti)) { beginEdit(); t->setName (n); }
+}
+
+void Studio::setTrackColour (int ti, uint32_t c)
+{
+    if (auto* t = impl->track (ti)) { beginEdit(); t->setColour (juce::Colour (c)); }
+}
+
+void Studio::setTrackVolumeDb (int ti, float db)
+{
+    if (auto* t = impl->track (ti))
+        if (auto vp = t->getVolumePlugin())
+            vp->setVolumeDb (juce::jlimit (-100.0f, 12.0f, db));
+}
+
+void Studio::setTrackPan (int ti, float pan)
+{
+    if (auto* t = impl->track (ti))
+        if (auto vp = t->getVolumePlugin())
+            vp->setPan (juce::jlimit (-1.0f, 1.0f, pan));
+}
+
+void Studio::setTrackMute (int ti, bool m)
+{
+    if (auto* t = impl->track (ti)) { beginEdit(); t->setMute (m); }
+}
+
+void Studio::setTrackSolo (int ti, bool s)
+{
+    if (auto* t = impl->track (ti)) { beginEdit(); t->setSolo (s); }
+}
+
+bool Studio::setTrackArmed (int ti, bool armed)
 {
     auto* t = impl->track (ti);
-    juce::File f (wav);
+    if (! t)
+        return false;
+    impl->edit->getTransport().ensureContextAllocated();
+    for (auto* in : impl->edit->getAllInputDevices())
+    {
+        if (in->getInputDevice().getDeviceType() != te::InputDevice::waveDevice)
+            continue;
+        if (armed)
+        {
+            auto r = in->setTarget (t->itemID, false, &impl->undo());
+            if (! r)
+                continue;
+            in->setRecordingEnabled (t->itemID, true);
+            return true;
+        }
+        if (in->isRecordingEnabled (t->itemID))
+        {
+            in->setRecordingEnabled (t->itemID, false);
+            (void) in->removeTarget (t->itemID, &impl->undo());
+        }
+    }
+    return ! armed;
+}
+
+Level Studio::trackLevel (int ti)
+{
+    auto* t = impl->track (ti);
+    if (! t)
+        return {};
+    auto* lm = t->getLevelMeterPlugin();
+    if (! lm)
+        return {};
+    auto& m = impl->meters[t->itemID.getRawID()];
+    if (! m || &m->measurer != &lm->measurer)
+        m = std::make_unique<Meter> (lm->measurer);
+    return m->read();
+}
+
+Level Studio::masterLevel()
+{
+    auto* ctx = impl->edit->getCurrentPlaybackContext();
+    if (! ctx)
+        return {};
+    if (impl->masterMeasurer != &ctx->masterLevels)
+    {
+        impl->masterMeter = std::make_unique<Meter> (ctx->masterLevels);
+        impl->masterMeasurer = &ctx->masterLevels;
+    }
+    return impl->masterMeter->read();
+}
+
+void Studio::setMasterVolumeDb (float db)
+{
+    if (auto vp = impl->edit->getMasterVolumePlugin())
+        vp->setVolumeDb (juce::jlimit (-100.0f, 12.0f, db));
+}
+
+float Studio::masterVolumeDb() const
+{
+    auto vp = impl->edit->getMasterVolumePlugin();
+    return vp ? vp->getVolumeDb() : 0.0f;
+}
+
+// ---------------------------------------------------------------- regions
+
+bool Studio::addAudioRegion (int ti, const std::string& path, double start)
+{
+    auto* t = impl->track (ti);
+    juce::File f (path);
     if (! t || ! f.existsAsFile())
         return false;
     te::AudioFile af (impl->engine, f);
     if (! af.isValid())
         return false;
+    beginEdit();
     auto clip = t->insertWaveClip (f.getFileNameWithoutExtension(), f,
-                                   { { te::TimePosition::fromSeconds (start),
-                                       te::TimePosition::fromSeconds (start + af.getLength()) }, {} }, false);
+                                   { { impl->tp (start), impl->tp (start + af.getLength()) }, {} }, false);
     return clip != nullptr;
 }
 
@@ -113,6 +352,7 @@ bool Studio::addMidiRegion (int ti, double startBeat, double lenBeats, const std
     auto* t = impl->track (ti);
     if (! t)
         return false;
+    beginEdit();
     auto& ts = impl->edit->tempoSequence;
     auto range = te::TimeRange (ts.toTime (te::BeatPosition::fromBeats (startBeat)),
                                 ts.toTime (te::BeatPosition::fromBeats (startBeat + lenBeats)));
@@ -122,33 +362,190 @@ bool Studio::addMidiRegion (int ti, double startBeat, double lenBeats, const std
     auto& seq = clip->getSequence();
     for (auto& n : notes)
         seq.addNote (n.pitch, te::BeatPosition::fromBeats (n.startBeat), te::BeatDuration::fromBeats (n.lengthBeats),
-                     n.velocity, 0, nullptr);
+                     n.velocity, 0, &impl->undo());
     return true;
 }
 
-void Studio::setTrackVolumeDb (int ti, float db)
+std::vector<Region> Studio::regions (int ti) const
 {
-    if (auto* t = impl->track (ti))
-        if (auto vp = t->getVolumePlugin())
-            vp->setVolumeDb (db);
+    std::vector<Region> out;
+    auto* t = impl->track (ti);
+    if (! t)
+        return out;
+    for (auto* c : t->getClips())
+    {
+        Region r;
+        r.id = c->itemID.getRawID();
+        r.track = ti;
+        r.name = c->getName().toStdString();
+        auto pos = c->getPosition();
+        r.start = pos.getStart().inSeconds();
+        r.length = pos.getLength().inSeconds();
+        r.offset = pos.getOffset().inSeconds();
+        r.midi = dynamic_cast<te::MidiClip*> (c) != nullptr;
+        if (auto* w = dynamic_cast<te::WaveAudioClip*> (c))
+            r.file = w->getOriginalFile().getFullPathName().toStdString();
+        out.push_back (r);
+    }
+    return out;
 }
 
-void Studio::setTrackPan (int ti, float pan)
+std::vector<Note> Studio::regionNotes (uint64_t id) const
 {
-    if (auto* t = impl->track (ti))
-        if (auto vp = t->getVolumePlugin())
-            vp->setPan (pan);
+    std::vector<Note> out;
+    if (auto* m = dynamic_cast<te::MidiClip*> (impl->clip (id)))
+        for (auto* n : m->getSequence().getNotes())
+            out.push_back ({ n->getNoteNumber(), n->getStartBeat().inBeats(), n->getLengthBeats().inBeats(),
+                             n->getVelocity() });
+    return out;
 }
 
-void Studio::setTrackMute (int ti, bool m)
+bool Studio::moveRegion (uint64_t id, double newStart, int newTrack)
 {
-    if (auto* t = impl->track (ti))
-        t->setMute (m);
+    auto* c = impl->clip (id);
+    if (! c)
+        return false;
+    beginEdit();
+    if (auto* dest = impl->track (newTrack); dest && dest != c->getTrack())
+        if (! c->moveTo (*dest))
+            return false;
+    c->setStart (impl->tp (newStart), false, true);
+    return true;
 }
 
-int Studio::numTracks() const { return te::getAudioTracks (*impl->edit).size(); }
+bool Studio::trimRegion (uint64_t id, double newStart, double newLength)
+{
+    auto* c = impl->clip (id);
+    if (! c || newLength <= 0.01)
+        return false;
+    beginEdit();
+    auto pos = c->getPosition();
+    auto shift = impl->tp (newStart) - pos.getStart();
+    auto offset = pos.getOffset() + shift;
+    if (offset < te::TimeDuration())   // can't start before the source does
+        return false;
+    c->setPosition ({ { impl->tp (newStart), te::TimeDuration::fromSeconds (newLength) }, offset });
+    return true;
+}
+
+bool Studio::splitRegion (uint64_t id, double at)
+{
+    auto* c = impl->clip (id);
+    if (! c)
+        return false;
+    auto pos = c->getPosition();
+    if (at <= pos.getStart().inSeconds() + 0.01 || at >= pos.getEnd().inSeconds() - 0.01)
+        return false;
+    auto* ct = dynamic_cast<te::ClipTrack*> (c->getTrack());
+    if (! ct)
+        return false;
+    beginEdit();
+    return ct->splitClip (*c, impl->tp (at)) != nullptr;
+}
+
+bool Studio::duplicateRegion (uint64_t id)
+{
+    auto* c = impl->clip (id);
+    if (! c)
+        return false;
+    auto* ct = dynamic_cast<te::ClipTrack*> (c->getTrack());
+    if (! ct)
+        return false;
+    beginEdit();
+    auto state = c->state.createCopy();
+    te::EditItemID::remapIDs (state, nullptr, *impl->edit);
+    auto copy = ct->insertClipWithState (state);
+    if (! copy)
+        return false;
+    copy->setStart (c->getPosition().getEnd(), false, true);
+    return true;
+}
+
+bool Studio::deleteRegion (uint64_t id)
+{
+    auto* c = impl->clip (id);
+    if (! c)
+        return false;
+    beginEdit();
+    c->removeFromParent();
+    return true;
+}
 
 double Studio::lengthSeconds() const { return impl->edit->getLength().inSeconds(); }
+
+const std::vector<float>& Studio::peaks (const std::string& path, int pps)
+{
+    auto key = path + "@" + std::to_string (pps);
+    auto it = impl->peakCache.find (key);
+    if (it != impl->peakCache.end())
+        return it->second;
+    auto& out = impl->peakCache[key];
+    std::unique_ptr<juce::AudioFormatReader> r (impl->formats.createReaderFor (juce::File (path)));
+    if (! r || r->sampleRate <= 0)
+        return out;
+    const int hop = juce::jmax (1, (int) (r->sampleRate / pps));
+    const auto total = r->lengthInSamples;
+    out.reserve ((size_t) (total / hop + 1));
+    juce::AudioBuffer<float> buf ((int) r->numChannels, hop * 256);
+    for (juce::int64 pos = 0; pos < total; pos += buf.getNumSamples())
+    {
+        const int n = (int) juce::jmin ((juce::int64) buf.getNumSamples(), total - pos);
+        r->read (&buf, 0, n, pos, true, true);
+        for (int i = 0; i < n; i += hop)
+        {
+            float m = 0;
+            for (int ch = 0; ch < buf.getNumChannels(); ++ch)
+                m = juce::jmax (m, buf.getMagnitude (ch, i, juce::jmin (hop, n - i)));
+            out.push_back (juce::jmin (1.0f, m));
+        }
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- transport
+
+void Studio::play()
+{
+    auto& tr = impl->edit->getTransport();
+    tr.ensureContextAllocated();
+    tr.play (false);
+}
+
+void Studio::stop() { impl->edit->getTransport().stop (false, false); }
+
+void Studio::record()
+{
+    auto& tr = impl->edit->getTransport();
+    tr.ensureContextAllocated();
+    tr.record (false);
+}
+
+bool Studio::isPlaying() const { return impl->edit && impl->edit->getTransport().isPlaying(); }
+bool Studio::isRecording() const { return impl->edit && impl->edit->getTransport().isRecording(); }
+double Studio::position() const { return impl->edit->getTransport().getPosition().inSeconds(); }
+void Studio::setPosition (double s) { impl->edit->getTransport().setPosition (impl->tp (s)); }
+
+void Studio::setLoop (bool on, double a, double b)
+{
+    auto& tr = impl->edit->getTransport();
+    if (b > a + 0.01)
+        tr.setLoopRange ({ impl->tp (a), impl->tp (b) });
+    tr.looping = on;
+}
+
+bool Studio::looping() const { return impl->edit->getTransport().looping; }
+double Studio::loopStart() const { return impl->edit->getTransport().getLoopRange().getStart().inSeconds(); }
+double Studio::loopEnd() const { return impl->edit->getTransport().getLoopRange().getEnd().inSeconds(); }
+void Studio::setMetronome (bool on) { impl->edit->clickTrackEnabled = on; }
+bool Studio::metronome() const { return impl->edit->clickTrackEnabled; }
+
+// ---------------------------------------------------------------- undo
+
+bool Studio::undo() { return impl->edit && impl->undo().undo(); }
+bool Studio::redo() { return impl->edit && impl->undo().redo(); }
+bool Studio::canUndo() const { return impl->edit && impl->edit->getUndoManager().canUndo(); }
+bool Studio::canRedo() const { return impl->edit && impl->edit->getUndoManager().canRedo(); }
+void Studio::beginEdit() { if (impl->edit) impl->undo().beginNewTransaction(); }
 
 bool Studio::renderTo (const std::string& wav)
 {

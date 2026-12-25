@@ -50,8 +50,8 @@ int main()
         st.setTrackPan (vox, 0.3f);
         CHECK (st.numTracks() == 2);
         CHECK (st.lengthSeconds() >= 3.9);
-        CHECK (st.save());
 
+        CHECK (st.save());
         auto out = dir.getChildFile ("mix.wav");
         CHECK (st.renderTo (out.getFullPathName().toStdString()));
         juce::AudioFormatManager fm;
@@ -75,6 +75,76 @@ int main()
             float l = b.getRMSLevel (0, (int) (1.2 * r->sampleRate), (int) (0.6 * r->sampleRate));
             float rr = b.getRMSLevel (1, (int) (1.2 * r->sampleRate), (int) (0.6 * r->sampleRate));
             CHECK (rr > l);
+        }
+        // ---- studio editing: regions, tracks, undo, transport settings
+        {
+            auto rs = st.regions (vox);
+            CHECK (rs.size() == 1);
+            CHECK (! rs.empty() && std::abs (rs[0].start - 1.0) < 1e-3 && std::abs (rs[0].length - 2.0) < 1e-3);
+            CHECK (! rs.empty() && ! rs[0].midi && rs[0].file == wav.getFullPathName().toStdString());
+            auto mr = st.regions (keys);
+            CHECK (mr.size() == 1 && mr[0].midi);
+            CHECK (! mr.empty() && st.regionNotes (mr[0].id).size() == 6);
+            const auto id = rs.empty() ? 0 : rs[0].id;
+
+            auto& pk = st.peaks (wav.getFullPathName().toStdString(), 100);
+            CHECK (pk.size() >= 199 && pk.size() <= 201);
+            CHECK (! pk.empty() && std::abs (pk[50] - 0.3f) < 0.02f);   // the 0.3 sine
+
+            CHECK (st.moveRegion (id, 2.5, vox));                       // move later on the same track
+            CHECK (std::abs (st.regions (vox)[0].start - 2.5) < 1e-3);
+            CHECK (st.splitRegion (id, 3.5));                           // 2.5..3.5 and 3.5..4.5
+            CHECK (st.regions (vox).size() == 2);
+            CHECK (! st.splitRegion (id, 0.2));                         // outside the region: refused
+            auto parts = st.regions (vox);
+            double total = 0;
+            for (auto& r : parts) total += r.length;
+            CHECK (std::abs (total - 2.0) < 1e-3);
+            CHECK (st.duplicateRegion (parts[0].id));
+            CHECK (st.regions (vox).size() == 3);
+            CHECK (st.deleteRegion (st.regions (vox).back().id));
+            CHECK (st.regions (vox).size() == 2);
+            CHECK (st.undo());                                          // the delete comes back
+            CHECK (st.regions (vox).size() == 3);
+            CHECK (st.redo());
+            CHECK (st.regions (vox).size() == 2);
+
+            int extra = st.addAudioTrack ("Take 2");
+            auto first = st.regions (vox)[0];
+            CHECK (st.moveRegion (first.id, 0.5, extra));               // move to another track
+            CHECK (st.regions (extra).size() == 1 && st.regions (vox).size() == 1);
+            CHECK (std::abs (st.regions (extra)[0].start - 0.5) < 1e-3);
+            auto moved = st.regions (extra)[0];
+            CHECK (st.trimRegion (moved.id, moved.start + 0.25, moved.length - 0.25));   // trim the front
+            CHECK (std::abs (st.regions (extra)[0].offset - (moved.offset + 0.25)) < 1e-3);
+            CHECK (! st.trimRegion (moved.id, moved.start - 5, 1));    // can't start before the recording
+
+            st.setTrackName (extra, "Backing");
+            st.setTrackSolo (extra, true);
+            auto info = st.trackInfo (extra);
+            CHECK (info.name == "Backing" && info.solo && ! info.instrument && info.colour != 0);
+            CHECK (st.trackInfo (keys).instrument);
+            st.deleteTrack (extra);
+            CHECK (st.numTracks() == 2);
+            CHECK (st.undo());
+            CHECK (st.numTracks() == 3);
+            st.deleteTrack (2);
+            // put the vocal back as it was for the mix below
+            while (! st.regions (vox).empty()) st.deleteRegion (st.regions (vox)[0].id);
+            CHECK (st.addAudioRegion (vox, wav.getFullPathName().toStdString(), 1.0));
+
+            st.setLoop (true, 1.0, 3.0);
+            CHECK (st.looping() && std::abs (st.loopStart() - 1.0) < 1e-6 && std::abs (st.loopEnd() - 3.0) < 1e-6);
+            st.setLoop (false, 0, 0);
+            st.setMetronome (true);
+            CHECK (st.metronome());
+            st.setMetronome (false);
+            st.setPosition (1.5);
+            CHECK (std::abs (st.position() - 1.5) < 1e-3);
+            st.setPosition (0);
+            CHECK (std::abs (st.beatsToSeconds (4) - 2.0) < 1e-6);     // 120 bpm
+            CHECK (st.keyRoot() == 9 && st.keyMinor());
+            CHECK (st.timeSigNumerator() == 4 && st.timeSigDenominator() == 4);
         }
         // reopen the saved project
         roomtone::Studio again;
