@@ -94,6 +94,13 @@ public:
     bool addLoop (int track, const LoopEntry&, double startSeconds);   // one region; drag its end to repeat it
     bool setTrackSound (int track, const std::string& soundPath);   // one undo step
     std::string trackSound (int track) const;                        // the sound's name ("" = not a Blenda track)
+    // the sampler: an instrument track that plays one audio file across the keys, or chopped into slices on the
+    // keys from C2 (36) up. mode 0 = across the keys, 1 = slices at the hits, 2 = 16 equal slices
+    int addSamplerTrack (const std::string& name, const std::string& audioPath, int mode);
+    bool setSamplerMode (int track, int mode);
+    bool setSamplerFile (int track, const std::string& audioPath);
+    struct SamplerInfo { std::string file; int mode = -1; double length = 0; std::vector<double> slices; };
+    SamplerInfo samplerInfo (int track) const;        // mode -1: not a sampler
     void deleteTrack (int track);
     int numTracks() const;
     TrackInfo trackInfo (int track) const;

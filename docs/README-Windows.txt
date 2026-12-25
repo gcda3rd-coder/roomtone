@@ -44,3 +44,15 @@ Keys: Space play/stop - Ctrl+Z / Ctrl+Y undo/redo - Ctrl+S save - S split - Dele
 L loop - R record - Home back to the start - Ctrl+mouse wheel zoom - Shift+mouse wheel scroll.
 
 Roomtone is free. If you'd like to support it: https://buymeacoffee.com/gcda3rd
+
+SAMPLER
+-------
+Turn any sound into an instrument.
+  - + Track > "Sampler", then choose an audio file (wav, aif, flac, ogg, mp3).
+  - Or right-click an audio region > "Make a sampler from this audio".
+Short sounds (under 1.5 s) play across the keys: C4 plays the sample as recorded.
+Longer sounds (a drum loop, a phrase) are cut at their hits, up to 16 slices, one per pad
+(C2 upward). Change the mode at the top of the sampler panel:
+  Play across the keys / Slices at the hits / 16 equal slices.
+Click the pads to hear them (higher on a pad = louder), play them from the computer keys or a
+MIDI keyboard, record, or draw notes in the piano roll. The track's sound button reopens the panel.

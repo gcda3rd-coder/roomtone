@@ -52,11 +52,29 @@ public:
     // message thread
     bool loadPresetFile (const std::string& path, juce::UndoManager*, std::string* error = nullptr);
     juce::String soundName() const { return state[nameId].toString(); }
+
+    // the sampler: Blenda's sample engine playing one audio file, across the keys (chromatic) or chopped into
+    // slices on the keys from C2 up (the drum pads)
+    enum SamplerMode { chromatic = 0, autoSlices = 1, equalSlices = 2 };
+    bool setSampler (const std::string& audioPath, int mode, juce::UndoManager*);
+    bool setSamplerMode (int mode, juce::UndoManager* um) { if (! isSampler()) return false; state.setProperty (modeId, mode, um); return true; }
+    bool isSampler() const { return state[fileId].toString().isNotEmpty(); }
+    juce::String samplerFile() const { return state[fileId].toString(); }
+    int samplerMode() const { return (int) state[modeId]; }
+    std::vector<double> sliceStarts() const { return slices; }   // seconds into the file
+    double samplerLength() const { return sampleSeconds; }
+    static constexpr int kFirstSliceNote = 36;
     float peak() const { return synth.outputPeak(); }
 
 private:
     void applyFromState();
-    static inline const juce::Identifier jsonId { "blendaPreset" }, nameId { "blendaName" };
+    static inline const juce::Identifier jsonId { "blendaPreset" }, nameId { "blendaName" },
+                                         fileId { "samplerFile" }, modeId { "samplerMode" };
+    void applySampler();
+    std::unique_ptr<blenda::engine::SampleBank> ownBank;   // the sampler's own sound (only this plug-in reads it)
+    std::vector<double> slices;
+    double sampleSeconds = 0;
+    juce::String appliedSampler;
     blenda::engine::Synth synth;
     std::atomic<bool> swapping { false }, prepared { false };
     std::vector<blenda::engine::MidiEvent> events;
@@ -68,6 +86,7 @@ private:
         void valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier& id) override
         {
             if (t == owner.state && id == jsonId) owner.applyFromState();   // undo/redo of a sound change
+            if (t == owner.state && (id == fileId || id == modeId)) owner.applySampler();
         }
         BlendaPlugin& owner;
     } watch { *this };

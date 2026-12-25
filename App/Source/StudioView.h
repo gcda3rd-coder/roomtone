@@ -23,6 +23,8 @@ struct View
     std::function<void (std::function<void (std::string)>)> chooseSound;   // shows the sound browser
     std::function<bool (int track)> isDrums;   // a drum-kit sound: its regions open in the step grid
     std::function<void (const LoopEntry&, int track, double at)> dropLoop;
+    std::function<void (int track)> openSampler;
+    std::function<void (const std::string& file, const std::string& name)> makeSampler;
 
     double xToTime (float x) const { return viewStart + x / pps; }
     float timeToX (double t) const { return (float) ((t - viewStart) * pps); }
@@ -183,6 +185,7 @@ class KeysPanel;
 class DrumPanel;
 
 class LoopBrowser;
+class SamplerPanel;
 
 class StudioView : public juce::Component, private juce::Timer, public juce::KeyListener, public juce::DragAndDropContainer
 {
@@ -226,6 +229,9 @@ private:
     std::unique_ptr<KeysPanel> keysPanel;
     std::unique_ptr<DrumPanel> drumPanel;
     std::unique_ptr<LoopBrowser> loopBrowser;
+    std::unique_ptr<SamplerPanel> samplerPanel;
+    void showSampler (int track);
+    void chooseSample (std::function<void (juce::File)> picked);
     void addLoopAt (const LoopEntry&, int track, double at);
     void showDrums (uint64_t region);
     void toggleKeys (bool on);

@@ -427,6 +427,49 @@ bool Studio::setTrackSound (int ti, const std::string& path)
     return b->loadPresetFile (path, &impl->undo());
 }
 
+int Studio::addSamplerTrack (const std::string& name, const std::string& path, int mode)
+{
+    if (! juce::File (path).existsAsFile()) return -1;
+    const int i = addAudioTrack (name);
+    auto* t = impl->track (i);
+    juce::ValueTree v (te::IDs::PLUGIN);
+    v.setProperty (te::IDs::type, BlendaPlugin::xmlTypeName, nullptr);
+    auto p = impl->edit->getPluginCache().createNewPlugin (v);
+    auto* b = dynamic_cast<BlendaPlugin*> (p.get());
+    if (! b) return i;
+    t->pluginList.insertPlugin (p, 0, nullptr);
+    b->setSampler (path, mode, nullptr);
+    return i;
+}
+
+bool Studio::setSamplerMode (int ti, int mode)
+{
+    auto* b = impl->blenda (impl->track (ti));
+    if (! b || ! b->isSampler()) return false;
+    beginEdit();
+    return b->setSamplerMode (juce::jlimit (0, 2, mode), &impl->undo());
+}
+
+bool Studio::setSamplerFile (int ti, const std::string& path)
+{
+    auto* b = impl->blenda (impl->track (ti));
+    if (! b || ! b->isSampler()) return false;
+    beginEdit();
+    return b->setSampler (path, b->samplerMode(), &impl->undo());
+}
+
+Studio::SamplerInfo Studio::samplerInfo (int ti) const
+{
+    SamplerInfo s;
+    auto* b = impl->blenda (impl->track (ti));
+    if (! b || ! b->isSampler()) return s;
+    s.file = b->samplerFile().toStdString();
+    s.mode = b->samplerMode();
+    s.length = b->samplerLength();
+    s.slices = b->sliceStarts();
+    return s;
+}
+
 std::string Studio::trackSound (int ti) const
 {
     auto* b = impl->blenda (impl->track (ti));

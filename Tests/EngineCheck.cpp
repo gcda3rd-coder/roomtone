@@ -475,6 +475,80 @@ int main()
         if (! haveLibrary) std::printf ("  (no sample library here: the piano check was skipped)\n");
     }
 
+    // ---- the sampler: slices at the hits, chromatic playing, saved with the song
+    {
+        auto hitsFile = dir.getChildFile ("hits.wav");
+        {
+            const double sr = 44100;
+            juce::AudioBuffer<float> b (2, (int) (2.0 * sr));
+            b.clear();
+            for (int h = 0; h < 4; ++h)
+                for (int i = 0; i < (int) (0.3 * sr); ++i)
+                {
+                    const float v = 0.6f * std::exp (-i / (0.05f * (float) sr)) * (float) std::sin (2 * juce::MathConstants<double>::pi * 220 * i / sr);
+                    b.setSample (0, (int) (h * 0.5 * sr) + i, v); b.setSample (1, (int) (h * 0.5 * sr) + i, v);
+                }
+            hitsFile.deleteFile();
+            juce::WavAudioFormat wavf;
+            std::unique_ptr<juce::AudioFormatWriter> w (wavf.createWriterFor (new juce::FileOutputStream (hitsFile), sr, 2, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        roomtone::Studio st;
+        auto song = dir.getChildFile ("sampler.roomtone");
+        st.newProject (song.getFullPathName().toStdString());
+        st.setTempo (120);
+        int t = st.addSamplerTrack ("Sampler", hitsFile.getFullPathName().toStdString(), 1);
+        CHECK (t >= 0 && st.trackInfo (t).instrument);
+        auto info = st.samplerInfo (t);
+        std::printf ("  sampler: %d slices at", (int) info.slices.size());
+        for (double x : info.slices) std::printf (" %.3f", x);
+        std::printf (" s\n");
+        CHECK (info.slices.size() == 4);
+        for (size_t i = 0; i < info.slices.size() && i < 4; ++i) CHECK (std::abs (info.slices[i] - 0.5 * (double) i) < 0.02);
+        auto render = [&] (juce::AudioBuffer<float>& b, double& sr) {
+            auto out = dir.getChildFile ("sampler_out.wav");
+            if (! st.renderTo (out.getFullPathName().toStdString())) return false;
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            if (! r) return false;
+            sr = r->sampleRate;
+            b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            return true;
+        };
+        CHECK (st.addMidiRegion (t, 0, 4, { { 37, 0, 1, 100 } }));   // pad 2 for half a second
+        juce::AudioBuffer<float> b; double sr = 44100;
+        CHECK (render (b, sr));
+        CHECK (b.getRMSLevel (0, 0, (int) (0.2 * sr)) > 0.02f);
+        // chromatic: C5 plays the recording an octave up (count rising zero crossings of the first hit)
+        CHECK (st.setSamplerMode (t, 0) && st.samplerInfo (t).mode == 0);
+        auto crossings = [&] () {
+            int n = 0;
+            for (int i = 1; i < (int) (0.1 * sr); ++i) n += b.getSample (0, i - 1) < 0 && b.getSample (0, i) >= 0;
+            return n;
+        };
+        st.deleteRegion (st.regions (t)[0].id);
+        CHECK (st.addMidiRegion (t, 0, 4, { { 60, 0, 1, 100 } }));
+        CHECK (render (b, sr));
+        const int at60 = crossings();
+        std::printf ("  sampler across the keys: C4 %d cycles in 0.1 s (22 in the recording)\n", at60);
+        const int at37 = at60 / 3;
+        st.deleteRegion (st.regions (t)[0].id);
+        CHECK (st.addMidiRegion (t, 0, 4, { { 72, 0, 1, 100 } }));
+        CHECK (render (b, sr));
+        const int at72 = crossings();
+        std::printf ("  sampler across the keys: C5 %d cycles in 0.1 s (the recording is 22 at C4)\n", at72);
+        CHECK (std::abs (at72 - 44) <= 2 && at37 < at72);
+        CHECK (st.save());
+        {
+            roomtone::Studio again;
+            CHECK (again.openProject (song.getFullPathName().toStdString()));
+            CHECK (again.samplerInfo (0).mode == 0 && again.samplerInfo (0).file == hitsFile.getFullPathName().toStdString());
+        }
+        CHECK (st.setSamplerMode (t, 2) && st.samplerInfo (t).slices.size() == 16);   // 16 equal slices
+        CHECK (st.undo() && st.samplerInfo (t).mode == 0);
+    }
+
     // ---- loops: follow the song's tempo and key; lengthening repeats them
     {
         CHECK (roomtone::Studio::setLoopsFolder (ROOMTONE_LOOPS));
