@@ -1,6 +1,7 @@
 #include "StudioView.h"
 #include "EqPanel.h"
 #include "PianoRoll.h"
+#include "KeysPanel.h"
 #include <cmath>
 
 namespace roomtone::ui {
@@ -697,9 +698,9 @@ void Mixer::resized()
 
 TopBar::TopBar (View& v) : view (v)
 {
-    for (auto* b : { &menu, &undo, &redo, &toStart, &play, &rec, &loop, &click, &snap, &add, &mixerButton })
+    for (auto* b : { &menu, &undo, &redo, &toStart, &play, &rec, &loop, &click, &snap, &add, &mixerButton, &keysButton })
         addAndMakeVisible (*b);
-    for (auto* b : { &loop, &click, &snap, &mixerButton })
+    for (auto* b : { &loop, &click, &snap, &mixerButton, &keysButton })
         b->setClickingTogglesState (true);
     rec.setColour (juce::TextButton::buttonOnColourId, col::record);
     play.setColour (juce::TextButton::buttonOnColourId, col::play.darker (0.2f));
@@ -720,6 +721,8 @@ TopBar::TopBar (View& v) : view (v)
     snap.onClick = [this] { view.snap = snap.getToggleState(); };
     add.onClick = [this] { if (onAddTrack) onAddTrack(); };
     mixerButton.onClick = [this] { if (onToggleMixer) onToggleMixer(); };
+    keysButton.onClick = [this] { if (onToggleKeys) onToggleKeys(); };
+    keysButton.setTooltip ("Play the selected instrument from the computer keyboard or the on-screen keys");
     undo.setTooltip ("Undo (Ctrl+Z)");
     redo.setTooltip ("Redo (Ctrl+Y)");
     play.setTooltip ("Play / stop (Space)");
@@ -823,6 +826,7 @@ void TopBar::resized()
     key.setBounds (r.removeFromLeft (112)); r.removeFromLeft (6);
     sig.setBounds (r.removeFromLeft (68));
     mixerButton.setBounds (r.removeFromRight (70)); r.removeFromRight (6);
+    keysButton.setBounds (r.removeFromRight (58)); r.removeFromRight (6);
     add.setBounds (r.removeFromRight (84)); r.removeFromRight (6);
     snap.setBounds (r.removeFromRight (58));
 }
@@ -867,6 +871,7 @@ StudioView::StudioView (Studio& s) : st (s)
     tracks.addTrackMenu = [this] { showAddTrack(); };
     view.openEq = [this] (int t) { showEq (t); };
     view.openPianoRoll = [this] (uint64_t id) { showRoll (id); };
+    top.onToggleKeys = [this] { toggleKeys (top.keysButton.getToggleState()); };
     top.onToggleMixer = [this] {
         closePanels();
         showMixer = top.mixerButton.getToggleState();
@@ -920,6 +925,12 @@ void StudioView::refresh()
     tracks.update();
     mixer.update();
     if (eqPanel) eqPanel->refresh();
+    // the selected instrument track is the one you play live
+    if (view.selectedTrack >= 0 && view.selectedTrack < st.numTracks() && st.trackInfo (view.selectedTrack).instrument
+        && st.liveTrack() != view.selectedTrack)
+        st.setLiveTrack (view.selectedTrack);
+    if (st.liveTrack() >= st.numTracks()) st.setLiveTrack (-1);
+    if (keysPanel) keysPanel->refresh();
     if (roll)
     {
         bool exists = false;
@@ -936,6 +947,24 @@ void StudioView::refresh()
                     juce::dontSendNotification);
     if (auto* w = findParentComponentOfClass<juce::DocumentWindow>())
         w->setName (name + (st.hasChanges() ? " *" : "") + " - Roomtone");
+}
+
+void StudioView::toggleKeys (bool on)
+{
+    if (keysPanel) { removeChildComponent (keysPanel.get()); keysPanel.reset(); }
+    if (on)
+    {
+        if (st.liveTrack() < 0)   // nothing chosen yet: the selected instrument, or the first one
+            for (int t : { view.selectedTrack, 0, 1, 2, 3, 4, 5, 6, 7 })
+                if (t >= 0 && t < st.numTracks() && st.trackInfo (t).instrument) { st.setLiveTrack (t); view.selectedTrack = t; break; }
+        keysPanel = std::make_unique<KeysPanel> (view);
+        keysPanel->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] {
+            if (sp) { sp->top.keysButton.setToggleState (false, juce::dontSendNotification); sp->toggleKeys (false); } }); };
+        addAndMakeVisible (*keysPanel);
+    }
+    top.keysButton.setToggleState (on, juce::dontSendNotification);
+    resized();
+    grabKeyboardFocus();
 }
 
 void StudioView::closePanels()
@@ -1015,6 +1044,8 @@ void StudioView::resized()
     auto r = getLocalBounds();
     top.setBounds (r.removeFromTop (54));
     status.setBounds (r.removeFromBottom (22).reduced (10, 0));
+    if (keysPanel)
+        keysPanel->setBounds (r.removeFromBottom (150));
     if (eqPanel)
         eqPanel->setBounds (r.removeFromBottom (330));
     else if (roll)
@@ -1057,6 +1088,7 @@ bool StudioView::keyPressed (const juce::KeyPress& k, juce::Component*)
     const auto cmd = k.getModifiers().isCommandDown();
     const int c = k.getKeyCode();
     if (c == juce::KeyPress::spaceKey) { st.isPlaying() ? st.stop() : st.play(); return true; }
+    if (keysPanel && keysPanel->keyPressed (k)) return true;   // computer keys play notes while Keys is open
     if (cmd && (c == 'Z' || c == 'z')) { k.getModifiers().isShiftDown() ? st.redo() : st.undo(); refresh(); return true; }
     if (cmd && (c == 'Y' || c == 'y')) { st.redo(); refresh(); return true; }
     if (cmd && (c == 'S' || c == 's')) { saveSong (k.getModifiers().isShiftDown()); return true; }
@@ -1081,6 +1113,12 @@ bool StudioView::keyPressed (const juce::KeyPress& k, juce::Component*)
     if (c == juce::KeyPress::homeKey) { st.setPosition (0); view.viewStart = 0; view.viewMoved(); return true; }
     if (c == '=' || c == '+') { zoomAround (1.25, st.position()); return true; }
     if (c == '-') { zoomAround (0.8, st.position()); return true; }
+    return false;
+}
+
+bool StudioView::keyStateChanged (bool, juce::Component*)
+{
+    if (keysPanel) { keysPanel->keysChanged(); return true; }
     return false;
 }
 

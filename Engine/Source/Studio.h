@@ -74,7 +74,12 @@ public:
     void setTrackPan (int track, float pan);   // -1..1
     void setTrackMute (int track, bool);
     void setTrackSolo (int track, bool);
-    bool setTrackArmed (int track, bool);      // record from the default audio input; false if there is none
+    bool setTrackArmed (int track, bool);      // audio track: the default audio input; instrument: MIDI inputs
+    // live playing: MIDI keyboards and Roomtone's own keyboard (computer keys / on-screen) play this instrument track
+    bool setLiveTrack (int track);             // -1 = none
+    int liveTrack() const;
+    void playNote (int pitch, int velocity);   // velocity 0 = note off
+    std::vector<std::string> midiInputs() const;
     Level trackLevel (int track);              // peak since the last call (meters)
     Level masterLevel();
     void setMasterVolumeDb (float db);

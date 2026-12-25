@@ -15,6 +15,16 @@ Getting started
   set the loop; click there to switch looping on or off.
 - Recording: Menu > Audio settings to pick your audio interface, press R on a track to arm it, then Rec.
 - Mixer (top right): faders, pan, mute/solo and meters for every track and the master.
+- EQ (button on each track): a 6-band EQ with the live spectrum behind it. Drag a numbered node to change its
+  frequency and gain (Shift for fine steps), mouse wheel on it for width (Q), double-click to switch it on/off,
+  Alt-click for 0 dB, or click empty space to switch on the nearest band there. Pick each band's shape
+  (bell, shelves, low/high cut 6-96 dB/oct, notch, band-pass, tilt), stereo/mid/side/left/right, and dynamic mode.
+- Instruments: double-click an instrument region to open the piano roll (click to draw notes, drag to move,
+  drag a note's right edge to change its length, right-click to delete; velocity lane below; grid and quantize).
+  Double-click empty space on an instrument track for a new 1-bar region.
+- Keys (top right): play the selected instrument with your computer keyboard (A W S E D F T G Y H U J K O L P ;
+  with Z / X for octaves), the on-screen keys, or a MIDI keyboard. Arm the instrument track (R) and press Rec to
+  record what you play.
 - Menu > Export mix (WAV).
 
 Keys: Space play/stop - Ctrl+Z / Ctrl+Y undo/redo - Ctrl+S save - S split - Delete delete - Ctrl+D duplicate -

@@ -41,7 +41,35 @@ struct Studio::Impl : private juce::ChangeListener
     {
         formats.registerBasicFormats();
         engine.getPluginManager().createBuiltInType<EqPlugin>();
+        auto& dm = engine.getDeviceManager();
+        (void) dm.createVirtualMidiDevice (kKeyboardName);   // fails harmlessly once it exists (it is remembered)
+        dm.rescanMidiDeviceList();                            // the list is rebuilt on the next message-loop tick
     }
+
+    static constexpr const char* kKeyboardName = "Roomtone keyboard";
+    int live = -1;
+    int routedInputs = -1;   // MIDI inputs when live play was routed (re-route when one is added)
+
+    int midiInputCount() const
+    {
+        int n = 0;
+        for (auto* in : edit->getAllInputDevices())
+        {
+            auto t = in->getInputDevice().getDeviceType();
+            n += t == te::InputDevice::physicalMidiDevice || t == te::InputDevice::virtualMidiDevice;
+        }
+        return n;
+    }
+
+    te::VirtualMidiInputDevice* keyboard() const
+    {
+        for (auto& d : engine.getDeviceManager().getMidiInDevices())
+            if (d->getName() == kKeyboardName)
+                return dynamic_cast<te::VirtualMidiInputDevice*> (d.get());
+        return nullptr;
+    }
+
+    bool isInstrument (te::AudioTrack* t) const { return t && t->pluginList.getPluginsOfType<te::FourOscPlugin>().size() > 0; }
 
     EqPlugin* eq (te::AudioTrack* t, bool create) const
     {
@@ -295,9 +323,13 @@ bool Studio::setTrackArmed (int ti, bool armed)
     if (! t)
         return false;
     impl->edit->getTransport().ensureContextAllocated();
+    const auto wanted = impl->isInstrument (t) ? te::InputDevice::physicalMidiDevice : te::InputDevice::waveDevice;
+    bool any = false;
     for (auto* in : impl->edit->getAllInputDevices())
     {
-        if (in->getInputDevice().getDeviceType() != te::InputDevice::waveDevice)
+        const auto type = in->getInputDevice().getDeviceType();
+        const bool midi = type == te::InputDevice::physicalMidiDevice || type == te::InputDevice::virtualMidiDevice;
+        if (wanted == te::InputDevice::waveDevice ? type != te::InputDevice::waveDevice : ! midi)
             continue;
         if (armed)
         {
@@ -305,15 +337,65 @@ bool Studio::setTrackArmed (int ti, bool armed)
             if (! r)
                 continue;
             in->setRecordingEnabled (t->itemID, true);
-            return true;
+            any = true;
+            if (wanted == te::InputDevice::waveDevice)
+                return true;   // one audio input per track
         }
-        if (in->isRecordingEnabled (t->itemID))
+        else if (in->isRecordingEnabled (t->itemID))
         {
             in->setRecordingEnabled (t->itemID, false);
-            (void) in->removeTarget (t->itemID, &impl->undo());
+            if (! midi || impl->live != ti)   // keep the live-play route
+                (void) in->removeTarget (t->itemID, &impl->undo());
         }
     }
-    return ! armed;
+    return armed ? any : true;
+}
+
+bool Studio::setLiveTrack (int ti)
+{
+    auto* t = impl->track (ti);
+    if (ti >= 0 && ! impl->isInstrument (t))
+        return false;
+    impl->edit->getTransport().ensureContextAllocated();
+    for (auto& d : impl->engine.getDeviceManager().getMidiInDevices())
+        d->setMonitorMode (te::InputDevice::MonitorMode::on);
+    for (auto* in : impl->edit->getAllInputDevices())
+    {
+        const auto type = in->getInputDevice().getDeviceType();
+        if (type != te::InputDevice::physicalMidiDevice && type != te::InputDevice::virtualMidiDevice)
+            continue;
+        for (auto id : in->getTargets())   // one instrument at a time, unless a track is armed to record
+            if (! in->isRecordingEnabled (id))
+                (void) in->removeTarget (id, nullptr);
+        if (t)
+            (void) in->setTarget (t->itemID, false, nullptr);
+    }
+    impl->live = t ? ti : -1;
+    impl->routedInputs = impl->midiInputCount();
+    return true;
+}
+
+int Studio::liveTrack() const { return impl->live; }
+
+void Studio::playNote (int pitch, int velocity)
+{
+    if (impl->live >= 0 && impl->midiInputCount() != impl->routedInputs)
+        setLiveTrack (impl->live);
+    if (auto* kb = impl->keyboard())
+    {
+        auto m = velocity > 0 ? juce::MidiMessage::noteOn (1, juce::jlimit (0, 127, pitch), (juce::uint8) juce::jlimit (1, 127, velocity))
+                              : juce::MidiMessage::noteOff (1, juce::jlimit (0, 127, pitch));
+        m.setTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001);
+        kb->handleIncomingMidiMessage (m, kb->getMPESourceID());
+    }
+}
+
+std::vector<std::string> Studio::midiInputs() const
+{
+    std::vector<std::string> out;
+    for (auto& d : impl->engine.getDeviceManager().getMidiInDevices())
+        out.push_back (d->getName().toStdString());
+    return out;
 }
 
 Level Studio::trackLevel (int ti)

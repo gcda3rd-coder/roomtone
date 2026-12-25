@@ -177,6 +177,17 @@ int main()
         CHECK (st.undo());
         CHECK (st.regionNotes (id).size() == 2);
         CHECK (st.addNote (12345, { 60, 0, 1 }) == -1);          // not a region
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // the device list updates on the next tick
+        bool haveKeyboard = false;
+        for (auto& n : st.midiInputs()) { haveKeyboard |= n == "Roomtone keyboard"; std::printf ("  MIDI input: %s\n", n.c_str()); }
+        CHECK (haveKeyboard);
+        int audio = st.addAudioTrack ("Mic");
+        CHECK (st.setLiveTrack (t) && st.liveTrack() == t);
+        CHECK (! st.setLiveTrack (audio));                       // only instruments play live
+        st.playNote (60, 100);
+        st.playNote (60, 0);
+        CHECK (st.setLiveTrack (-1) && st.liveTrack() == -1);
+        st.deleteTrack (audio);
         // trim the first beat off the region: a note at beat 2.1 is now at 1.1 from the region's start
         auto r = st.regions (t)[0];
         CHECK (st.trimRegion (id, r.start + st.beatsToSeconds (1), r.length - st.beatsToSeconds (1)));

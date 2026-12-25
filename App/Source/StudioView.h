@@ -159,8 +159,8 @@ public:
     void tick();   // transport display
     void paint (juce::Graphics&) override;
     void resized() override;
-    std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord;
-    juce::TextButton mixerButton { "Mixer" };
+    std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord, onToggleKeys;
+    juce::TextButton mixerButton { "Mixer" }, keysButton { "Keys" };
 private:
     View& view;
     juce::TextButton menu { juce::String::fromUTF8 ("\xe2\x98\xb0") }, undo { "Undo" }, redo { "Redo" },
@@ -172,6 +172,7 @@ private:
 
 class EqPanel;
 class PianoRoll;
+class KeysPanel;
 
 class StudioView : public juce::Component, private juce::Timer, public juce::KeyListener
 {
@@ -181,6 +182,7 @@ public:
     void resized() override;
     void paint (juce::Graphics&) override;
     bool keyPressed (const juce::KeyPress&, juce::Component*) override;
+    bool keyStateChanged (bool isKeyDown, juce::Component*) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void newSong();
     void openSong();
@@ -209,6 +211,8 @@ private:
     bool showMixer = false;
     std::unique_ptr<EqPanel> eqPanel;
     std::unique_ptr<PianoRoll> roll;
+    std::unique_ptr<KeysPanel> keysPanel;
+    void toggleKeys (bool on);
     void showEq (int track);
     void showRoll (uint64_t region);
     void closePanels();
