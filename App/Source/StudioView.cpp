@@ -3,6 +3,7 @@
 #include "PianoRoll.h"
 #include "KeysPanel.h"
 #include "DrumGrid.h"
+#include "LoopBrowser.h"
 #include <cmath>
 #include <map>
 #include <set>
@@ -315,8 +316,9 @@ void Lane::paint (juce::Graphics& g)
             const double offsetHere = r.offset + (start - r.start) * 0.0;   // same source offset while dragging
             for (int px = x0; px < x1; ++px)
             {
-                const double tt = offsetHere + (view.xToTime ((float) px) - start);
-                const int i0 = (int) (tt * pps), i1 = juce::jmax (i0 + 1, (int) ((tt + 1.0 / view.pps) * pps));
+                double tt = offsetHere + (view.xToTime ((float) px) - start) * r.rate;   // where in the source
+                if (r.loopLength > 0) tt = std::fmod (tt, r.loopLength);                // loops repeat
+                const int i0 = (int) (tt * pps), i1 = juce::jmax (i0 + 1, (int) ((tt + r.rate / view.pps) * pps));
                 float m = 0;
                 for (int i = juce::jmax (0, i0); i < juce::jmin ((int) pk.size(), i1); ++i)
                     m = juce::jmax (m, pk[(size_t) i]);
@@ -573,6 +575,25 @@ void Lane::showRegionMenu (const Region& r)
     });
 }
 
+bool Lane::isInterestedInDragSource (const SourceDetails& d) { return LoopBrowser::loopFor (d.description) != nullptr; }
+
+void Lane::itemDragMove (const SourceDetails& d)
+{
+    dropHover = true;
+    dropTime = view.snapTime (view.xToTime ((float) d.localPosition.x));
+    repaint();
+}
+
+void Lane::itemDragExit (const SourceDetails&) { dropHover = false; repaint(); }
+
+void Lane::itemDropped (const SourceDetails& d)
+{
+    dropHover = false;
+    repaint();
+    if (auto* l = LoopBrowser::loopFor (d.description))
+        if (view.dropLoop) view.dropLoop (*l, track, view.snapTime (view.xToTime ((float) d.localPosition.x)));
+}
+
 bool Lane::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (auto& f : files)
@@ -794,9 +815,9 @@ void Mixer::resized()
 
 TopBar::TopBar (View& v) : view (v)
 {
-    for (auto* b : { &menu, &undo, &redo, &toStart, &play, &rec, &loop, &click, &snap, &add, &mixerButton, &keysButton })
+    for (auto* b : { &menu, &undo, &redo, &toStart, &play, &rec, &loop, &click, &snap, &add, &mixerButton, &keysButton, &loopsButton })
         addAndMakeVisible (*b);
-    for (auto* b : { &loop, &click, &snap, &mixerButton, &keysButton })
+    for (auto* b : { &loop, &click, &snap, &mixerButton, &keysButton, &loopsButton })
         b->setClickingTogglesState (true);
     rec.setColour (juce::TextButton::buttonOnColourId, col::record);
     play.setColour (juce::TextButton::buttonOnColourId, col::play.darker (0.2f));
@@ -818,6 +839,8 @@ TopBar::TopBar (View& v) : view (v)
     add.onClick = [this] { if (onAddTrack) onAddTrack(); };
     mixerButton.onClick = [this] { if (onToggleMixer) onToggleMixer(); };
     keysButton.onClick = [this] { if (onToggleKeys) onToggleKeys(); };
+    loopsButton.onClick = [this] { if (onToggleLoops) onToggleLoops(); };
+    loopsButton.setTooltip ("Loops: drum grooves, bass lines, chords and arps that follow your song's tempo and key");
     keysButton.setTooltip ("Play the selected instrument from the computer keyboard or the on-screen keys");
     undo.setTooltip ("Undo (Ctrl+Z)");
     redo.setTooltip ("Redo (Ctrl+Y)");
@@ -911,18 +934,19 @@ void TopBar::resized()
     menu.setBounds (r.removeFromLeft (36));
     r.removeFromLeft (108);   // name
     undo.setBounds (r.removeFromLeft (56)); r.removeFromLeft (4);
-    redo.setBounds (r.removeFromLeft (56)); r.removeFromLeft (18);
-    toStart.setBounds (r.removeFromLeft (38)); r.removeFromLeft (4);
+    redo.setBounds (r.removeFromLeft (56)); r.removeFromLeft (12);
+    toStart.setBounds (r.removeFromLeft (34)); r.removeFromLeft (4);
     play.setBounds (r.removeFromLeft (64)); r.removeFromLeft (4);
     rec.setBounds (r.removeFromLeft (54)); r.removeFromLeft (4);
     loop.setBounds (r.removeFromLeft (54)); r.removeFromLeft (4);
-    click.setBounds (r.removeFromLeft (54)); r.removeFromLeft (14);
-    time.setBounds (r.removeFromLeft (190)); r.removeFromLeft (14);
-    tempo.setBounds (r.removeFromLeft (92)); r.removeFromLeft (6);
-    key.setBounds (r.removeFromLeft (112)); r.removeFromLeft (6);
+    click.setBounds (r.removeFromLeft (54)); r.removeFromLeft (10);
+    time.setBounds (r.removeFromLeft (158)); r.removeFromLeft (10);
+    tempo.setBounds (r.removeFromLeft (86)); r.removeFromLeft (6);
+    key.setBounds (r.removeFromLeft (104)); r.removeFromLeft (6);
     sig.setBounds (r.removeFromLeft (68));
     mixerButton.setBounds (r.removeFromRight (70)); r.removeFromRight (6);
     keysButton.setBounds (r.removeFromRight (58)); r.removeFromRight (6);
+    loopsButton.setBounds (r.removeFromRight (62)); r.removeFromRight (6);
     add.setBounds (r.removeFromRight (84)); r.removeFromRight (6);
     snap.setBounds (r.removeFromRight (58));
 }
@@ -979,6 +1003,17 @@ StudioView::StudioView (Studio& s) : st (s)
     };
     view.chooseSound = [this] (std::function<void (std::string)> f) { showSounds (std::move (f)); };
     top.onToggleKeys = [this] { toggleKeys (top.keysButton.getToggleState()); };
+    top.onToggleLoops = [this] {
+        if (loopBrowser) { removeChildComponent (loopBrowser.get()); loopBrowser.reset(); }
+        if (top.loopsButton.getToggleState())
+        {
+            loopBrowser = std::make_unique<LoopBrowser> (view);
+            loopBrowser->addAtPlayhead = [this] (const LoopEntry& l) { addLoopAt (l, -1, st.position()); };
+            addAndMakeVisible (*loopBrowser);
+        }
+        resized();
+    };
+    view.dropLoop = [this] (const LoopEntry& l, int t, double at) { addLoopAt (l, t, at); };
     top.onToggleMixer = [this] {
         closePanels();
         showMixer = top.mixerButton.getToggleState();
@@ -1081,6 +1116,27 @@ void StudioView::toggleKeys (bool on)
     grabKeyboardFocus();
 }
 
+void StudioView::addLoopAt (const LoopEntry& l, int t, double at)
+{
+    // audio tracks take loops; dropped on an instrument track (or nowhere), it gets its own new track
+    if (t < 0 || t >= st.numTracks() || st.trackInfo (t).instrument || ! st.regions (t).empty())
+    {
+        bool reuse = false;
+        if (t >= 0 && t < st.numTracks() && ! st.trackInfo (t).instrument)   // an audio track with room at that spot
+        {
+            reuse = true;
+            const double len = st.beatsToSeconds (st.secondsToBeats (at) + l.beats) - at;
+            for (auto& r : st.regions (t))
+                if (r.start < at + len - 1e-6 && r.start + r.length > at + 1e-6) reuse = false;
+        }
+        if (! reuse) t = st.addAudioTrack (l.category == "Drums" ? "Drum loop" : l.category == "Bass" ? "Bass loop" : "Loop");
+    }
+    if (! st.addLoop (t, l, at))
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't add the loop", juce::String (l.name));
+    view.selectedTrack = t;
+    refresh();
+}
+
 void StudioView::closePanels()
 {
     if (eqPanel) { removeChildComponent (eqPanel.get()); eqPanel.reset(); }
@@ -1174,6 +1230,8 @@ void StudioView::resized()
     auto r = getLocalBounds();
     top.setBounds (r.removeFromTop (54));
     status.setBounds (r.removeFromBottom (22).reduced (10, 0));
+    if (loopBrowser)
+        loopBrowser->setBounds (r.removeFromRight (310));
     if (keysPanel)
         keysPanel->setBounds (r.removeFromBottom (150));
     if (eqPanel)

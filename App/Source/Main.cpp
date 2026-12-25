@@ -55,6 +55,9 @@ public:
                         juce::File (ROOMTONE_BLENDA_PRESETS) })
             if (d.isDirectory() && Studio::setSoundsFolder (d.getFullPathName().toStdString()))
                 break;
+        for (auto d : { exeDir.getChildFile ("Loops"), exeDir.getParentDirectory().getChildFile ("Resources/Loops"), juce::File (ROOMTONE_LOOPS) })
+            if (Studio::setLoopsFolder (d.getFullPathName().toStdString()))
+                break;
         auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
         auto saved = settings().getValue ("blendaLibrary");
         for (auto d : { juce::File::createFileWithoutCheckingPath (saved), docs.getChildFile ("Blenda/Blenda/Blenda Library"),

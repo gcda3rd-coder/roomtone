@@ -93,6 +93,21 @@ struct Studio::Impl : private juce::ChangeListener
         return t->pluginList.size();
     }
 
+    // loops with a key move to the song's key, the shorter way round
+    void retuneLoops()
+    {
+        const int key = edit->pitchSequence.getPitch (0)->getPitch() % 12;
+        for (auto* t : te::getAudioTracks (*edit))
+            for (auto* c : t->getClips())
+                if (auto* w = dynamic_cast<te::WaveAudioClip*> (c))
+                    if (w->state.hasProperty ("roomtoneLoopRoot"))
+                    {
+                        int d = ((key - (int) w->state["roomtoneLoopRoot"]) % 12 + 12) % 12;
+                        if (d > 6) d -= 12;
+                        w->setPitchChange ((float) d);
+                    }
+    }
+
     bool isInstrument (te::AudioTrack* t) const
     {
         return t && (t->pluginList.getPluginsOfType<te::FourOscPlugin>().size() > 0 || blenda (t) != nullptr);
@@ -235,6 +250,7 @@ void Studio::setKey (int root, bool minor)
     auto& p = *impl->edit->pitchSequence.getPitch (0);
     p.setPitch (60 + (((root % 12) + 12) % 12));
     p.setScaleID (minor ? te::Scale::minor : te::Scale::major);
+    impl->retuneLoops();
 }
 
 int Studio::keyRoot() const { return impl->edit->pitchSequence.getPitch (0)->getPitch() % 12; }
@@ -299,6 +315,63 @@ std::vector<SoundInfo> Studio::sounds()
             out.push_back ({ f.getFileNameWithoutExtension().toStdString(), c.getFileName().toStdString(), f.getFullPathName().toStdString() });
     }
     return out;
+}
+
+namespace {
+    std::string& loopsDir() { static std::string d; return d; }
+}
+
+bool Studio::setLoopsFolder (const std::string& dir)
+{
+    if (! juce::File (dir).getChildFile ("loops.json").existsAsFile()) return false;
+    loopsDir() = dir;
+    return true;
+}
+
+std::vector<LoopEntry> Studio::loops()
+{
+    std::vector<LoopEntry> out;
+    if (loopsDir().empty()) return out;
+    juce::File d (loopsDir());
+    auto json = juce::JSON::parse (d.getChildFile ("loops.json"));
+    if (auto* arr = json.getArray())
+        for (auto& v : *arr)
+        {
+            LoopEntry e;
+            e.name = v["name"].toString().toStdString();
+            e.category = v["category"].toString().toStdString();
+            e.path = d.getChildFile (v["file"].toString()).getFullPathName().toStdString();
+            e.bpm = v["bpm"];
+            e.beats = v["beats"];
+            e.root = v["root"];
+            e.minor = v["minor"];
+            out.push_back (e);
+        }
+    return out;
+}
+
+bool Studio::addLoop (int ti, const LoopEntry& l, double start)
+{
+    auto* t = impl->track (ti);
+    juce::File f (l.path);
+    if (! t || ! f.existsAsFile() || l.bpm <= 0 || l.beats <= 0) return false;
+    beginEdit();
+    const double len = beatsToSeconds (secondsToBeats (start) + l.beats) - start;   // the loop's beats at the song's tempo
+    auto clip = t->insertWaveClip (juce::String (l.name), f, { { impl->tp (start), impl->tp (start + len) }, {} }, false);
+    if (! clip) return false;
+    auto& li = clip->getLoopInfo();
+    li.setBpm (l.bpm, clip->getAudioFile().getInfo());
+    li.setNumBeats (l.beats);
+    if (l.root >= 0) li.setRootNote (60 + l.root);
+    clip->setTimeStretchMode (te::TimeStretcher::signalsmithDefault);
+    clip->setAutoTempo (true);
+    clip->setLoopRangeBeats ({ te::BeatPosition(), te::BeatPosition::fromBeats (l.beats) });   // repeats when lengthened
+    if (l.root >= 0)   // follows the song's key: Roomtone sets the shift itself (nearest way, at most 6 semitones)
+    {
+        clip->state.setProperty ("roomtoneLoopRoot", l.root, nullptr);
+        impl->retuneLoops();
+    }
+    return true;
 }
 
 bool Studio::setSampleLibrary (const std::string& dir) { return BlendaLibrary::get().setFolder (dir); }
@@ -716,6 +789,16 @@ std::vector<Region> Studio::regions (int ti) const
             r.fadeOut = w->getFadeOut().inSeconds();
             r.reversed = w->getIsReversed();
             r.transpose = w->getPitchChange();
+            if (w->getAutoTempo() && w->getLoopInfo().getNumBeats() > 0)
+            {
+                auto info = w->getAudioFile().getInfo();
+                const double loopBpm = w->getLoopInfo().getBpm (info);
+                if (loopBpm > 0)
+                {
+                    r.rate = tempo() / loopBpm;
+                    r.loopLength = w->getLoopInfo().getNumBeats() * 60.0 / loopBpm;
+                }
+            }
         }
         else if (auto* m = dynamic_cast<te::MidiClip*> (c))
             r.gainDb = m->getVolumeDb();

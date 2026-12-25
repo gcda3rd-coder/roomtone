@@ -37,11 +37,21 @@ struct Region
     float gainDb = 0, transpose = 0;   // transpose: semitones (audio keeps its timing)
     double fadeIn = 0, fadeOut = 0;    // seconds (audio)
     bool reversed = false;             // audio
+    double rate = 1;                   // seconds of the source per second of the timeline (loops follow the tempo)
+    double loopLength = 0;             // a loop: its length in the source (seconds); it repeats; 0 = plays once
 };
 
 struct Level { float leftDb = -100, rightDb = -100; };
 
 struct SoundInfo { std::string name, category, path; };
+
+struct LoopEntry
+{
+    std::string name, category, path;
+    double bpm = 120, beats = 8;
+    int root = -1;        // key's pitch class (-1: drums, no key)
+    bool minor = false;
+};
 
 struct EffectInfo { std::string kind, name; bool bypassed = false; };
 
@@ -78,6 +88,10 @@ public:
     static std::vector<SoundInfo> sounds();
     static bool setSampleLibrary (const std::string& dir);   // Blenda's library: <dir>/<Category>/*.sfz
     static std::string sampleLibrary();
+    // loops: <folder>/loops.json lists them. A loop placed in a song follows its tempo, and (if it has a key) its key
+    static bool setLoopsFolder (const std::string& dir);
+    static std::vector<LoopEntry> loops();
+    bool addLoop (int track, const LoopEntry&, double startSeconds);   // one region; drag its end to repeat it
     bool setTrackSound (int track, const std::string& soundPath);   // one undo step
     std::string trackSound (int track) const;                        // the sound's name ("" = not a Blenda track)
     void deleteTrack (int track);

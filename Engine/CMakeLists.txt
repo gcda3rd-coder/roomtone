@@ -20,5 +20,9 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 add_executable(roomtone_engine_check ../Tests/EngineCheck.cpp)
-target_compile_definitions(roomtone_engine_check PRIVATE ROOMTONE_BLENDA_PRESETS="${ROOMTONE_BLENDA_PRESETS}")
+target_compile_definitions(roomtone_engine_check PRIVATE ROOMTONE_BLENDA_PRESETS="${ROOMTONE_BLENDA_PRESETS}" ROOMTONE_LOOPS="${CMAKE_SOURCE_DIR}/Loops")
 target_link_libraries(roomtone_engine_check PRIVATE roomtone_engine)
+
+# makes the loop library (run by hand; the loops are kept in the repository)
+add_executable(roomtone_make_loops EXCLUDE_FROM_ALL ../Tools/MakeLoops.cpp)
+target_link_libraries(roomtone_make_loops PRIVATE roomtone_engine)

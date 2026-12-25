@@ -1,0 +1,452 @@
+[
+  {
+    "file": "Drums/Rock Beat - Tight Dry Kit.flac",
+    "name": "Rock Beat - Tight Dry Kit",
+    "category": "Drums",
+    "bpm": 110.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Rock Beat - Big Room Kit.flac",
+    "name": "Rock Beat - Big Room Kit",
+    "category": "Drums",
+    "bpm": 110.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Rock Beat - Lo-Fi Kit.flac",
+    "name": "Rock Beat - Lo-Fi Kit",
+    "category": "Drums",
+    "bpm": 110.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Hip-Hop Beat - Tight Dry Kit.flac",
+    "name": "Hip-Hop Beat - Tight Dry Kit",
+    "category": "Drums",
+    "bpm": 90.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Hip-Hop Beat - Big Room Kit.flac",
+    "name": "Hip-Hop Beat - Big Room Kit",
+    "category": "Drums",
+    "bpm": 90.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Hip-Hop Beat - Lo-Fi Kit.flac",
+    "name": "Hip-Hop Beat - Lo-Fi Kit",
+    "category": "Drums",
+    "bpm": 90.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/House Beat - Tight Dry Kit.flac",
+    "name": "House Beat - Tight Dry Kit",
+    "category": "Drums",
+    "bpm": 124.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/House Beat - Big Room Kit.flac",
+    "name": "House Beat - Big Room Kit",
+    "category": "Drums",
+    "bpm": 124.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/House Beat - Lo-Fi Kit.flac",
+    "name": "House Beat - Lo-Fi Kit",
+    "category": "Drums",
+    "bpm": 124.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Trap Beat - Tight Dry Kit.flac",
+    "name": "Trap Beat - Tight Dry Kit",
+    "category": "Drums",
+    "bpm": 140.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Trap Beat - Big Room Kit.flac",
+    "name": "Trap Beat - Big Room Kit",
+    "category": "Drums",
+    "bpm": 140.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Trap Beat - Lo-Fi Kit.flac",
+    "name": "Trap Beat - Lo-Fi Kit",
+    "category": "Drums",
+    "bpm": 140.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Funk Beat - Tight Dry Kit.flac",
+    "name": "Funk Beat - Tight Dry Kit",
+    "category": "Drums",
+    "bpm": 100.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Funk Beat - Big Room Kit.flac",
+    "name": "Funk Beat - Big Room Kit",
+    "category": "Drums",
+    "bpm": 100.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Funk Beat - Lo-Fi Kit.flac",
+    "name": "Funk Beat - Lo-Fi Kit",
+    "category": "Drums",
+    "bpm": 100.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Half-Time Beat - Tight Dry Kit.flac",
+    "name": "Half-Time Beat - Tight Dry Kit",
+    "category": "Drums",
+    "bpm": 80.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Half-Time Beat - Big Room Kit.flac",
+    "name": "Half-Time Beat - Big Room Kit",
+    "category": "Drums",
+    "bpm": 80.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Half-Time Beat - Lo-Fi Kit.flac",
+    "name": "Half-Time Beat - Lo-Fi Kit",
+    "category": "Drums",
+    "bpm": 80.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Breakbeat - Tight Dry Kit.flac",
+    "name": "Breakbeat - Tight Dry Kit",
+    "category": "Drums",
+    "bpm": 96.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Breakbeat - Big Room Kit.flac",
+    "name": "Breakbeat - Big Room Kit",
+    "category": "Drums",
+    "bpm": 96.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Breakbeat - Lo-Fi Kit.flac",
+    "name": "Breakbeat - Lo-Fi Kit",
+    "category": "Drums",
+    "bpm": 96.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Disco Beat - Tight Dry Kit.flac",
+    "name": "Disco Beat - Tight Dry Kit",
+    "category": "Drums",
+    "bpm": 118.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Disco Beat - Big Room Kit.flac",
+    "name": "Disco Beat - Big Room Kit",
+    "category": "Drums",
+    "bpm": 118.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Drums/Disco Beat - Lo-Fi Kit.flac",
+    "name": "Disco Beat - Lo-Fi Kit",
+    "category": "Drums",
+    "bpm": 118.0,
+    "beats": 8.0,
+    "root": -1,
+    "minor": false
+  },
+  {
+    "file": "Bass/Root Pulse Bass - Analog Fat Bass.flac",
+    "name": "Root Pulse Bass - Analog Fat Bass",
+    "category": "Bass",
+    "bpm": 120.0,
+    "beats": 16.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Bass/Funk Bass - Analog Fat Bass.flac",
+    "name": "Funk Bass - Analog Fat Bass",
+    "category": "Bass",
+    "bpm": 100.0,
+    "beats": 8.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Bass/Octave Bass - Analog Fat Bass.flac",
+    "name": "Octave Bass - Analog Fat Bass",
+    "category": "Bass",
+    "bpm": 124.0,
+    "beats": 8.0,
+    "root": 0,
+    "minor": false
+  },
+  {
+    "file": "Bass/Root Pulse Bass - Finger Bass Warm.flac",
+    "name": "Root Pulse Bass - Finger Bass Warm",
+    "category": "Bass",
+    "bpm": 120.0,
+    "beats": 16.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Bass/Funk Bass - Finger Bass Warm.flac",
+    "name": "Funk Bass - Finger Bass Warm",
+    "category": "Bass",
+    "bpm": 100.0,
+    "beats": 8.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Bass/Octave Bass - Finger Bass Warm.flac",
+    "name": "Octave Bass - Finger Bass Warm",
+    "category": "Bass",
+    "bpm": 124.0,
+    "beats": 8.0,
+    "root": 0,
+    "minor": false
+  },
+  {
+    "file": "Bass/Root Pulse Bass - Acid Line.flac",
+    "name": "Root Pulse Bass - Acid Line",
+    "category": "Bass",
+    "bpm": 120.0,
+    "beats": 16.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Bass/Funk Bass - Acid Line.flac",
+    "name": "Funk Bass - Acid Line",
+    "category": "Bass",
+    "bpm": 100.0,
+    "beats": 8.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Bass/Octave Bass - Acid Line.flac",
+    "name": "Octave Bass - Acid Line",
+    "category": "Bass",
+    "bpm": 124.0,
+    "beats": 8.0,
+    "root": 0,
+    "minor": false
+  },
+  {
+    "file": "Chords/Minor Progression - Felt Piano.flac",
+    "name": "Minor Progression - Felt Piano",
+    "category": "Chords",
+    "bpm": 90.0,
+    "beats": 16.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Chords/Pop Progression - Felt Piano.flac",
+    "name": "Pop Progression - Felt Piano",
+    "category": "Chords",
+    "bpm": 110.0,
+    "beats": 16.0,
+    "root": 0,
+    "minor": false
+  },
+  {
+    "file": "Chords/Soul Sevenths - Felt Piano.flac",
+    "name": "Soul Sevenths - Felt Piano",
+    "category": "Chords",
+    "bpm": 84.0,
+    "beats": 16.0,
+    "root": 0,
+    "minor": false
+  },
+  {
+    "file": "Chords/Minor Progression - Analog Warmth.flac",
+    "name": "Minor Progression - Analog Warmth",
+    "category": "Chords",
+    "bpm": 90.0,
+    "beats": 16.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Chords/Pop Progression - Analog Warmth.flac",
+    "name": "Pop Progression - Analog Warmth",
+    "category": "Chords",
+    "bpm": 110.0,
+    "beats": 16.0,
+    "root": 0,
+    "minor": false
+  },
+  {
+    "file": "Chords/Minor Progression - Classic Rhodes.flac",
+    "name": "Minor Progression - Classic Rhodes",
+    "category": "Chords",
+    "bpm": 90.0,
+    "beats": 16.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Chords/Pop Progression - Classic Rhodes.flac",
+    "name": "Pop Progression - Classic Rhodes",
+    "category": "Chords",
+    "bpm": 110.0,
+    "beats": 16.0,
+    "root": 0,
+    "minor": false
+  },
+  {
+    "file": "Chords/Soul Sevenths - Classic Rhodes.flac",
+    "name": "Soul Sevenths - Classic Rhodes",
+    "category": "Chords",
+    "bpm": 84.0,
+    "beats": 16.0,
+    "root": 0,
+    "minor": false
+  },
+  {
+    "file": "Chords/Minor Progression - Full String Section.flac",
+    "name": "Minor Progression - Full String Section",
+    "category": "Chords",
+    "bpm": 90.0,
+    "beats": 16.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Chords/Pop Progression - Full String Section.flac",
+    "name": "Pop Progression - Full String Section",
+    "category": "Chords",
+    "bpm": 110.0,
+    "beats": 16.0,
+    "root": 0,
+    "minor": false
+  },
+  {
+    "file": "Arps & Melodies/Minor Arp 16ths - Analog Pluck.flac",
+    "name": "Minor Arp 16ths - Analog Pluck",
+    "category": "Arps & Melodies",
+    "bpm": 120.0,
+    "beats": 16.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Arps & Melodies/Pop Arp 8ths - Analog Pluck.flac",
+    "name": "Pop Arp 8ths - Analog Pluck",
+    "category": "Arps & Melodies",
+    "bpm": 110.0,
+    "beats": 16.0,
+    "root": 0,
+    "minor": false
+  },
+  {
+    "file": "Arps & Melodies/Minor Arp 16ths - Glass Pluck.flac",
+    "name": "Minor Arp 16ths - Glass Pluck",
+    "category": "Arps & Melodies",
+    "bpm": 120.0,
+    "beats": 16.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Arps & Melodies/Pop Arp 8ths - Glass Pluck.flac",
+    "name": "Pop Arp 8ths - Glass Pluck",
+    "category": "Arps & Melodies",
+    "bpm": 110.0,
+    "beats": 16.0,
+    "root": 0,
+    "minor": false
+  },
+  {
+    "file": "Arps & Melodies/Minor Arp 16ths - Bell EP.flac",
+    "name": "Minor Arp 16ths - Bell EP",
+    "category": "Arps & Melodies",
+    "bpm": 120.0,
+    "beats": 16.0,
+    "root": 9,
+    "minor": true
+  },
+  {
+    "file": "Arps & Melodies/Pop Arp 8ths - Bell EP.flac",
+    "name": "Pop Arp 8ths - Bell EP",
+    "category": "Arps & Melodies",
+    "bpm": 110.0,
+    "beats": 16.0,
+    "root": 0,
+    "minor": false
+  },
+  {
+    "file": "Arps & Melodies/Pentatonic Hook - Glass Pluck.flac",
+    "name": "Pentatonic Hook - Glass Pluck",
+    "category": "Arps & Melodies",
+    "bpm": 100.0,
+    "beats": 8.0,
+    "root": 9,
+    "minor": true
+  }
+]

@@ -475,6 +475,73 @@ int main()
         if (! haveLibrary) std::printf ("  (no sample library here: the piano check was skipped)\n");
     }
 
+    // ---- loops: follow the song's tempo and key; lengthening repeats them
+    {
+        CHECK (roomtone::Studio::setLoopsFolder (ROOMTONE_LOOPS));
+        auto all = roomtone::Studio::loops();
+        std::printf ("  loops: %d\n", (int) all.size());
+        CHECK (all.size() >= 40);
+        auto find = [&] (const char* n) { for (auto& l : all) if (l.name == n) return l; return roomtone::LoopEntry {}; };
+        auto render = [&] (roomtone::Studio& st, juce::AudioBuffer<float>& b, double& sr) {
+            auto out = dir.getChildFile ("loop_out.wav");
+            if (! st.renderTo (out.getFullPathName().toStdString())) return false;
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            if (! r) return false;
+            sr = r->sampleRate;
+            b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            return true;
+        };
+        {
+            roomtone::Studio st;
+            st.newProject (dir.getChildFile ("loops.roomtone").getFullPathName().toStdString());
+            st.setTempo (120);
+            auto drums = find ("Rock Beat - Tight Dry Kit");   // 110 bpm, 2 bars
+            CHECK (drums.bpm == 110);
+            int t = st.addAudioTrack ("Loop");
+            CHECK (st.addLoop (t, drums, 0));
+            auto r = st.regions (t)[0];
+            CHECK (std::abs (r.length - 4.0) < 1e-3);           // 2 bars at 120 bpm
+            CHECK (st.trimRegion (r.id, 0, 8.0));                // 4 bars: plays twice
+            juce::AudioBuffer<float> b; double sr = 44100;
+            CHECK (render (st, b, sr));
+            const float first = b.getRMSLevel (0, 0, (int) (4 * sr)), second = b.getRMSLevel (0, (int) (4 * sr), (int) (4 * sr));
+            std::printf ("  drum loop: first pass %.3f, repeat %.3f\n", first, second);
+            CHECK (first > 0.01f && std::abs (second / first - 1) < 0.15f);
+        }
+        auto bassAt = [&] (int key) -> double {
+            roomtone::Studio st;
+            st.newProject (dir.getChildFile ("loopkey.roomtone").getFullPathName().toStdString());
+            st.setTempo (120);
+            st.setKey (key, true);
+            int t = st.addAudioTrack ("Bass");
+            st.addLoop (t, find ("Root Pulse Bass - Analog Fat Bass"), 0);   // A minor, 120 bpm
+            juce::AudioBuffer<float> b; double sr = 44100;
+            render (st, b, sr);
+            // the first bar is one note (A in A minor): its period by autocorrelation (35-400 Hz)
+            const int s0 = (int) (0.3 * sr), n = (int) (0.12 * sr);
+            double best = -1; int bestLag = 0;
+            for (int lag = (int) (sr / 400); lag < (int) (sr / 35); ++lag)
+            {
+                double c = 0, e1 = 0, e2 = 0;
+                for (int i = 0; i < n; ++i)
+                {
+                    const double a = b.getSample (0, s0 + i), d = b.getSample (0, s0 + i + lag);
+                    c += a * d; e1 += a * a; e2 += d * d;
+                }
+                const double rr = c / std::sqrt (e1 * e2 + 1e-20);
+                if (rr > best) { best = rr; bestLag = lag; }
+            }
+            return bestLag > 0 ? sr / bestLag : 0.0;
+        };
+        const double inA = bassAt (9), inB = bassAt (11), inF = bassAt (5);
+        const double up = 1200 * std::log2 (inB / inA), down = 1200 * std::log2 (inF / inA);
+        std::printf ("  bass loop: A minor %.1f Hz; in B minor %+.0f cents (want +200), in F minor %+.0f cents (want -400)\n", inA, up, down);
+        CHECK (inA > 40);
+        CHECK (std::abs (up - 200) < 25 && std::abs (down + 400) < 25);
+    }
+
     std::printf ("%d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }

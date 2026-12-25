@@ -22,6 +22,7 @@ struct View
     std::function<void (uint64_t region)> openPianoRoll;
     std::function<void (std::function<void (std::string)>)> chooseSound;   // shows the sound browser
     std::function<bool (int track)> isDrums;   // a drum-kit sound: its regions open in the step grid
+    std::function<void (const LoopEntry&, int track, double at)> dropLoop;
 
     double xToTime (float x) const { return viewStart + x / pps; }
     float timeToX (double t) const { return (float) ((t - viewStart) * pps); }
@@ -60,7 +61,7 @@ private:
     TrackInfo info;
 };
 
-class Lane : public juce::Component, public juce::FileDragAndDropTarget
+class Lane : public juce::Component, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
 {
 public:
     Lane (View&, int track);
@@ -74,6 +75,10 @@ public:
     void fileDragMove (const juce::StringArray&, int, int) override;
     void fileDragExit (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int x, int y) override;
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
     int track;
     std::function<int (int yInParent)> trackAtY;   // which track a drag is over
     std::function<void (int track, double start, double length, bool on)> ghost;   // drag preview on other lanes
@@ -161,8 +166,8 @@ public:
     void tick();   // transport display
     void paint (juce::Graphics&) override;
     void resized() override;
-    std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord, onToggleKeys;
-    juce::TextButton mixerButton { "Mixer" }, keysButton { "Keys" };
+    std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord, onToggleKeys, onToggleLoops;
+    juce::TextButton mixerButton { "Mixer" }, keysButton { "Keys" }, loopsButton { "Loops" };
 private:
     View& view;
     juce::TextButton menu { juce::String::fromUTF8 ("\xe2\x98\xb0") }, undo { "Undo" }, redo { "Redo" },
@@ -177,7 +182,9 @@ class PianoRoll;
 class KeysPanel;
 class DrumPanel;
 
-class StudioView : public juce::Component, private juce::Timer, public juce::KeyListener
+class LoopBrowser;
+
+class StudioView : public juce::Component, private juce::Timer, public juce::KeyListener, public juce::DragAndDropContainer
 {
 public:
     explicit StudioView (Studio&);
@@ -218,6 +225,8 @@ private:
     std::unique_ptr<PianoRoll> roll;
     std::unique_ptr<KeysPanel> keysPanel;
     std::unique_ptr<DrumPanel> drumPanel;
+    std::unique_ptr<LoopBrowser> loopBrowser;
+    void addLoopAt (const LoopEntry&, int track, double at);
     void showDrums (uint64_t region);
     void toggleKeys (bool on);
     void showEq (int track);
