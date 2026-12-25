@@ -1,6 +1,6 @@
 # Roomtone Studio (working name) - see docs/SPEC.md
 cmake_minimum_required(VERSION 3.22)
-project(Roomtone VERSION 0.1.0 LANGUAGES C CXX)
+project(Roomtone VERSION 0.2.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if (MSVC)
@@ -38,3 +38,4 @@ endif()
 add_subdirectory(${ROOMTONE_TE_DIR}/modules tracktion)
 
 add_subdirectory(Engine)
+add_subdirectory(App)

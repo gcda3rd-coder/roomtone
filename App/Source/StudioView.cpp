@@ -1,0 +1,1175 @@
+#include "StudioView.h"
+#include <cmath>
+
+namespace roomtone::ui {
+
+static const char* kNoteNames[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+static const char* kSupportUrl = "https://buymeacoffee.com/gcda3rd";
+
+// ============================================================================ View
+
+double View::gridSeconds() const
+{
+    const double beat = st.beatsToSeconds (1);
+    const double bar = beat * st.timeSigNumerator() * 4.0 / st.timeSigDenominator();
+    return beat * pps < 18 ? bar : beat;
+}
+
+double View::snapTime (double t) const
+{
+    if (! snap)
+        return juce::jmax (0.0, t);
+    const double g = gridSeconds();
+    return juce::jmax (0.0, std::round (t / g) * g);
+}
+
+// ============================================================================ Ruler
+
+void Ruler::paint (juce::Graphics& g)
+{
+    g.fillAll (col::panel);
+    auto& st = view.st;
+    const double beat = st.beatsToSeconds (1);
+    const int perBar = juce::jmax (1, st.timeSigNumerator());
+    const double bar = beat * perBar * 4.0 / st.timeSigDenominator();
+    const float w = (float) getWidth(), h = (float) getHeight();
+
+    if (st.looping() || st.loopEnd() > st.loopStart() + 0.01)
+    {
+        float a = view.timeToX (st.loopStart()), b = view.timeToX (st.loopEnd());
+        g.setColour ((st.looping() ? col::accent : col::dim).withAlpha (st.looping() ? 0.45f : 0.18f));
+        g.fillRoundedRectangle (a, 2, b - a, h * 0.42f, 3);
+    }
+    const int barStep = bar * view.pps < 40 ? (bar * view.pps < 12 ? 8 : 4) : 1;
+    const int first = (int) std::floor (view.viewStart / bar);
+    for (int b = juce::jmax (0, first); ; ++b)
+    {
+        const float x = view.timeToX (b * bar);
+        if (x > w) break;
+        if (b % barStep == 0)
+        {
+            g.setColour (col::text.withAlpha (0.8f));
+            g.setFont (font (12));
+            g.drawText (juce::String (b + 1), (int) x + 4, (int) (h * 0.45f), 40, (int) (h * 0.5f), juce::Justification::centredLeft);
+            g.setColour (col::dim);
+            g.drawLine (x, h * 0.45f, x, h);
+        }
+        if (beat * view.pps > 14)
+            for (int k = 1; k < perBar; ++k)
+            {
+                const float bx = view.timeToX (b * bar + k * bar / perBar);
+                g.setColour (col::line.brighter (0.2f));
+                g.drawLine (bx, h * 0.75f, bx, h);
+            }
+    }
+    g.setColour (col::line);
+    g.drawLine (0, h - 0.5f, w, h - 0.5f);
+}
+
+void Ruler::mouseDown (const juce::MouseEvent& e)
+{
+    dragFrom = view.snapTime (view.xToTime ((float) e.x));
+    if (e.y > getHeight() / 2)   // lower half: move the playhead
+    {
+        view.st.setPosition (juce::jmax (0.0, view.xToTime ((float) e.x)));
+        dragFrom = -1;
+    }
+}
+
+void Ruler::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragFrom < 0)
+    {
+        view.st.setPosition (juce::jmax (0.0, view.xToTime ((float) e.x)));
+        return;
+    }
+    const double t = view.snapTime (view.xToTime ((float) e.x));
+    view.st.setLoop (true, juce::jmin (dragFrom, t), juce::jmax (dragFrom, t));
+    repaint();
+}
+
+void Ruler::mouseUp (const juce::MouseEvent& e)
+{
+    if (dragFrom >= 0 && ! e.mouseWasDraggedSinceMouseDown())   // a click in the upper half: loop on/off
+        view.st.setLoop (! view.st.looping(), view.st.loopStart(), view.st.loopEnd());
+    dragFrom = -1;
+    if (view.changed) view.changed();
+}
+
+// ============================================================================ TrackHeader
+
+TrackHeader::TrackHeader (View& v, int t) : track (t), view (v)
+{
+    name.setEditable (false, true);
+    name.setFont (font (15, true));
+    name.onTextChange = [this] { view.st.setTrackName (track, name.getText().toStdString()); };
+    addAndMakeVisible (name);
+    for (auto* b : { &mute, &solo, &arm })
+    {
+        b->setClickingTogglesState (true);
+        b->setColour (juce::TextButton::buttonColourId, col::line);
+        addAndMakeVisible (*b);
+    }
+    mute.setColour (juce::TextButton::buttonOnColourId, col::mute);
+    solo.setColour (juce::TextButton::buttonOnColourId, col::solo);
+    arm.setColour (juce::TextButton::buttonOnColourId, col::record);
+    mute.setTooltip ("Mute");
+    solo.setTooltip ("Solo");
+    arm.setTooltip ("Record-arm (records from your audio input)");
+    mute.onClick = [this] { view.st.setTrackMute (track, mute.getToggleState()); };
+    solo.onClick = [this] { view.st.setTrackSolo (track, solo.getToggleState()); };
+    arm.onClick = [this] {
+        if (! view.st.setTrackArmed (track, arm.getToggleState()))
+        {
+            arm.setToggleState (false, juce::dontSendNotification);
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No audio input",
+                "No audio input was found. Choose one in Menu > Audio settings, then arm the track again.");
+        }
+    };
+    volume.setRange (-60, 6, 0.1);
+    volume.setSkewFactorFromMidPoint (-12);
+    volume.setDoubleClickReturnValue (true, 0);
+    volume.onValueChange = [this] { view.st.setTrackVolumeDb (track, (float) volume.getValue()); };
+    volume.setTextValueSuffix (" dB");
+    volume.setPopupDisplayEnabled (true, true, nullptr);
+    addAndMakeVisible (volume);
+    pan.setRange (-1, 1, 0.01);
+    pan.setDoubleClickReturnValue (true, 0);
+    pan.onValueChange = [this] { view.st.setTrackPan (track, (float) pan.getValue()); };
+    pan.setPopupDisplayEnabled (true, true, nullptr);
+    pan.setTooltip ("Pan");
+    addAndMakeVisible (pan);
+    update();
+}
+
+void TrackHeader::update()
+{
+    info = view.st.trackInfo (track);
+    if (! name.isBeingEdited())
+        name.setText (info.name, juce::dontSendNotification);
+    mute.setToggleState (info.mute, juce::dontSendNotification);
+    solo.setToggleState (info.solo, juce::dontSendNotification);
+    arm.setToggleState (info.armed, juce::dontSendNotification);
+    if (! volume.isMouseButtonDown()) volume.setValue (info.volumeDb, juce::dontSendNotification);
+    if (! pan.isMouseButtonDown()) pan.setValue (info.pan, juce::dontSendNotification);
+    repaint();
+}
+
+void TrackHeader::paint (juce::Graphics& g)
+{
+    const bool sel = view.selectedTrack == track;
+    g.setColour (sel ? col::panel2 : col::panel);
+    g.fillRect (getLocalBounds());
+    g.setColour (juce::Colour (info.colour));
+    g.fillRoundedRectangle (6, 8, 5, (float) getHeight() - 16, 2.5f);
+    g.setColour (col::dim);
+    g.setFont (font (11));
+    g.drawText (info.instrument ? "INSTRUMENT" : "AUDIO", 18, getHeight() - 22, 90, 16, juce::Justification::centredLeft);
+    g.setColour (col::line);
+    g.drawLine (0, (float) getHeight() - 0.5f, (float) getWidth(), (float) getHeight() - 0.5f);
+}
+
+void TrackHeader::resized()
+{
+    name.setBounds (14, 6, getWidth() - 110, 24);
+    const int bx = getWidth() - 94;
+    mute.setBounds (bx, 8, 26, 22);
+    solo.setBounds (bx + 30, 8, 26, 22);
+    arm.setBounds (bx + 60, 8, 26, 22);
+    volume.setBounds (14, 36, getWidth() - 70, 22);
+    pan.setBounds (getWidth() - 50, 32, 34, 34);
+}
+
+void TrackHeader::mouseDown (const juce::MouseEvent& e)
+{
+    view.selectedTrack = track;
+    if (e.mods.isPopupMenu())
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "Rename");
+        m.addItem (2, "Delete track");
+        juce::PopupMenu colours;
+        const uint32_t pal[] = { 0xff8a7cf0, 0xff4fc3c9, 0xfff2a65a, 0xffe8607a, 0xff7cc96b, 0xff5a9cf2, 0xffd47ce0, 0xfff2d35a };
+        for (int i = 0; i < 8; ++i)
+            colours.addColouredItem (10 + i, "Colour " + juce::String (i + 1), juce::Colour (pal[i]));
+        m.addSubMenu ("Colour", colours);
+        m.showMenuAsync ({}, [this, pal = std::vector<uint32_t> (pal, pal + 8)] (int r) {
+            if (r == 1) name.showEditor();
+            else if (r == 2) { view.st.deleteTrack (track); view.selectedTrack = -1; }
+            else if (r >= 10) view.st.setTrackColour (track, pal[(size_t) (r - 10)]);
+            if (r && view.changed) view.changed();
+        });
+    }
+    if (view.changed) view.changed();
+}
+
+// ============================================================================ Lane
+
+Lane::Lane (View& v, int t) : track (t), view (v) { setRepaintsOnMouseActivity (false); }
+
+const Region* Lane::regionAt (float x) const
+{
+    const double t = view.xToTime (x);
+    for (auto it = regions.rbegin(); it != regions.rend(); ++it)
+        if (t >= it->start && t <= it->start + it->length)
+            return &*it;
+    return nullptr;
+}
+
+Lane::Drag Lane::zoneOf (const Region& r, float x) const
+{
+    const float a = view.timeToX (r.start), b = view.timeToX (r.start + r.length);
+    if (x - a < 7 && b - a > 20) return Drag::trimLeft;
+    if (b - x < 7 && b - a > 20) return Drag::trimRight;
+    return Drag::move;
+}
+
+void Lane::paint (juce::Graphics& g)
+{
+    regions = view.st.regions (track);
+    const auto info = view.st.trackInfo (track);
+    const auto tc = juce::Colour (info.colour);
+    const float w = (float) getWidth(), h = (float) getHeight();
+    g.fillAll (view.selectedTrack == track ? col::bg.brighter (0.03f) : col::bg);
+
+    // grid
+    const double gs = view.gridSeconds();
+    const double beat = view.st.beatsToSeconds (1);
+    const double bar = beat * view.st.timeSigNumerator() * 4.0 / view.st.timeSigDenominator();
+    if (gs * view.pps > 6)
+        for (double t = std::floor (view.viewStart / gs) * gs; view.timeToX (t) < w; t += gs)
+        {
+            const bool isBar = std::abs (std::fmod (t + 1e-6, bar)) < 1e-4 || std::abs (std::fmod (t + 1e-6, bar) - bar) < 1e-4;
+            g.setColour (isBar ? col::line : col::line.withAlpha (0.45f));
+            g.drawVerticalLine ((int) view.timeToX (t), 0, h);
+        }
+    if (view.st.looping())
+    {
+        g.setColour (col::accent.withAlpha (0.06f));
+        const float a = view.timeToX (view.st.loopStart()), b = view.timeToX (view.st.loopEnd());
+        g.fillRect (a, 0.0f, b - a, h);
+    }
+
+    auto drawRegion = [&] (const Region& r, double start, double len, float alpha) {
+        const float x = view.timeToX (start), rw = (float) (len * view.pps);
+        if (x > w || x + rw < 0) return;
+        auto box = juce::Rectangle<float> (x, 4, juce::jmax (3.0f, rw), h - 8);
+        const bool sel = r.id == view.selected;
+        g.setColour (tc.withAlpha (0.28f * alpha));
+        g.fillRoundedRectangle (box, 5);
+        g.setColour (tc.withAlpha (alpha));
+        g.fillRoundedRectangle (box.withHeight (16), 5);
+        g.fillRect (box.withHeight (8).withY (box.getY() + 8));
+        g.setColour (sel ? juce::Colours::white : tc.brighter (0.3f).withAlpha (alpha));
+        g.drawRoundedRectangle (box, 5, sel ? 2.0f : 1.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.8f * alpha));
+        g.setFont (font (11.5f, true));
+        g.drawText (r.name, box.withHeight (16).reduced (6, 0).toNearestInt(), juce::Justification::centredLeft, true);
+
+        auto body = box.withTrimmedTop (18).reduced (2, 3);
+        g.saveState();
+        g.reduceClipRegion (body.toNearestInt());
+        if (! r.midi && ! r.file.empty())
+        {
+            const int pps = 200;
+            auto& pk = view.st.peaks (r.file, pps);
+            const float mid = body.getCentreY(), half = body.getHeight() * 0.5f;
+            g.setColour (tc.brighter (0.5f).withAlpha (alpha));
+            const int x0 = juce::jmax ((int) body.getX(), 0), x1 = juce::jmin ((int) body.getRight(), (int) w);
+            const double offsetHere = r.offset + (start - r.start) * 0.0;   // same source offset while dragging
+            for (int px = x0; px < x1; ++px)
+            {
+                const double tt = offsetHere + (view.xToTime ((float) px) - start);
+                const int i0 = (int) (tt * pps), i1 = juce::jmax (i0 + 1, (int) ((tt + 1.0 / view.pps) * pps));
+                float m = 0;
+                for (int i = juce::jmax (0, i0); i < juce::jmin ((int) pk.size(), i1); ++i)
+                    m = juce::jmax (m, pk[(size_t) i]);
+                if (m > 0.002f)
+                    g.drawVerticalLine (px, mid - m * half, mid + m * half);
+            }
+        }
+        else if (r.midi)
+        {
+            auto notes = view.st.regionNotes (r.id);
+            if (! notes.empty())
+            {
+                int lo = 127, hi = 0;
+                for (auto& n : notes) lo = juce::jmin (lo, n.pitch), hi = juce::jmax (hi, n.pitch);
+                const float rows = (float) juce::jmax (8, hi - lo + 1);
+                const double startBeat = view.st.secondsToBeats (r.start);
+                g.setColour (tc.brighter (0.6f).withAlpha (alpha));
+                for (auto& n : notes)
+                {
+                    const double ns = view.st.beatsToSeconds (startBeat + n.startBeat) - r.start + start;
+                    const double ne = view.st.beatsToSeconds (startBeat + n.startBeat + n.lengthBeats) - r.start + start;
+                    const float ny = body.getBottom() - (n.pitch - lo + 1) * body.getHeight() / rows;
+                    g.fillRect (juce::Rectangle<float> (view.timeToX (ns), ny, juce::jmax (2.0f, (float) ((ne - ns) * view.pps) - 1),
+                                                        juce::jmax (2.0f, body.getHeight() / rows - 1)));
+                }
+            }
+        }
+        g.restoreState();
+    };
+
+    for (auto& r : regions)
+    {
+        if (drag != Drag::none && r.id == dragged.id)
+            continue;
+        drawRegion (r, r.start, r.length, 1.0f);
+    }
+    if (drag != Drag::none && previewTrack == track)
+        drawRegion (dragged, previewStart, previewLen, 0.85f);
+    else if (drag != Drag::none)
+        drawRegion (dragged, dragged.start, dragged.length, 0.3f);
+    if (ghostOn)
+    {
+        Region gr = dragged;
+        g.setColour (col::accent.withAlpha (0.25f));
+        g.fillRoundedRectangle (view.timeToX (ghostStart), 4, (float) (ghostLen * view.pps), h - 8, 5);
+    }
+    if (dropHover)
+    {
+        g.setColour (col::accent.withAlpha (0.8f));
+        g.drawVerticalLine ((int) view.timeToX (dropTime), 0, h);
+        g.setFont (font (12));
+        g.drawText ("Drop to import here", (int) view.timeToX (dropTime) + 6, 6, 200, 18, juce::Justification::centredLeft);
+    }
+    g.setColour (col::line);
+    g.drawLine (0, h - 0.5f, w, h - 0.5f);
+}
+
+void Lane::mouseMove (const juce::MouseEvent& e)
+{
+    auto* r = regionAt ((float) e.x);
+    const auto z = r ? zoneOf (*r, (float) e.x) : Drag::none;
+    setMouseCursor (z == Drag::trimLeft || z == Drag::trimRight ? juce::MouseCursor::LeftRightResizeCursor
+                    : z == Drag::move ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+}
+
+void Lane::mouseDown (const juce::MouseEvent& e)
+{
+    view.selectedTrack = track;
+    auto* r = regionAt ((float) e.x);
+    if (! r)
+    {
+        view.selected = 0;
+        if (! e.mods.isPopupMenu())
+            view.st.setPosition (view.snapTime (view.xToTime ((float) e.x)));
+        if (view.changed) view.changed();
+        return;
+    }
+    view.selected = r->id;
+    if (e.mods.isPopupMenu())
+    {
+        showRegionMenu (*r);
+        repaint();
+        return;
+    }
+    dragged = *r;
+    drag = zoneOf (*r, (float) e.x);
+    grabOffset = view.xToTime ((float) e.x) - r->start;
+    previewStart = r->start;
+    previewLen = r->length;
+    previewTrack = track;
+    repaint();
+}
+
+void Lane::mouseDrag (const juce::MouseEvent& e)
+{
+    if (drag == Drag::none)
+        return;
+    const double t = view.xToTime ((float) e.x);
+    if (drag == Drag::move)
+    {
+        previewStart = view.snapTime (t - grabOffset);
+        if (! view.snap) previewStart = juce::jmax (0.0, t - grabOffset);
+        const int over = trackAtY ? trackAtY (e.getEventRelativeTo (getParentComponent()).y) : track;
+        if (over != previewTrack && ghost)
+        {
+            if (previewTrack != track) ghost (previewTrack, 0, 0, false);
+            previewTrack = over;
+        }
+        if (previewTrack != track && ghost)
+            ghost (previewTrack, previewStart, previewLen, true);
+    }
+    else if (drag == Drag::trimLeft)
+    {
+        const double end = dragged.start + dragged.length;
+        double s = view.snapTime (t);
+        s = juce::jlimit (juce::jmax (0.0, dragged.start - dragged.offset), end - 0.05, s);   // not before the recording
+        previewStart = s;
+        previewLen = end - s;
+    }
+    else
+    {
+        double en = juce::jmax (dragged.start + 0.05, view.snapTime (t));
+        previewStart = dragged.start;
+        previewLen = en - dragged.start;
+    }
+    repaint();
+}
+
+void Lane::mouseUp (const juce::MouseEvent&)
+{
+    if (drag == Drag::none)
+        return;
+    const auto d = drag;
+    drag = Drag::none;
+    if (ghost && previewTrack != track) ghost (previewTrack, 0, 0, false);
+    bool changed = false;
+    if (d == Drag::move && (std::abs (previewStart - dragged.start) > 1e-6 || previewTrack != track))
+        changed = view.st.moveRegion (dragged.id, previewStart, previewTrack);
+    else if (d != Drag::move && (std::abs (previewStart - dragged.start) > 1e-6 || std::abs (previewLen - dragged.length) > 1e-6))
+        changed = view.st.trimRegion (dragged.id, previewStart, previewLen);
+    if (changed && view.changed) view.changed();
+    repaint();
+}
+
+void Lane::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (auto* r = regionAt ((float) e.x))   // double-click a region: play from its start
+        view.st.setPosition (r->start);
+}
+
+void Lane::showRegionMenu (const Region& r)
+{
+    juce::PopupMenu m;
+    const double ph = view.st.position();
+    m.addItem (1, "Split at playhead", ph > r.start && ph < r.start + r.length);
+    m.addItem (2, "Duplicate");
+    m.addItem (3, "Delete");
+    m.addSeparator();
+    m.addItem (4, "Play from here");
+    const auto id = r.id; const auto start = r.start;
+    m.showMenuAsync ({}, [this, id, start, ph] (int res) {
+        bool ch = false;
+        if (res == 1) ch = view.st.splitRegion (id, ph);
+        if (res == 2) ch = view.st.duplicateRegion (id);
+        if (res == 3) { ch = view.st.deleteRegion (id); view.selected = 0; }
+        if (res == 4) view.st.setPosition (start);
+        if (ch && view.changed) view.changed();
+    });
+}
+
+bool Lane::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (auto& f : files)
+        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"))
+            return true;
+    return false;
+}
+
+void Lane::fileDragMove (const juce::StringArray&, int x, int)
+{
+    dropHover = true;
+    dropTime = view.snapTime (view.xToTime ((float) x));
+    repaint();
+}
+
+void Lane::fileDragExit (const juce::StringArray&) { dropHover = false; repaint(); }
+
+void Lane::filesDropped (const juce::StringArray& files, int x, int)
+{
+    dropHover = false;
+    double at = view.snapTime (view.xToTime ((float) x));
+    int t = track;
+    bool any = false;
+    for (auto& f : files)
+    {
+        juce::File file (f);
+        if (! file.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"))
+            continue;
+        if (view.st.trackInfo (t).instrument)   // audio goes on an audio track
+            t = view.st.addAudioTrack (file.getFileNameWithoutExtension().toStdString());
+        if (view.st.addAudioRegion (t, f.toStdString(), at))
+            any = true;
+        t = view.st.addAudioTrack (file.getFileNameWithoutExtension().toStdString());   // next file: its own track
+    }
+    if (any && view.st.regions (t).empty()) view.st.deleteTrack (t);   // the spare track made for a next file
+    if (view.changed) view.changed();
+}
+
+// ============================================================================ TracksArea
+
+TracksArea::TracksArea (View& v) : view (v)
+{
+    addTrack.onClick = [this] { if (addTrackMenu) addTrackMenu(); };
+    addAndMakeVisible (addTrack);
+}
+
+void TracksArea::rebuild()
+{
+    headers.clear();
+    lanes.clear();
+    for (int i = 0; i < view.st.numTracks(); ++i)
+    {
+        auto* h = headers.add (new TrackHeader (view, i));
+        auto* l = lanes.add (new Lane (view, i));
+        l->trackAtY = [this] (int y) { return juce::jlimit (0, juce::jmax (0, lanes.size() - 1), y / rowH); };
+        l->ghost = [this] (int t, double s, double len, bool on) {
+            if (auto* other = lanes[t]) other->setGhost (s, len, on);
+        };
+        addAndMakeVisible (h);
+        addAndMakeVisible (l);
+    }
+    resized();
+    repaint();
+}
+
+void TracksArea::update()
+{
+    for (auto* h : headers) h->update();
+    for (auto* l : lanes) l->repaint();
+}
+
+void TracksArea::paint (juce::Graphics& g)
+{
+    g.fillAll (col::bg);
+    if (headers.isEmpty())
+    {
+        g.setColour (col::dim);
+        g.setFont (font (16));
+        g.drawText ("Add a track to start: a voice or audio track, an instrument, or drag an audio file here.",
+                    getLocalBounds().withTrimmedTop (rowH).withHeight (40), juce::Justification::centred);
+    }
+}
+
+void TracksArea::resized()
+{
+    for (int i = 0; i < headers.size(); ++i)
+    {
+        headers[i]->setBounds (0, i * rowH, headerW, rowH);
+        lanes[i]->setBounds (headerW, i * rowH, getWidth() - headerW, rowH);
+    }
+    addTrack.setBounds (12, headers.size() * rowH + 12, headerW - 24, 32);
+}
+
+// ============================================================================ Playhead
+
+void Playhead::paint (juce::Graphics& g)
+{
+    const float x = view.timeToX (view.st.position());
+    if (x < 0 || x > getWidth()) return;
+    g.setColour (col::playhead.withAlpha (0.9f));
+    g.drawLine (x, 0, x, (float) getHeight(), 1.5f);
+    juce::Path tri;
+    tri.addTriangle (x - 6, 0, x + 6, 0, x, 8);
+    g.fillPath (tri);
+}
+
+// ============================================================================ Mixer
+
+MixerStrip::MixerStrip (View& v, int t) : track (t), view (v)
+{
+    name.setJustificationType (juce::Justification::centred);
+    name.setFont (font (13, true));
+    addAndMakeVisible (name);
+    fader.setRange (-60, 6, 0.1);
+    fader.setSkewFactorFromMidPoint (-12);
+    fader.setDoubleClickReturnValue (true, 0);
+    fader.setTextValueSuffix (" dB");
+    fader.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 18);
+    fader.onValueChange = [this] {
+        if (track < 0) view.st.setMasterVolumeDb ((float) fader.getValue());
+        else view.st.setTrackVolumeDb (track, (float) fader.getValue());
+    };
+    addAndMakeVisible (fader);
+    if (track >= 0)
+    {
+        pan.setRange (-1, 1, 0.01);
+        pan.setDoubleClickReturnValue (true, 0);
+        pan.onValueChange = [this] { view.st.setTrackPan (track, (float) pan.getValue()); };
+        addAndMakeVisible (pan);
+        for (auto* b : { &mute, &solo }) { b->setClickingTogglesState (true); b->setColour (juce::TextButton::buttonColourId, col::line); addAndMakeVisible (*b); }
+        mute.setColour (juce::TextButton::buttonOnColourId, col::mute);
+        solo.setColour (juce::TextButton::buttonOnColourId, col::solo);
+        mute.onClick = [this] { view.st.setTrackMute (track, mute.getToggleState()); if (view.changed) view.changed(); };
+        solo.onClick = [this] { view.st.setTrackSolo (track, solo.getToggleState()); if (view.changed) view.changed(); };
+    }
+    update();
+}
+
+void MixerStrip::update()
+{
+    if (track < 0)
+    {
+        name.setText ("Master", juce::dontSendNotification);
+        if (! fader.isMouseButtonDown()) fader.setValue (view.st.masterVolumeDb(), juce::dontSendNotification);
+        return;
+    }
+    auto info = view.st.trackInfo (track);
+    name.setText (info.name, juce::dontSendNotification);
+    name.setColour (juce::Label::textColourId, juce::Colour (info.colour).brighter (0.3f));
+    if (! fader.isMouseButtonDown()) fader.setValue (info.volumeDb, juce::dontSendNotification);
+    if (! pan.isMouseButtonDown()) pan.setValue (info.pan, juce::dontSendNotification);
+    mute.setToggleState (info.mute, juce::dontSendNotification);
+    solo.setToggleState (info.solo, juce::dontSendNotification);
+}
+
+void MixerStrip::paint (juce::Graphics& g)
+{
+    g.setColour (track < 0 ? col::panel2.brighter (0.04f) : col::panel2);
+    g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (3), 6);
+    auto m = meterArea.toFloat();
+    g.setColour (col::bg);
+    g.fillRoundedRectangle (m, 2);
+    auto bar = [&] (float db, juce::Rectangle<float> r) {
+        const float v = juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 66.0f);
+        auto lit = r.withTrimmedTop (r.getHeight() * (1 - v));
+        g.setGradientFill (juce::ColourGradient (col::record, r.getX(), r.getY(), col::play, r.getX(), r.getBottom(), false));
+        g.fillRect (lit);
+    };
+    bar (level.leftDb, m.withWidth (m.getWidth() / 2 - 1));
+    bar (level.rightDb, m.withTrimmedLeft (m.getWidth() / 2 + 1));
+}
+
+void MixerStrip::resized()
+{
+    auto r = getLocalBounds().reduced (8);
+    name.setBounds (r.removeFromTop (20));
+    if (track >= 0)
+    {
+        auto row = r.removeFromTop (24);
+        mute.setBounds (row.removeFromLeft (row.getWidth() / 2).reduced (2, 0));
+        solo.setBounds (row.reduced (2, 0));
+        pan.setBounds (r.removeFromTop (44).withSizeKeepingCentre (40, 40));
+    }
+    else
+        r.removeFromTop (68);
+    meterArea = r.removeFromRight (14).withTrimmedBottom (22);
+    fader.setBounds (r);
+}
+
+void Mixer::rebuild()
+{
+    strips.clear();
+    for (int i = 0; i < view.st.numTracks(); ++i)
+        addAndMakeVisible (strips.add (new MixerStrip (view, i)));
+    addAndMakeVisible (strips.add (new MixerStrip (view, -1)));
+    resized();
+}
+
+void Mixer::update() { for (auto* s : strips) s->update(); }
+
+void Mixer::meters()
+{
+    for (auto* s : strips)
+        s->setLevel (s->track < 0 ? view.st.masterLevel() : view.st.trackLevel (s->track));
+}
+
+void Mixer::resized()
+{
+    int x = 6;
+    for (auto* s : strips)
+    {
+        if (s->track < 0) { s->setBounds (getWidth() - 106, 0, 100, getHeight()); continue; }
+        s->setBounds (x, 0, 96, getHeight());
+        x += 98;
+    }
+}
+
+// ============================================================================ TopBar
+
+TopBar::TopBar (View& v) : view (v)
+{
+    for (auto* b : { &menu, &undo, &redo, &toStart, &play, &rec, &loop, &click, &snap, &add, &mixerButton })
+        addAndMakeVisible (*b);
+    for (auto* b : { &loop, &click, &snap, &mixerButton })
+        b->setClickingTogglesState (true);
+    rec.setColour (juce::TextButton::buttonOnColourId, col::record);
+    play.setColour (juce::TextButton::buttonOnColourId, col::play.darker (0.2f));
+    menu.onClick = [this] { if (onMenu) onMenu(); };
+    undo.onClick = [this] { view.st.undo(); if (view.changed) view.changed(); };
+    redo.onClick = [this] { view.st.redo(); if (view.changed) view.changed(); };
+    toStart.onClick = [this] { view.st.setPosition (0); view.viewStart = 0; if (view.viewMoved) view.viewMoved(); };
+    play.onClick = [this] { view.st.isPlaying() ? view.st.stop() : view.st.play(); };
+    rec.onClick = [this] { if (onRecord) onRecord(); };
+    loop.onClick = [this] {
+        double a = view.st.loopStart(), b = view.st.loopEnd();
+        if (b <= a + 0.01)   // no loop set yet: loop the first 4 bars
+            a = 0, b = view.st.beatsToSeconds (4.0 * view.st.timeSigNumerator() * 4.0 / view.st.timeSigDenominator());
+        view.st.setLoop (loop.getToggleState(), a, b);
+        if (view.changed) view.changed();
+    };
+    click.onClick = [this] { view.st.setMetronome (click.getToggleState()); };
+    snap.onClick = [this] { view.snap = snap.getToggleState(); };
+    add.onClick = [this] { if (onAddTrack) onAddTrack(); };
+    mixerButton.onClick = [this] { if (onToggleMixer) onToggleMixer(); };
+    undo.setTooltip ("Undo (Ctrl+Z)");
+    redo.setTooltip ("Redo (Ctrl+Y)");
+    play.setTooltip ("Play / stop (Space)");
+    rec.setTooltip ("Record on armed tracks (R)");
+    loop.setTooltip ("Loop (L). Drag in the top of the ruler to set the loop");
+    click.setTooltip ("Metronome");
+    snap.setTooltip ("Snap regions to the beat grid");
+
+    time.setFont (font (22, true));
+    time.setJustificationType (juce::Justification::centred);
+    time.setColour (juce::Label::backgroundColourId, col::bg);
+    addAndMakeVisible (time);
+    tempo.setEditable (false, true);
+    tempo.setFont (font (15, true));
+    tempo.setJustificationType (juce::Justification::centred);
+    tempo.setColour (juce::Label::backgroundColourId, col::panel2);
+    tempo.setTooltip ("Tempo: double-click to type");
+    tempo.onTextChange = [this] {
+        auto v = tempo.getText().retainCharacters ("0123456789.").getDoubleValue();
+        if (v >= 20 && v <= 400) view.st.setTempo (v);
+        if (view.changed) view.changed();
+    };
+    addAndMakeVisible (tempo);
+    for (int r = 0; r < 12; ++r)
+    {
+        key.addItem (juce::String (kNoteNames[r]) + " major", 1 + r * 2);
+        key.addItem (juce::String (kNoteNames[r]) + " minor", 2 + r * 2);
+    }
+    key.onChange = [this] {
+        const int id = key.getSelectedId() - 1;
+        if (id >= 0) view.st.setKey (id / 2, id % 2 == 1);
+    };
+    addAndMakeVisible (key);
+    const char* sigs[] = { "2/4", "3/4", "4/4", "5/4", "6/8", "7/8", "12/8" };
+    for (int i = 0; i < 7; ++i) sig.addItem (sigs[i], i + 1);
+    sig.onChange = [this] {
+        auto t = sig.getText();
+        view.st.setTimeSignature (t.upToFirstOccurrenceOf ("/", false, false).getIntValue(),
+                                  t.fromFirstOccurrenceOf ("/", false, false).getIntValue());
+        if (view.changed) view.changed();
+    };
+    addAndMakeVisible (sig);
+    snap.setToggleState (true, juce::dontSendNotification);
+    update();
+}
+
+void TopBar::update()
+{
+    if (! tempo.isBeingEdited())
+        tempo.setText (juce::String (view.st.tempo(), 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " BPM",
+                       juce::dontSendNotification);
+    key.setSelectedId (1 + view.st.keyRoot() * 2 + (view.st.keyMinor() ? 1 : 0), juce::dontSendNotification);
+    sig.setText (juce::String (view.st.timeSigNumerator()) + "/" + juce::String (view.st.timeSigDenominator()),
+                 juce::dontSendNotification);
+    loop.setToggleState (view.st.looping(), juce::dontSendNotification);
+    click.setToggleState (view.st.metronome(), juce::dontSendNotification);
+    undo.setEnabled (view.st.canUndo());
+    redo.setEnabled (view.st.canRedo());
+}
+
+void TopBar::tick()
+{
+    const double t = view.st.position();
+    const double beats = view.st.secondsToBeats (t);
+    const int per = juce::jmax (1, view.st.timeSigNumerator());
+    const double beatUnit = 4.0 / view.st.timeSigDenominator();
+    const int bar = (int) std::floor (beats / (per * beatUnit)) + 1;
+    const int beat = (int) std::floor (std::fmod (beats / beatUnit, per)) + 1;
+    const int mins = (int) (t / 60), secs = (int) std::fmod (t, 60.0), tenths = (int) (std::fmod (t, 1.0) * 10);
+    time.setText (juce::String (bar) + "." + juce::String (beat) + "   " + juce::String (mins) + ":"
+                  + juce::String (secs).paddedLeft ('0', 2) + "." + juce::String (tenths), juce::dontSendNotification);
+    play.setButtonText (view.st.isPlaying() ? "Stop" : "Play");
+    play.setToggleState (view.st.isPlaying(), juce::dontSendNotification);
+    rec.setToggleState (view.st.isRecording(), juce::dontSendNotification);
+}
+
+void TopBar::paint (juce::Graphics& g)
+{
+    g.fillAll (col::panel);
+    g.setColour (col::accent);
+    g.setFont (font (17, true));
+    g.drawText ("Roomtone", 52, 0, 100, getHeight(), juce::Justification::centredLeft);
+    g.setColour (col::line);
+    g.drawLine (0, (float) getHeight() - 0.5f, (float) getWidth(), (float) getHeight() - 0.5f);
+}
+
+void TopBar::resized()
+{
+    auto r = getLocalBounds().reduced (8, 9);
+    menu.setBounds (r.removeFromLeft (36));
+    r.removeFromLeft (108);   // name
+    undo.setBounds (r.removeFromLeft (56)); r.removeFromLeft (4);
+    redo.setBounds (r.removeFromLeft (56)); r.removeFromLeft (18);
+    toStart.setBounds (r.removeFromLeft (38)); r.removeFromLeft (4);
+    play.setBounds (r.removeFromLeft (64)); r.removeFromLeft (4);
+    rec.setBounds (r.removeFromLeft (54)); r.removeFromLeft (4);
+    loop.setBounds (r.removeFromLeft (54)); r.removeFromLeft (4);
+    click.setBounds (r.removeFromLeft (54)); r.removeFromLeft (14);
+    time.setBounds (r.removeFromLeft (190)); r.removeFromLeft (14);
+    tempo.setBounds (r.removeFromLeft (92)); r.removeFromLeft (6);
+    key.setBounds (r.removeFromLeft (112)); r.removeFromLeft (6);
+    sig.setBounds (r.removeFromLeft (68));
+    mixerButton.setBounds (r.removeFromRight (70)); r.removeFromRight (6);
+    add.setBounds (r.removeFromRight (84)); r.removeFromRight (6);
+    snap.setBounds (r.removeFromRight (58));
+}
+
+// ============================================================================ StudioView
+
+StudioView::StudioView (Studio& s) : st (s)
+{
+    setLookAndFeel (nullptr);
+    addAndMakeVisible (top);
+    addAndMakeVisible (ruler);
+    scroller.setViewedComponent (&tracks, false);
+    scroller.setScrollBarsShown (true, false);
+    addAndMakeVisible (scroller);
+    addAndMakeVisible (playhead);
+    addAndMakeVisible (hbar);
+    addChildComponent (mixer);
+    status.setFont (font (12));
+    status.setColour (juce::Label::textColourId, col::dim);
+    addAndMakeVisible (status);
+    hbar.setAutoHide (false);
+    struct HListener : juce::ScrollBar::Listener
+    {
+        explicit HListener (StudioView& o) : owner (o) {}
+        void scrollBarMoved (juce::ScrollBar*, double start) override
+        {
+            owner.view.viewStart = start;
+            if (owner.view.viewMoved) owner.view.viewMoved();
+        }
+        StudioView& owner;
+    };
+    static std::unique_ptr<HListener> hl;   // one studio window per app
+    hl = std::make_unique<HListener> (*this);
+    hbar.addListener (hl.get());
+
+    view.changed = [this] { refresh(); };
+    view.viewMoved = [this] { updateScroll(); ruler.repaint(); tracks.update(); playhead.repaint(); };
+    st.onChange = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] {
+        if (sp) sp->refresh(); }); };
+    top.onMenu = [this] { showMenu(); };
+    top.onAddTrack = [this] { showAddTrack(); };
+    tracks.addTrackMenu = [this] { showAddTrack(); };
+    top.onToggleMixer = [this] {
+        showMixer = top.mixerButton.getToggleState();
+        mixer.setVisible (showMixer);
+        if (showMixer) mixer.rebuild();
+        resized();
+    };
+    top.onRecord = [this] {
+        if (st.isRecording()) { st.stop(); return; }
+        bool anyArmed = false;
+        for (int i = 0; i < st.numTracks(); ++i) anyArmed |= st.trackInfo (i).armed;
+        if (! anyArmed)
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Nothing to record on",
+                "Press R on an audio track first (record-arm), then press Rec.");
+            return;
+        }
+        st.record();
+    };
+    addKeyListener (this);
+    setWantsKeyboardFocus (true);
+    refresh();
+    startTimerHz (30);
+    setSize (1400, 860);
+}
+
+StudioView::~StudioView()
+{
+    st.onChange = nullptr;
+    removeKeyListener (this);
+}
+
+juce::File StudioView::songsFolder() const
+{
+    auto d = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Roomtone");
+    d.createDirectory();
+    return d;
+}
+
+void StudioView::refresh()
+{
+    if (st.numTracks() != lastTrackCount)
+    {
+        lastTrackCount = st.numTracks();
+        if (view.selectedTrack >= lastTrackCount) view.selectedTrack = -1;
+        tracks.rebuild();
+        if (showMixer) mixer.rebuild();
+        resized();
+    }
+    tracks.update();
+    mixer.update();
+    top.update();
+    ruler.repaint();
+    updateScroll();
+    auto name = juce::File (st.projectPath()).getFileNameWithoutExtension();
+    status.setText (name + (st.hasChanges() ? "  (not saved)" : "") + "     " + juce::String (st.numTracks()) + " tracks"
+                    + "     Space play/stop  ·  Ctrl+wheel zoom  ·  Shift+wheel scroll  ·  S split  ·  Del delete  ·  Ctrl+D duplicate",
+                    juce::dontSendNotification);
+    if (auto* w = findParentComponentOfClass<juce::DocumentWindow>())
+        w->setName (name + (st.hasChanges() ? " *" : "") + " - Roomtone");
+}
+
+void StudioView::updateScroll()
+{
+    const double visible = juce::jmax (1.0, (getWidth() - TracksArea::headerW) / view.pps);
+    const double total = juce::jmax (st.lengthSeconds() + visible * 0.6, visible + view.viewStart, 60.0);
+    hbar.setRangeLimits (0, total, juce::dontSendNotification);
+    hbar.setCurrentRange (view.viewStart, visible, juce::dontSendNotification);
+}
+
+void StudioView::zoomAround (double factor, double at)
+{
+    const float xAt = view.timeToX (at);
+    view.pps = juce::jlimit (4.0, 1200.0, view.pps * factor);
+    view.viewStart = juce::jmax (0.0, at - xAt / view.pps);
+    if (view.viewMoved) view.viewMoved();
+}
+
+void StudioView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    const auto le = e.getEventRelativeTo (&tracks);
+    if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+    {
+        zoomAround (w.deltaY > 0 ? 1.2 : 1 / 1.2, view.xToTime ((float) (le.x - TracksArea::headerW)));
+        return;
+    }
+    if (e.mods.isShiftDown() || std::abs (w.deltaX) > std::abs (w.deltaY))
+    {
+        const double d = (std::abs (w.deltaX) > 0 ? -w.deltaX : -w.deltaY) * 300 / view.pps;
+        view.viewStart = juce::jmax (0.0, view.viewStart + d);
+        if (view.viewMoved) view.viewMoved();
+        return;
+    }
+    Component::mouseWheelMove (e, w);
+}
+
+void StudioView::paint (juce::Graphics& g) { g.fillAll (col::bg); }
+
+void StudioView::resized()
+{
+    auto r = getLocalBounds();
+    top.setBounds (r.removeFromTop (54));
+    status.setBounds (r.removeFromBottom (22).reduced (10, 0));
+    if (showMixer)
+        mixer.setBounds (r.removeFromBottom (300));
+    hbar.setBounds (r.removeFromBottom (12).withTrimmedLeft (TracksArea::headerW));
+    auto rul = r.removeFromTop (30);
+    ruler.setBounds (rul.withTrimmedLeft (TracksArea::headerW));
+    scroller.setBounds (r);
+    const int contentH = juce::jmax (r.getHeight(), (st.numTracks() + 1) * TracksArea::rowH + 20);
+    tracks.setSize (r.getWidth() - (contentH > r.getHeight() ? scroller.getScrollBarThickness() : 0), contentH);
+    playhead.setBounds (rul.getX() + TracksArea::headerW, rul.getY(),
+                        r.getWidth() - TracksArea::headerW - scroller.getScrollBarThickness(), rul.getHeight() + r.getHeight());
+    updateScroll();
+}
+
+void StudioView::timerCallback()
+{
+    top.tick();
+    playhead.repaint();
+    if (st.isPlaying())   // keep the playhead in view
+    {
+        const double visible = (getWidth() - TracksArea::headerW) / view.pps;
+        const double p = st.position();
+        if (p > view.viewStart + visible * 0.92 || p < view.viewStart)
+        {
+            view.viewStart = juce::jmax (0.0, p - visible * 0.1);
+            if (view.viewMoved) view.viewMoved();
+        }
+    }
+    if (showMixer) mixer.meters();
+    static int n = 0;
+    if (st.isRecording() && ++n % 15 == 0) tracks.update();   // recorded regions grow
+}
+
+bool StudioView::keyPressed (const juce::KeyPress& k, juce::Component*)
+{
+    const auto cmd = k.getModifiers().isCommandDown();
+    const int c = k.getKeyCode();
+    if (c == juce::KeyPress::spaceKey) { st.isPlaying() ? st.stop() : st.play(); return true; }
+    if (cmd && (c == 'Z' || c == 'z')) { k.getModifiers().isShiftDown() ? st.redo() : st.undo(); refresh(); return true; }
+    if (cmd && (c == 'Y' || c == 'y')) { st.redo(); refresh(); return true; }
+    if (cmd && (c == 'S' || c == 's')) { saveSong (k.getModifiers().isShiftDown()); return true; }
+    if (cmd && (c == 'O' || c == 'o')) { openSong(); return true; }
+    if (cmd && (c == 'N' || c == 'n')) { newSong(); return true; }
+    if (cmd && (c == 'D' || c == 'd') && view.selected) { st.duplicateRegion (view.selected); refresh(); return true; }
+    if ((c == juce::KeyPress::deleteKey || c == juce::KeyPress::backspaceKey) && view.selected)
+    {
+        st.deleteRegion (view.selected);
+        view.selected = 0;
+        refresh();
+        return true;
+    }
+    if (! cmd && (c == 'S' || c == 's') && view.selected) { st.splitRegion (view.selected, st.position()); refresh(); return true; }
+    if (! cmd && (c == 'L' || c == 'l'))
+    {
+        st.setLoop (! st.looping(), st.loopStart(), st.loopEnd() > st.loopStart() + 0.01 ? st.loopEnd() : st.beatsToSeconds (16));
+        refresh();
+        return true;
+    }
+    if (! cmd && (c == 'R' || c == 'r')) { top.onRecord(); return true; }
+    if (c == juce::KeyPress::homeKey) { st.setPosition (0); view.viewStart = 0; view.viewMoved(); return true; }
+    if (c == '=' || c == '+') { zoomAround (1.25, st.position()); return true; }
+    if (c == '-') { zoomAround (0.8, st.position()); return true; }
+    return false;
+}
+
+void StudioView::showAddTrack()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("Add track");
+    m.addItem (1, "Voice / Audio  (record or import)");
+    m.addItem (2, "Instrument  (synth)");
+    m.addItem (3, "Import audio file...");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (top.mixerButton), [this] (int r) {
+        if (r == 1) view.selectedTrack = st.addAudioTrack ("Audio " + std::to_string (st.numTracks() + 1));
+        if (r == 2)
+        {
+            int t = st.addInstrumentTrack ("Synth " + std::to_string (st.numTracks() + 1));
+            // a starter chord region, so the track makes sound (the piano roll comes in the next update)
+            const int per = st.timeSigNumerator();
+            std::vector<Note> notes;
+            const int root = 48 + st.keyRoot();
+            const bool minor = st.keyMinor();
+            for (int bar = 0; bar < 4; ++bar)
+            {
+                const int deg[] = { 0, minor ? 8 : 9, minor ? 3 : 5, minor ? 10 : 7 };   // i-VI-III-VII / I-vi-IV-V
+                const int r0 = root + deg[bar];
+                for (int iv : { 0, (minor ? (bar == 0 ? 3 : 4) : (bar == 1 ? 3 : 4)), 7 })
+                    notes.push_back ({ r0 + iv, bar * (double) per, per - 0.1, 90 });
+            }
+            st.addMidiRegion (t, st.secondsToBeats (st.position()), per * 4.0, notes);
+            view.selectedTrack = t;
+        }
+        if (r == 3)
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Import audio", songsFolder(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                      | juce::FileBrowserComponent::canSelectMultipleItems,
+                                  [this] (const juce::FileChooser& fc) {
+                for (auto& f : fc.getResults())
+                {
+                    int t = st.addAudioTrack (f.getFileNameWithoutExtension().toStdString());
+                    if (! st.addAudioRegion (t, f.getFullPathName().toStdString(), st.position()))
+                    {
+                        st.deleteTrack (t);
+                        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't import",
+                                                                f.getFileName() + " isn't an audio file Roomtone can read.");
+                    }
+                }
+                refresh();
+            });
+        }
+        refresh();
+    });
+}
+
+bool StudioView::confirmDiscard (std::function<void()> then)
+{
+    if (! st.hasChanges() || st.numTracks() == 0) { then(); return true; }
+    auto opts = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
+                    .withTitle ("Save changes?").withMessage ("This song has changes that aren't saved.")
+                    .withButton ("Save", 1).withButton ("Don't save", 2).withButton ("Cancel", 0);
+    juce::AlertWindow::showAsync (opts, [this, then] (int r) {
+        if (r == 1) { st.save(); then(); }
+        else if (r == 2) then();
+    });
+    return false;
+}
+
+void StudioView::newSong()
+{
+    confirmDiscard ([this] {
+        auto f = songsFolder().getNonexistentChildFile ("Untitled", ".roomtone", false);
+        st.newProject (f.getFullPathName().toStdString());
+        view.selected = 0; view.selectedTrack = -1; view.viewStart = 0;
+        lastTrackCount = -1;
+        refresh();
+    });
+}
+
+void StudioView::openSong()
+{
+    confirmDiscard ([this] {
+        chooser = std::make_unique<juce::FileChooser> ("Open a song", songsFolder(), "*.roomtone;*.tracktionedit");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& fc) {
+            auto f = fc.getResult();
+            if (f == juce::File()) return;
+            if (! st.openProject (f.getFullPathName().toStdString()))
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open", f.getFileName());
+            view.selected = 0; view.selectedTrack = -1; view.viewStart = 0;
+            lastTrackCount = -1;
+            refresh();
+        });
+    });
+}
+
+void StudioView::saveSong (bool askName)
+{
+    const bool untitled = juce::File (st.projectPath()).getFileNameWithoutExtension().startsWith ("Untitled");
+    if (! askName && ! untitled) { st.save(); refresh(); return; }
+    chooser = std::make_unique<juce::FileChooser> ("Save song as", juce::File (st.projectPath()), "*.roomtone");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const juce::FileChooser& fc) {
+        auto f = fc.getResult();
+        if (f == juce::File()) return;
+        st.saveAs (f.withFileExtension ("roomtone").getFullPathName().toStdString());
+        refresh();
+    });
+}
+
+void StudioView::exportMix()
+{
+    auto def = songsFolder().getChildFile (juce::File (st.projectPath()).getFileNameWithoutExtension() + ".wav");
+    chooser = std::make_unique<juce::FileChooser> ("Export the mix", def, "*.wav");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const juce::FileChooser& fc) {
+        auto f = fc.getResult();
+        if (f == juce::File()) return;
+        st.stop();
+        const bool ok = st.renderTo (f.withFileExtension ("wav").getFullPathName().toStdString());
+        juce::AlertWindow::showMessageBoxAsync (ok ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,
+            ok ? "Exported" : "Export failed", ok ? f.withFileExtension ("wav").getFullPathName() : "The mix could not be written.");
+    });
+}
+
+void StudioView::audioSettings()
+{
+    auto* sel = new juce::AudioDeviceSelectorComponent (st.audioDevices(), 0, 2, 0, 2, true, false, true, false);
+    sel->setSize (520, 440);
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (sel);
+    o.dialogTitle = "Audio settings";
+    o.dialogBackgroundColour = col::panel;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.launchAsync();
+}
+
+void StudioView::showMenu()
+{
+    juce::PopupMenu m;
+    m.addItem (1, "New song", true, false);
+    m.addItem (2, "Open...");
+    m.addItem (3, "Save");
+    m.addItem (4, "Save as...");
+    m.addSeparator();
+    m.addItem (5, "Export mix (WAV)...");
+    m.addItem (6, "Audio settings...");
+    m.addSeparator();
+    m.addItem (7, juce::String::fromUTF8 ("\xe2\x98\x95  Support Roomtone"));
+    m.addItem (8, "About Roomtone");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (top), [this] (int r) {
+        switch (r)
+        {
+            case 1: newSong(); break;
+            case 2: openSong(); break;
+            case 3: saveSong (false); break;
+            case 4: saveSong (true); break;
+            case 5: exportMix(); break;
+            case 6: audioSettings(); break;
+            case 7: juce::URL (kSupportUrl).launchInDefaultBrowser(); break;
+            case 8:
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Roomtone Studio",
+                    "Version " ROOMTONE_VERSION "\nA free music studio. Built with JUCE and Tracktion Engine (GPLv3).\n\n"
+                    "Roomtone is free. If you'd like to support it: " + juce::String (kSupportUrl));
+                break;
+            default: break;
+        }
+    });
+}
+
+} // namespace roomtone::ui

@@ -32,6 +32,18 @@ jobs:
         run: |
           exe=$(find build -name 'roomtone_fx_tests*' -type f \( -perm -u+x -o -name '*.exe' \) | head -1)
           "$exe"
+      - name: Package the app (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p pkg/Roomtone
+          cp "$(find build -name 'Roomtone.exe' -type f | head -1)" pkg/Roomtone/
+          cp docs/README-Windows.txt pkg/Roomtone/
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: Roomtone-Windows
+          path: pkg
 
   # iPad: the effects (and later the whole app) must always build for iOS too. Compile-only for now (no iPad to
   # run tests on GitHub); the downloadable iPad app comes in phase 6.

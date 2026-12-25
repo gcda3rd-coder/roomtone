@@ -1,0 +1,210 @@
+// The studio window: top bar, ruler, tracks (headers + timeline lanes), mixer.
+#pragma once
+#include "Studio.h"
+#include "Theme.h"
+#include <juce_audio_utils/juce_audio_utils.h>
+
+namespace roomtone::ui {
+
+// shared view state
+struct View
+{
+    explicit View (Studio& s) : st (s) {}
+    Studio& st;
+    double pps = 80;            // pixels per second
+    double viewStart = 0;       // seconds at the left edge of the lanes
+    uint64_t selected = 0;      // selected region
+    int selectedTrack = -1;
+    bool snap = true;
+    std::function<void()> changed;     // song changed: refresh everything
+    std::function<void()> viewMoved;   // zoom / scroll changed: repaint
+
+    double xToTime (float x) const { return viewStart + x / pps; }
+    float timeToX (double t) const { return (float) ((t - viewStart) * pps); }
+    double gridSeconds() const;   // beat, or bar when zoomed out
+    double snapTime (double t) const;
+};
+
+class Ruler : public juce::Component
+{
+public:
+    explicit Ruler (View& v) : view (v) {}
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+private:
+    View& view;
+    double dragFrom = -1;
+};
+
+class TrackHeader : public juce::Component
+{
+public:
+    TrackHeader (View&, int track);
+    void update();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    int track;
+private:
+    View& view;
+    juce::Label name;
+    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" };
+    juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox },
+                 pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
+    TrackInfo info;
+};
+
+class Lane : public juce::Component, public juce::FileDragAndDropTarget
+{
+public:
+    Lane (View&, int track);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragMove (const juce::StringArray&, int, int) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+    int track;
+    std::function<int (int yInParent)> trackAtY;   // which track a drag is over
+    std::function<void (int track, double start, double length, bool on)> ghost;   // drag preview on other lanes
+    void setGhost (double start, double length, bool on) { ghostOn = on; ghostStart = start; ghostLen = length; repaint(); }
+private:
+    enum class Drag { none, move, trimLeft, trimRight };
+    const Region* regionAt (float x) const;
+    Drag zoneOf (const Region&, float x) const;
+    void showRegionMenu (const Region&);
+    View& view;
+    std::vector<Region> regions;
+    Drag drag = Drag::none;
+    Region dragged;
+    double grabOffset = 0, previewStart = 0, previewLen = 0;
+    int previewTrack = -1;
+    bool ghostOn = false, dropHover = false;
+    double ghostStart = 0, ghostLen = 0, dropTime = 0;
+    friend class TracksArea;
+};
+
+class TracksArea : public juce::Component
+{
+public:
+    explicit TracksArea (View& v);
+    void rebuild();     // track count changed
+    void update();      // values changed
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    static constexpr int headerW = 230, rowH = 88;
+    std::function<void()> addTrackMenu;
+private:
+    View& view;
+    juce::OwnedArray<TrackHeader> headers;
+    juce::OwnedArray<Lane> lanes;
+    juce::TextButton addTrack { "+  Add track" };
+};
+
+class Playhead : public juce::Component
+{
+public:
+    explicit Playhead (View& v) : view (v) { setInterceptsMouseClicks (false, false); }
+    void paint (juce::Graphics&) override;
+private:
+    View& view;
+};
+
+class MixerStrip : public juce::Component
+{
+public:
+    MixerStrip (View&, int track);   // track -1 = master
+    void update();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void setLevel (Level l) { level = l; repaint (meterArea); }
+    int track;
+private:
+    View& view;
+    juce::Label name;
+    juce::Slider fader { juce::Slider::LinearVertical, juce::Slider::TextBoxBelow },
+                 pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
+    juce::TextButton mute { "M" }, solo { "S" };
+    juce::Rectangle<int> meterArea;
+    Level level;
+};
+
+class Mixer : public juce::Component
+{
+public:
+    explicit Mixer (View& v) : view (v) {}
+    void rebuild();
+    void update();
+    void meters();
+    void paint (juce::Graphics& g) override { g.fillAll (col::panel); }
+    void resized() override;
+private:
+    View& view;
+    juce::OwnedArray<MixerStrip> strips;
+};
+
+class TopBar : public juce::Component
+{
+public:
+    explicit TopBar (View& v);
+    void update();
+    void tick();   // transport display
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord;
+    juce::TextButton mixerButton { "Mixer" };
+private:
+    View& view;
+    juce::TextButton menu { juce::String::fromUTF8 ("\xe2\x98\xb0") }, undo { "Undo" }, redo { "Redo" },
+                     toStart { "|<" }, play { "Play" }, rec { "Rec" }, loop { "Loop" }, click { "Click" },
+                     snap { "Snap" }, add { "+ Track" };
+    juce::Label time, tempo;
+    juce::ComboBox key, sig;
+};
+
+class StudioView : public juce::Component, private juce::Timer, public juce::KeyListener
+{
+public:
+    explicit StudioView (Studio&);
+    ~StudioView() override;
+    void resized() override;
+    void paint (juce::Graphics&) override;
+    bool keyPressed (const juce::KeyPress&, juce::Component*) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void newSong();
+    void openSong();
+    void saveSong (bool askName);
+    bool confirmDiscard (std::function<void()> then);   // asks to save unsaved changes first
+private:
+    void timerCallback() override;
+    void refresh();
+    void showMenu();
+    void showAddTrack();
+    void exportMix();
+    void audioSettings();
+    void updateScroll();
+    void zoomAround (double factor, double atTime);
+    juce::File songsFolder() const;
+
+    Studio& st;
+    View view { st };
+    TopBar top { view };
+    Ruler ruler { view };
+    TracksArea tracks { view };
+    juce::Viewport scroller;
+    Playhead playhead { view };
+    juce::ScrollBar hbar { false };
+    Mixer mixer { view };
+    bool showMixer = false;
+    int lastTrackCount = -1;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::Label status;
+};
+
+} // namespace roomtone::ui

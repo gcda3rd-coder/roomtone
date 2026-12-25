@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+namespace juce { class AudioDeviceManager; }
+
 namespace roomtone {
 
 struct Note { int pitch; double startBeat; double lengthBeats; int velocity = 100; };
@@ -114,6 +116,8 @@ public:
     void beginEdit();   // groups the following changes into one undo step (called by each change anyway)
 
     bool renderTo (const std::string& wavPath);   // offline mixdown of the whole song
+
+    juce::AudioDeviceManager& audioDevices();     // for the audio settings dialog
 
     std::function<void()> onChange;   // fires (on the message thread) after the song changes
 

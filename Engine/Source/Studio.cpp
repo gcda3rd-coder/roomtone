@@ -57,6 +57,7 @@ struct Studio::Impl : private juce::ChangeListener
         edit->getUndoManager().addChangeListener (this);
         edit->editFileRetriever = [this] { return file; };
         edit->getUndoManager().clearUndoHistory();
+        edit->resetChangedStatus();
     }
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override
@@ -553,5 +554,7 @@ bool Studio::renderTo (const std::string& wav)
     out.deleteFile();
     return te::Renderer::renderToFile (*impl->edit, out, false) && out.existsAsFile();
 }
+
+juce::AudioDeviceManager& Studio::audioDevices() { return impl->engine.getDeviceManager().deviceManager; }
 
 } // namespace roomtone
