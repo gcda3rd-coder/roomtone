@@ -32,3 +32,18 @@ jobs:
         run: |
           exe=$(find build -name 'roomtone_fx_tests*' -type f \( -perm -u+x -o -name '*.exe' \) | head -1)
           "$exe"
+
+  # iPad: the effects (and later the whole app) must always build for iOS too. Compile-only for now (no iPad to
+  # run tests on GitHub); the downloadable iPad app comes in phase 6.
+  ipad:
+    runs-on: macos-latest
+    continue-on-error: true   # GitHub's Mac machines are often all busy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the effects for iPad (arm64, iOS 15+)
+        run: |
+          cmake -S . -B build-ios -G Xcode -DROOMTONE_FX_ONLY=ON -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_OSX_ARCHITECTURES=arm64
+          xcodebuild -project build-ios/Roomtone.xcodeproj -target roomtone_fx -configuration Release \
+            -sdk iphoneos CODE_SIGNING_ALLOWED=NO build | tail -n 20
+          test "${PIPESTATUS[0]}" = 0

@@ -88,6 +88,7 @@ shown per band, mid/side and stereo modes.
 3. Studio UI: layout above, tracks, regions, editors, mixer, browser, transport, project files, undo.
 4. Instruments and content: Blenda engines, drum machine, sampler, looper, CC0 loop packs, FX presets.
 5. Vocal and AI tools: AutoPitch, Retune, mastering, Splitter, voice cleaner, audio-to-MIDI, song ideas, AutoMix.
-6. iPad build (stand-alone app, .ipa download), touch layout.
+6. iPad build (stand-alone app, .ipa download), touch layout. (From phase 2 on, everything is also compiled for iPad
+   on every build, so the iPad app never falls behind.)
 7. Online: server, accounts, sync, collaboration, sharing, feed; distribution partner integration.
 8. Testing, optimisation, releases (one-click downloads from GitHub releases).
