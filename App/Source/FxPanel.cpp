@@ -1,4 +1,5 @@
 #include "FxPanel.h"
+#include "LoopBrowser.h"
 #include <cmath>
 
 namespace roomtone::ui {
@@ -296,6 +297,14 @@ namespace {
             power.setBounds (r.removeFromRight (30));
         }
         void mouseDown (const juce::MouseEvent&) override { if (onSelect) onSelect(); }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {   // drag an effect to change its place in the chain
+            if (index < 0 || e.getDistanceFromDragStart() < 6) return;
+            if (auto* c = juce::DragAndDropContainer::findParentDragContainerFor (this))
+                if (! c->isDragAndDropActive())
+                    c->startDragging (juce::String ("fxrow:") + juce::String (index), this);
+        }
+        int index = -1;   // the effect's place in the chain (-1: the EQ, which stays first)
         juce::String name;
         bool selected = false;
         juce::TextButton up { "^" }, down { "v" }, remove { "x" }, power { "On" };
@@ -328,6 +337,8 @@ void FxPanel::rebuildList()
     for (int i = 0; i < (int) fx.size(); ++i)
     {
         auto* row = new ChainRow (juce::String (i + 2) + ".  " + juce::String (fx[(size_t) i].name), true, fx[(size_t) i].bypassed);
+        row->index = i;
+        row->setMouseCursor (juce::MouseCursor::DraggingHandCursor);
         row->onSelect = [this, i] { select (i + 1); };
         row->power.onClick = [this, i, row] { view.st.setTrackEffectBypassed (track, i, ! row->power.getToggleState()); row->repaint(); };
         row->up.onClick = [this, i] { if (view.st.moveTrackEffect (track, i, i - 1)) { selectedItem = i; rebuildList(); select (selectedItem); } };
@@ -347,6 +358,58 @@ void FxPanel::rebuildList()
         addAndMakeVisible (row);
     }
     resized();
+}
+
+int FxPanel::slotAt (int y) const
+{
+    int slot = 0;
+    for (int i = 1; i < rows.size(); ++i)   // rows[0] is the EQ
+        if (y > rows[i]->getBounds().getCentreY()) slot = i;
+    return slot;
+}
+
+bool FxPanel::isInterestedInDragSource (const SourceDetails& d)
+{
+    auto s = d.description.toString();
+    return s.startsWith ("fxrow:") || ! LoopBrowser::effectFor (d.description).empty();
+}
+
+void FxPanel::itemDragMove (const SourceDetails& d) { dropSlot = slotAt (d.localPosition.y); repaint(); }
+void FxPanel::itemDragExit (const SourceDetails&) { dropSlot = -1; repaint(); }
+
+void FxPanel::itemDropped (const SourceDetails& d)
+{
+    const int slot = slotAt (d.localPosition.y);
+    dropSlot = -1;
+    auto s = d.description.toString();
+    int at = -1;
+    if (s.startsWith ("fxrow:"))
+    {
+        const int from = s.substring (6).getIntValue();
+        const int to = juce::jlimit (0, lastCount - 1, slot > from ? slot - 1 : slot);
+        view.st.beginEdit();
+        if (from != to && view.st.moveTrackEffect (track, from, to)) at = to;
+        else at = from;
+    }
+    else
+    {
+        const int i = view.st.addTrackEffect (track, LoopBrowser::effectFor (d.description));
+        if (i < 0) return;
+        at = i;
+        const int to = juce::jlimit (0, i, slot);
+        while (at > to && view.st.moveTrackEffect (track, at, at - 1)) --at;
+    }
+    rebuildList();
+    select (at + 1);
+    if (view.changed) view.changed();
+}
+
+void FxPanel::paintOverChildren (juce::Graphics& g)
+{
+    if (dropSlot < 0 || rows.isEmpty()) return;
+    const int y = dropSlot < rows.size() - 0 && dropSlot + 1 < rows.size() ? rows[dropSlot + 1]->getY() - 1 : rows.getLast()->getBottom() + 1;
+    g.setColour (col::accent);
+    g.fillRoundedRectangle ((float) rows[0]->getX(), (float) y - 2, (float) rows[0]->getWidth(), 4, 2);
 }
 
 void FxPanel::select (int item)

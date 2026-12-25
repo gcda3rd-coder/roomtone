@@ -14,8 +14,10 @@ public:
     static const LoopEntry* loopFor (const juce::var& dragDescription);   // "loop:<n>" -> the loop
     std::function<void (const LoopEntry&)> addAtPlayhead;
     std::function<void()> openLooper;
+    std::function<void (const std::string& kind)> addEffect;   // double-click on an effect: on the selected track
+    static std::string effectFor (const juce::var& dragDescription);   // "fx:<kind>" -> the kind
 private:
-    int getNumRows() override { return (int) shown.size(); }
+    int getNumRows() override { return fxMode ? (int) shownFx.size() : (int) shown.size(); }
     void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;
     void listBoxItemClicked (int row, const juce::MouseEvent&) override;
     void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override;
@@ -29,7 +31,10 @@ private:
     juce::TextEditor search;
     juce::ListBox list { "loops", this };
     juce::Label hint;
-    juce::TextButton looper { "Looper" };
+    juce::TextButton looper { "Looper" }, loopsTab { "Loops" }, fxTab { "Effects" };
+    bool fxMode = false;
+    std::vector<int> shownFx;   // into fxKinds()
+    void setMode (bool effects);
     // preview player, beside Roomtone's own playback
     juce::AudioFormatManager formats;
     juce::AudioSourcePlayer player;

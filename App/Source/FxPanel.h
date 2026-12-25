@@ -54,10 +54,15 @@ private:
     bool updating = false;
 };
 
-class FxPanel : public juce::Component
+class FxPanel : public juce::Component, public juce::DragAndDropTarget
 {
 public:
     FxPanel (View&, int track);
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void paint (juce::Graphics&) override;
     void resized() override;
     void refresh();
@@ -66,6 +71,8 @@ public:
     void select (int item);   // 0 = EQ, 1.. = effect index + 1
 private:
     void rebuildList();
+    int slotAt (int y) const;   // where a dropped effect goes in the chain (0 = first effect)
+    int dropSlot = -1;
     void showAddMenu();
     View& view;
     int selectedItem = 0;

@@ -125,3 +125,9 @@ Menu > Audio settings. At the top: what's open right now, a "Test sound" button 
   - Each audio track records from the input set in its right-click menu > Input.
 Roomtone must be run from the extracted folder (right-click the zip > Extract All), not from inside
 the zip, or the Sounds and Loops folders beside Roomtone.exe aren't found.
+
+DRAG AND DROP EFFECTS
+---------------------
+Loops > Effects tab lists every effect. Drag one onto a track (its name or its lane) to add it,
+or drop it into a track's effects chain at the place you want. Double-click puts it on the
+selected track. In the chain, drag an effect up or down to change the order.

@@ -190,6 +190,13 @@ void TrackHeader::paint (juce::Graphics& g)
     g.fillRect (getLocalBounds());
     g.setColour (juce::Colour (info.colour));
     g.fillRoundedRectangle (6, 8, 5, (float) getHeight() - 16, 2.5f);
+    if (dropHover)
+    {
+        g.setColour (col::accent.withAlpha (0.25f));
+        g.fillRect (getLocalBounds());
+        g.setColour (col::accent);
+        g.drawRect (getLocalBounds(), 2);
+    }
     g.setColour (col::dim);
     g.setFont (font (11));
     if (! info.instrument)
@@ -209,6 +216,16 @@ void TrackHeader::resized()
     eq.setBounds (getWidth() - 94, getHeight() - 26, 40, 20);
     sound.setBounds (14, getHeight() - 26, getWidth() - 116, 20);
     pan.setBounds (getWidth() - 50, 32, 34, 34);
+}
+
+bool TrackHeader::isInterestedInDragSource (const SourceDetails& d) { return ! LoopBrowser::effectFor (d.description).empty(); }
+void TrackHeader::itemDragEnter (const SourceDetails&) { dropHover = true; repaint(); }
+void TrackHeader::itemDragExit (const SourceDetails&) { dropHover = false; repaint(); }
+void TrackHeader::itemDropped (const SourceDetails& d)
+{
+    dropHover = false;
+    repaint();
+    if (view.dropEffect) view.dropEffect (track, LoopBrowser::effectFor (d.description));
 }
 
 void TrackHeader::mouseDown (const juce::MouseEvent& e)
@@ -380,7 +397,15 @@ void Lane::paint (juce::Graphics& g)
         g.setColour (col::accent.withAlpha (0.25f));
         g.fillRoundedRectangle (view.timeToX (ghostStart), 4, (float) (ghostLen * view.pps), h - 8, 5);
     }
-    if (dropHover)
+    if (dropHover && dropEffect)
+    {
+        g.setColour (col::accent.withAlpha (0.18f));
+        g.fillRect (getLocalBounds());
+        g.setColour (col::accent.brighter (0.3f));
+        g.setFont (font (13, true));
+        g.drawText ("Drop to add the effect to this track", getLocalBounds(), juce::Justification::centred);
+    }
+    else if (dropHover)
     {
         g.setColour (col::accent.withAlpha (0.8f));
         g.drawVerticalLine ((int) view.timeToX (dropTime), 0, h);
@@ -612,10 +637,14 @@ void Lane::showRegionMenu (const Region& r)
     });
 }
 
-bool Lane::isInterestedInDragSource (const SourceDetails& d) { return LoopBrowser::loopFor (d.description) != nullptr; }
+bool Lane::isInterestedInDragSource (const SourceDetails& d)
+{
+    return LoopBrowser::loopFor (d.description) != nullptr || ! LoopBrowser::effectFor (d.description).empty();
+}
 
 void Lane::itemDragMove (const SourceDetails& d)
 {
+    dropEffect = ! LoopBrowser::effectFor (d.description).empty();
     dropHover = true;
     dropTime = view.snapTime (view.xToTime ((float) d.localPosition.x));
     repaint();
@@ -629,6 +658,8 @@ void Lane::itemDropped (const SourceDetails& d)
     repaint();
     if (auto* l = LoopBrowser::loopFor (d.description))
         if (view.dropLoop) view.dropLoop (*l, track, view.snapTime (view.xToTime ((float) d.localPosition.x)));
+    const auto fx = LoopBrowser::effectFor (d.description);
+    if (! fx.empty() && view.dropEffect) view.dropEffect (track, fx);
 }
 
 bool Lane::isInterestedInFileDrag (const juce::StringArray& files)
@@ -1040,6 +1071,14 @@ StudioView::StudioView (Studio& s) : st (s)
     tracks.addTrackMenu = [this] { showAddTrack(); };
     view.openEq = [this] (int t) { showEq (t); };
     view.openMastering = [this] { openMastering(); };
+    view.dropEffect = [this] (int t, const std::string& kind) {
+        const int i = st.addTrackEffect (t, kind);
+        if (i < 0) return;
+        view.selectedTrack = t;
+        if (! (eqPanel && eqPanel->track == t)) showEq (t);
+        if (eqPanel) eqPanel->select (i + 1);
+        refresh();
+    };
     view.openPianoRoll = [this] (uint64_t id) {
         for (int t = 0; t < st.numTracks(); ++t)
             for (auto& r : st.regions (t))
@@ -1060,6 +1099,10 @@ StudioView::StudioView (Studio& s) : st (s)
             loopBrowser = std::make_unique<LoopBrowser> (view);
             loopBrowser->addAtPlayhead = [this] (const LoopEntry& l) { addLoopAt (l, -1, st.position()); };
             loopBrowser->openLooper = [this] { showLooper(); };
+            loopBrowser->addEffect = [this] (const std::string& kind) {
+                if (view.selectedTrack >= 0 && view.selectedTrack < st.numTracks()) view.dropEffect (view.selectedTrack, kind);
+                else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Effects", "Select a track first (click its name), or drag the effect onto a track.");
+            };
             addAndMakeVisible (*loopBrowser);
         }
         resized();

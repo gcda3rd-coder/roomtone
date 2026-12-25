@@ -20,6 +20,7 @@ struct View
     std::function<void()> viewMoved;   // zoom / scroll changed: repaint
     std::function<void (int track)> openEq;
     std::function<void()> openMastering;
+    std::function<void (int track, const std::string& kind)> dropEffect;   // an effect dropped on a track
     std::function<void (uint64_t region)> openPianoRoll;
     std::function<void (std::function<void (std::string)>)> chooseSound;   // shows the sound browser
     std::function<bool (int track)> isDrums;   // a drum-kit sound: its regions open in the step grid
@@ -46,10 +47,15 @@ private:
     double dragFrom = -1;
 };
 
-class TrackHeader : public juce::Component
+class TrackHeader : public juce::Component, public juce::DragAndDropTarget
 {
 public:
     TrackHeader (View&, int track);
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragEnter (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
+    bool dropHover = false;
     void update();
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -99,6 +105,7 @@ private:
     int previewTrack = -1;
     bool ghostOn = false, dropHover = false;
     double ghostStart = 0, ghostLen = 0, dropTime = 0;
+    bool dropEffect = false;
     friend class TracksArea;
 };
 

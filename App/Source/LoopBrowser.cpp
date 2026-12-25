@@ -18,8 +18,41 @@ const LoopEntry* LoopBrowser::loopFor (const juce::var& d)
     return juce::isPositiveAndBelow (i, (int) cache().size()) ? &cache()[(size_t) i] : nullptr;
 }
 
+std::string LoopBrowser::effectFor (const juce::var& d)
+{
+    auto s = d.toString();
+    return s.startsWith ("fx:") && fxKind (s.substring (3).toStdString()) ? s.substring (3).toStdString() : std::string();
+}
+
+void LoopBrowser::setMode (bool effects)
+{
+    fxMode = effects;
+    loopsTab.setToggleState (! effects, juce::dontSendNotification);
+    fxTab.setToggleState (effects, juce::dontSendNotification);
+    category.setVisible (! effects);
+    looper.setVisible (! effects);
+    search.setTextToShowWhenEmpty (effects ? "Search effects" : "Search loops", col::dim);
+    hint.setText (effects ? "Drag an effect onto a track (or into its effects chain), or double-click to put it on the selected track. "
+                            "In a chain, drag effects up and down to change their order."
+                          : "Click to hear (at its own tempo). Drag onto a track, or double-click to add it at the playhead. "
+                            "Loops follow the song's tempo and key. Drag a loop's end to repeat it.", juce::dontSendNotification);
+    list.setRowHeight (effects ? 34 : 40);
+    if (effects) { playing = -1; preview (nullptr); }
+    filter();
+    resized();
+}
+
 LoopBrowser::LoopBrowser (View& v) : view (v), all (cache())
 {
+    for (auto* b : { &loopsTab, &fxTab })
+    {
+        b->setClickingTogglesState (false);
+        b->setColour (juce::TextButton::buttonOnColourId, col::accent);
+        addAndMakeVisible (*b);
+    }
+    loopsTab.onClick = [this] { setMode (false); };
+    fxTab.onClick = [this] { setMode (true); };
+    loopsTab.setToggleState (true, juce::dontSendNotification);
     looper.setTooltip ("Mix drums, bass, chords and melodies live and swap them as the song loops");
     looper.onClick = [this] { if (openLooper) openLooper(); };
     addAndMakeVisible (looper);
@@ -58,6 +91,16 @@ LoopBrowser::~LoopBrowser()
 
 void LoopBrowser::filter()
 {
+    shownFx.clear();
+    {
+        const auto q = search.getText().trim();
+        const auto& kinds = fxKinds();
+        for (auto* g : { "Vocal", "Mastering", "Dynamics", "Tone", "Character", "Space", "Modulation" })
+            for (int i = 0; i < (int) kinds.size(); ++i)
+                if (kinds[(size_t) i].group == g && (q.isEmpty() || juce::String (kinds[(size_t) i].name).containsIgnoreCase (q)
+                                                     || juce::String (g).containsIgnoreCase (q)))
+                    shownFx.push_back (i);
+    }
     shown.clear();
     const auto cat = category.getSelectedId() > 1 ? category.getText().toStdString() : std::string();
     const auto q = search.getText().trim();
@@ -70,6 +113,23 @@ void LoopBrowser::filter()
 
 void LoopBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected)
 {
+    if (fxMode)
+    {
+        if (! juce::isPositiveAndBelow (row, (int) shownFx.size())) return;
+        const auto& k = fxKinds()[(size_t) shownFx[(size_t) row]];
+        const bool first = row == 0 || fxKinds()[(size_t) shownFx[(size_t) row - 1]].group != k.group;
+        g.setColour (selected ? col::accent.withAlpha (0.35f) : (row % 2 ? col::panel : col::panel2));
+        g.fillRect (0, 0, w, h - 1);
+        g.setColour (col::accent.withAlpha (0.8f));
+        g.fillRoundedRectangle (8.0f, 9.0f, 4.0f, (float) h - 18, 2);
+        g.setColour (col::text);
+        g.setFont (font (13, true));
+        g.drawText (k.name, 20, 0, w - 110, h, juce::Justification::centredLeft, true);
+        g.setColour (first ? col::accent.brighter (0.3f) : col::dim);
+        g.setFont (font (11));
+        g.drawText (k.group, w - 96, 0, 88, h, juce::Justification::centredRight, true);
+        return;
+    }
     if (! juce::isPositiveAndBelow (row, (int) shown.size())) return;
     const auto& l = all[(size_t) shown[(size_t) row]];
     g.setColour (selected ? col::accent.withAlpha (0.35f) : (row % 2 ? col::panel : col::panel2));
@@ -103,6 +163,7 @@ void LoopBrowser::preview (const LoopEntry* l)
 
 void LoopBrowser::listBoxItemClicked (int row, const juce::MouseEvent&)
 {
+    if (fxMode) return;
     if (! juce::isPositiveAndBelow (row, (int) shown.size())) return;
     const int i = shown[(size_t) row];
     if (playing == i) { playing = -1; preview (nullptr); return; }   // click again: stop
@@ -112,6 +173,11 @@ void LoopBrowser::listBoxItemClicked (int row, const juce::MouseEvent&)
 
 void LoopBrowser::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
 {
+    if (fxMode)
+    {
+        if (juce::isPositiveAndBelow (row, (int) shownFx.size()) && addEffect) addEffect (fxKinds()[(size_t) shownFx[(size_t) row]].id);
+        return;
+    }
     if (! juce::isPositiveAndBelow (row, (int) shown.size())) return;
     playing = -1;
     preview (nullptr);
@@ -120,6 +186,9 @@ void LoopBrowser::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
 
 juce::var LoopBrowser::getDragSourceDescription (const juce::SparseSet<int>& rows)
 {
+    if (fxMode)
+        return rows.isEmpty() || ! juce::isPositiveAndBelow (rows[0], (int) shownFx.size()) ? juce::var()
+             : juce::var (juce::String ("fx:") + fxKinds()[(size_t) shownFx[(size_t) rows[0]]].id);
     if (rows.isEmpty() || ! juce::isPositiveAndBelow (rows[0], (int) shown.size())) return {};
     playing = -1;
     preview (nullptr);
@@ -133,16 +202,19 @@ void LoopBrowser::paint (juce::Graphics& g)
     g.drawVerticalLine (0, 0, (float) getHeight());
     g.setColour (col::accent.brighter (0.2f));
     g.setFont (font (15, true));
-    g.drawText ("Loops", 12, 8, 200, 22, juce::Justification::centredLeft);
+
 }
 
 void LoopBrowser::resized()
 {
     auto r = getLocalBounds().reduced (10, 8);
-    looper.setBounds (r.removeFromTop (24).removeFromRight (80));
-    r.removeFromTop (4);
-    category.setBounds (r.removeFromTop (28));
+    auto tabs = r.removeFromTop (26);
+    looper.setBounds (tabs.removeFromRight (74));
+    tabs.removeFromRight (8);
+    loopsTab.setBounds (tabs.removeFromLeft (juce::jmin (90, tabs.getWidth() / 2)));
+    fxTab.setBounds (tabs.removeFromLeft (juce::jmin (90, tabs.getWidth())));
     r.removeFromTop (6);
+    if (! fxMode) { category.setBounds (r.removeFromTop (28)); r.removeFromTop (6); }
     search.setBounds (r.removeFromTop (28));
     r.removeFromTop (6);
     hint.setBounds (r.removeFromBottom (64));
