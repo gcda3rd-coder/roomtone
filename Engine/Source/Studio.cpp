@@ -28,10 +28,34 @@ namespace {
     };
 }
 
+// How the audio device's channels become Roomtone inputs and outputs: every input on its own (a mic on input 1
+// records as a mono track, centred), then the inputs in stereo pairs (a keyboard or stereo source); outputs in pairs.
+struct RoomtoneBehaviour : te::EngineBehaviour
+{
+    bool isDescriptionOfWaveDevicesSupported() override { return true; }
+    void describeWaveDevices (std::vector<te::WaveDeviceDescription>& out, juce::AudioIODevice& d, bool isInput) override
+    {
+        const auto names = isInput ? d.getInputChannelNames() : d.getOutputChannelNames();
+        const int n = names.size();
+        auto nameOf = [&] (int i) { return names[i].isNotEmpty() ? names[i] : juce::String ("Input ") + juce::String (i + 1); };
+        if (isInput)
+        {
+            for (int i = 0; i < n; ++i)
+                out.push_back (te::WaveDeviceDescription::withNumChannels (nameOf (i), (uint32_t) i, 1, true));
+            for (int i = 0; i + 1 < n; i += 2)
+                out.push_back (te::WaveDeviceDescription::withNumChannels (nameOf (i) + " + " + nameOf (i + 1) + " (stereo)", (uint32_t) i, 2, true));
+        }
+        else
+            for (int i = 0; i < n; i += 2)
+                out.push_back (te::WaveDeviceDescription::withNumChannels (i + 1 < n ? names[i] + " + " + names[i + 1] : names[i],
+                                                                          (uint32_t) i, i + 1 < n ? 2u : 1u, true));
+    }
+};
+
 struct Studio::Impl : private juce::ChangeListener
 {
     Studio& owner;
-    te::Engine engine { "Roomtone", nullptr, nullptr };
+    te::Engine engine { "Roomtone", nullptr, std::make_unique<RoomtoneBehaviour>() };
     std::unique_ptr<te::Edit> edit;
     juce::File file;
     std::map<uint64_t, std::unique_ptr<Meter>> meters;   // by track id
