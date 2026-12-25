@@ -50,6 +50,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void refresh();
+    void setEmbedded() { close.setVisible (false); flatOnly = true; resized(); }
     int track;
     std::function<void()> onClose;
 private:
@@ -66,6 +67,7 @@ private:
                  range  { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
     juce::Label freqL, gainL, qL, threshL, rangeL;
     bool updating = false;
+    bool flatOnly = false;
 };
 
 juce::Colour bandColour (int band);

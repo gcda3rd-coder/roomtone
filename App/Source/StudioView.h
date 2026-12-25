@@ -52,7 +52,7 @@ public:
 private:
     View& view;
     juce::Label name;
-    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, eq { "EQ" };
+    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, eq { "FX" };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox },
                  pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     TrackInfo info;
@@ -170,7 +170,7 @@ private:
     juce::ComboBox key, sig;
 };
 
-class EqPanel;
+class FxPanel;
 class PianoRoll;
 class KeysPanel;
 
@@ -209,7 +209,7 @@ private:
     juce::ScrollBar hbar { false };
     Mixer mixer { view };
     bool showMixer = false;
-    std::unique_ptr<EqPanel> eqPanel;
+    std::unique_ptr<FxPanel> eqPanel;   // the track's effects (EQ first)
     std::unique_ptr<PianoRoll> roll;
     std::unique_ptr<KeysPanel> keysPanel;
     void toggleKeys (bool on);

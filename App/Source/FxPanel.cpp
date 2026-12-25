@@ -1,0 +1,419 @@
+#include "FxPanel.h"
+#include <cmath>
+
+namespace roomtone::ui {
+
+// ============================================================================ BandStrip
+
+BandStrip::BandStrip (View& v, int t, int e) : view (v), track (t), effect (e) { startTimerHz (20); }
+
+int BandStrip::bands() const { return juce::jlimit (1, 6, (int) std::round (view.st.effectParam (track, effect, "bands"))); }
+
+std::vector<double> BandStrip::splits() const
+{
+    std::vector<double> s;
+    for (int i = 0; i < bands() - 1; ++i)
+        s.push_back (view.st.effectParam (track, effect, "xo" + std::to_string (i + 1)));
+    std::sort (s.begin(), s.end());
+    return s;
+}
+
+void BandStrip::paint (juce::Graphics& g)
+{
+    const float w = (float) getWidth(), h = (float) getHeight();
+    g.setColour (col::bg);
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 6);
+    auto sp = splits();
+    std::vector<float> edges { 0.0f };
+    for (double f : sp) edges.push_back (fToX (f));
+    edges.push_back (w);
+    for (int b = 0; b < bands(); ++b)
+    {
+        juce::Rectangle<float> r (edges[(size_t) b], 0, edges[(size_t) b + 1] - edges[(size_t) b], h);
+        const bool sel = b == selected;
+        g.setColour (bandColour (b).withAlpha (sel ? 0.30f : 0.13f));
+        g.fillRect (r.reduced (1, 1));
+        // the band's meter: gain reduction (down from the top) or gain change
+        const double m = view.st.effectMeterDb (track, effect, b);
+        const float mh = (float) juce::jlimit (0.0, 1.0, std::abs (m) / 24.0) * (h - 22);
+        g.setColour (bandColour (b).withAlpha (0.85f));
+        if (m < 0) g.fillRect (r.getCentreX() - 5, 18.0f, 10.0f, mh);
+        else g.fillRect (r.getCentreX() - 5, h - 4 - mh, 10.0f, mh);
+        g.setColour (sel ? juce::Colours::white : col::text);
+        g.setFont (font (12, sel));
+        g.drawText ("Band " + juce::String (b + 1) + (std::abs (m) > 0.05 ? "  " + juce::String (m, 1) + " dB" : ""),
+                    r.withHeight (18).toNearestInt(), juce::Justification::centred);
+        const bool solo = view.st.effectParam (track, effect, bandParamId (b, "solo")) > 0.5;
+        const bool byp = view.st.effectParam (track, effect, bandParamId (b, "bypass")) > 0.5;
+        if (solo || byp)
+        {
+            g.setColour (solo ? col::solo : col::mute);
+            g.drawText (solo ? "SOLO" : "BYPASS", r.withTrimmedTop (h - 18).toNearestInt(), juce::Justification::centred);
+        }
+    }
+    g.setFont (font (11));
+    for (size_t i = 0; i < sp.size(); ++i)
+    {
+        const float x = fToX (sp[i]);
+        g.setColour (juce::Colours::white.withAlpha (draggingSplit == (int) i ? 1.0f : 0.7f));
+        g.drawLine (x, 0, x, h, 2);
+        g.setColour (col::text);
+        g.drawText (sp[i] >= 1000 ? juce::String (sp[i] / 1000, 1) + "k" : juce::String ((int) sp[i]), (int) x - 30, (int) h - 16, 60, 14,
+                    juce::Justification::centred);
+    }
+}
+
+void BandStrip::mouseMove (const juce::MouseEvent& e)
+{
+    bool near = false;
+    for (double f : splits()) near |= std::abs (fToX (f) - e.position.x) < 6;
+    setMouseCursor (near ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
+}
+
+void BandStrip::mouseDown (const juce::MouseEvent& e)
+{
+    auto sp = splits();
+    draggingSplit = -1;
+    for (size_t i = 0; i < sp.size(); ++i)
+        if (std::abs (fToX (sp[i]) - e.position.x) < 6) draggingSplit = (int) i;
+    if (draggingSplit >= 0) { view.st.beginEdit(); return; }
+    int b = 0;
+    for (double f : sp) if (e.position.x > fToX (f)) ++b;
+    selected = b;
+    if (selectionChanged) selectionChanged();
+    repaint();
+}
+
+void BandStrip::mouseDrag (const juce::MouseEvent& e)
+{
+    if (draggingSplit < 0) return;
+    auto sp = splits();
+    const double lo = draggingSplit > 0 ? sp[(size_t) draggingSplit - 1] * 1.25 : 30.0;
+    const double hi = draggingSplit + 1 < (int) sp.size() ? sp[(size_t) draggingSplit + 1] / 1.25 : 18000.0;
+    sp[(size_t) draggingSplit] = juce::jlimit (lo, hi, xToF (e.position.x));
+    for (size_t i = 0; i < sp.size(); ++i)   // written back sorted
+        view.st.setEffectParam (track, effect, "xo" + std::to_string (i + 1), std::round (sp[i]));
+    repaint();
+}
+
+void BandStrip::mouseUp (const juce::MouseEvent&)
+{
+    if (draggingSplit >= 0 && view.changed) view.changed();
+    draggingSplit = -1;
+}
+
+// ============================================================================ EffectEditor
+
+EffectEditor::EffectEditor (View& v, int t, int e) : view (v), track (t), effect (e)
+{
+    auto fx = view.st.trackEffects (track);
+    if (juce::isPositiveAndBelow (effect, (int) fx.size())) kind = fxKind (fx[(size_t) effect].kind);
+    if (kind && kind->multiband)
+    {
+        strip = std::make_unique<BandStrip> (view, track, effect);
+        strip->selectionChanged = [this] { refresh(); };
+        addAndMakeVisible (*strip);
+    }
+    for (auto* l : { &bandTitle, &globalTitle })
+    {
+        l->setFont (font (12, true));
+        l->setColour (juce::Label::textColourId, col::dim);
+        addAndMakeVisible (*l);
+    }
+    build();
+    refresh();
+}
+
+std::string EffectEditor::idFor (const FxParam& p) const
+{
+    return p.perBand ? bandParamId (strip ? strip->selected : 0, p.id) : p.id;
+}
+
+void EffectEditor::build()
+{
+    if (! kind) return;
+    for (auto& p : kind->params)
+    {
+        if (p.id == "bands" || p.id.rfind ("xo", 0) == 0) { if (p.id != "bands") continue; }
+        auto c = std::make_unique<Control>();
+        c->spec = p;
+        auto* raw = c.get();
+        if (p.toggle)
+        {
+            c->button = std::make_unique<juce::TextButton> (p.label);
+            c->button->setClickingTogglesState (true);
+            c->button->setColour (juce::TextButton::buttonColourId, col::line);
+            c->button->onClick = [this, raw] {
+                if (updating) return;
+                view.st.beginEdit();
+                view.st.setEffectParam (track, effect, idFor (raw->spec), raw->button->getToggleState() ? 1 : 0);
+                refresh();
+            };
+            addAndMakeVisible (*c->button);
+        }
+        else if (! p.choices.empty())
+        {
+            c->combo = std::make_unique<juce::ComboBox>();
+            for (size_t i = 0; i < p.choices.size(); ++i) c->combo->addItem (p.choices[i], (int) i + 1);
+            c->combo->onChange = [this, raw] {
+                if (updating) return;
+                view.st.beginEdit();
+                view.st.setEffectParam (track, effect, idFor (raw->spec), raw->combo->getSelectedId() - 1);
+            };
+            addAndMakeVisible (*c->combo);
+        }
+        else
+        {
+            c->slider = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
+            const bool whole = p.id == "bands" || p.id == "bits";
+            c->slider->setRange (p.lo, p.hi, whole ? 1.0 : 0.01);
+            if (p.mid > 0 && p.mid > p.lo && p.mid < p.hi) c->slider->setSkewFactorFromMidPoint (p.mid);
+            c->slider->setTextValueSuffix (p.unit);
+            c->slider->setNumDecimalPlacesToDisplay (whole ? 0 : (p.hi - p.lo > 100 ? 0 : 1));
+            c->slider->setDoubleClickReturnValue (true, p.def);
+            c->slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 76, 18);
+            c->slider->onDragStart = [this] { view.st.beginEdit(); };
+            c->slider->onValueChange = [this, raw] {
+                if (updating) return;
+                if (! raw->slider->isMouseButtonDown()) view.st.beginEdit();
+                view.st.setEffectParam (track, effect, idFor (raw->spec), raw->slider->getValue());
+                if (raw->spec.id == "bands") { if (strip) { strip->selected = juce::jmin (strip->selected, (int) raw->slider->getValue() - 1); strip->repaint(); } }
+            };
+            c->label = std::make_unique<juce::Label> ("", p.label);
+            c->label->setJustificationType (juce::Justification::centred);
+            c->label->setFont (font (11.5f));
+            c->label->setColour (juce::Label::textColourId, col::dim);
+            addAndMakeVisible (*c->label);
+            addAndMakeVisible (*c->slider);
+        }
+        (p.perBand ? bandControls : globalControls).push_back (std::move (c));
+    }
+}
+
+void EffectEditor::refresh()
+{
+    updating = true;
+    const int b = strip ? strip->selected : 0;
+    bandTitle.setText (strip ? "BAND " + juce::String (b + 1) : "", juce::dontSendNotification);
+    bandTitle.setColour (juce::Label::textColourId, bandColour (b));
+    globalTitle.setText (kind && kind->multiband ? "ALL BANDS" : "", juce::dontSendNotification);
+    for (auto* list : { &bandControls, &globalControls })
+        for (auto& c : *list)
+        {
+            const double v = view.st.effectParam (track, effect, idFor (c->spec));
+            if (c->slider && ! c->slider->isMouseButtonDown()) c->slider->setValue (v, juce::dontSendNotification);
+            if (c->button) c->button->setToggleState (v > 0.5, juce::dontSendNotification);
+            if (c->combo) c->combo->setSelectedId ((int) std::round (v) + 1, juce::dontSendNotification);
+        }
+    updating = false;
+    if (strip) strip->repaint();
+}
+
+void EffectEditor::paint (juce::Graphics& g)
+{
+    if (! kind)
+    {
+        g.setColour (col::dim);
+        g.drawText ("This effect was removed.", getLocalBounds(), juce::Justification::centred);
+    }
+}
+
+void EffectEditor::resized()
+{
+    auto r = getLocalBounds();
+    if (strip)
+        strip->setBounds (r.removeFromTop (juce::jmin (92, r.getHeight() / 3)).reduced (0, 2));
+    r.removeFromTop (4);
+    auto layout = [] (std::vector<std::unique_ptr<Control>>& list, juce::Rectangle<int> area) {
+        const int knobW = 84, rowH = area.getHeight();
+        int x = area.getX();
+        for (auto& c : list)
+        {
+            if (c->slider)
+            {
+                c->label->setBounds (x, area.getY(), knobW, 16);
+                c->slider->setBounds (x, area.getY() + 16, knobW, juce::jmin (rowH - 16, 84));
+                x += knobW + 4;
+            }
+        }
+        int y = area.getY() + 4;
+        for (auto& c : list)   // buttons and lists stacked after the knobs
+        {
+            if (c->button) { c->button->setBounds (x, y, 120, 24); y += 28; }
+            if (c->combo) { c->combo->setBounds (x, y, 120, 24); y += 28; }
+            if (y + 24 > area.getBottom()) { y = area.getY() + 4; x += 126; }
+        }
+    };
+    if (strip)
+    {
+        auto bandArea = r.removeFromTop (juce::jmax (112, r.getHeight() / 2));
+        bandTitle.setBounds (bandArea.removeFromLeft (92).withHeight (20));
+        layout (bandControls, bandArea);
+        r.removeFromTop (4);
+        globalTitle.setBounds (r.removeFromLeft (92).withHeight (20));
+        layout (globalControls, r);
+    }
+    else
+        layout (globalControls, r.withHeight (juce::jmin (r.getHeight(), 130)));
+}
+
+// ============================================================================ FxPanel
+
+namespace {
+    struct ChainRow : juce::Component
+    {
+        ChainRow (juce::String n, bool canMove, bool bypassed) : name (n)
+        {
+            setRepaintsOnMouseActivity (true);
+            if (canMove)
+            {
+                for (auto* b : { &up, &down, &remove, &power })
+                {
+                    b->setColour (juce::TextButton::buttonColourId, col::line);
+                    addAndMakeVisible (*b);
+                }
+                power.setClickingTogglesState (true);
+                power.setToggleState (! bypassed, juce::dontSendNotification);
+                power.setColour (juce::TextButton::buttonOnColourId, col::play.darker (0.3f));
+                power.setTooltip ("On / bypass");
+                remove.setTooltip ("Remove");
+            }
+        }
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (selected ? col::accent.withAlpha (0.35f) : isMouseOver() ? col::panel2.brighter (0.05f) : col::panel2);
+            g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (1), 5);
+            g.setColour (power.isVisible() && ! power.getToggleState() ? col::dim : col::text);
+            g.setFont (font (13, selected));
+            g.drawText (name, 10, 0, getWidth() - 110, getHeight(), juce::Justification::centredLeft, true);
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (4);
+            remove.setBounds (r.removeFromRight (24)); r.removeFromRight (2);
+            down.setBounds (r.removeFromRight (22)); r.removeFromRight (2);
+            up.setBounds (r.removeFromRight (22)); r.removeFromRight (2);
+            power.setBounds (r.removeFromRight (30));
+        }
+        void mouseDown (const juce::MouseEvent&) override { if (onSelect) onSelect(); }
+        juce::String name;
+        bool selected = false;
+        juce::TextButton up { "^" }, down { "v" }, remove { "x" }, power { "On" };
+        std::function<void()> onSelect;
+    };
+}
+
+FxPanel::FxPanel (View& v, int t) : track (t), view (v)
+{
+    title.setFont (font (15, true));
+    title.setColour (juce::Label::textColourId, col::accent.brighter (0.2f));
+    addAndMakeVisible (title);
+    close.onClick = [this] { if (onClose) onClose(); };
+    add.onClick = [this] { showAddMenu(); };
+    addAndMakeVisible (close);
+    addAndMakeVisible (add);
+    rebuildList();
+    select (0);
+}
+
+void FxPanel::rebuildList()
+{
+    rows.clear();
+    auto fx = view.st.trackEffects (track);
+    lastCount = (int) fx.size();
+    auto* eqRow = new ChainRow ("EQ (6-band)", false, false);
+    eqRow->onSelect = [this] { select (0); };
+    rows.add (eqRow);
+    addAndMakeVisible (eqRow);
+    for (int i = 0; i < (int) fx.size(); ++i)
+    {
+        auto* row = new ChainRow (juce::String (i + 2) + ".  " + juce::String (fx[(size_t) i].name), true, fx[(size_t) i].bypassed);
+        row->onSelect = [this, i] { select (i + 1); };
+        row->power.onClick = [this, i, row] { view.st.setTrackEffectBypassed (track, i, ! row->power.getToggleState()); row->repaint(); };
+        row->up.onClick = [this, i] { if (view.st.moveTrackEffect (track, i, i - 1)) { selectedItem = i; rebuildList(); select (selectedItem); } };
+        row->down.onClick = [this, i] { if (view.st.moveTrackEffect (track, i, i + 1)) { selectedItem = i + 2; rebuildList(); select (selectedItem); } };
+        row->remove.onClick = [this, i] {
+            juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<FxPanel> (this), i] {
+                if (! sp) return;
+                sp->view.st.removeTrackEffect (sp->track, i);
+                sp->rebuildList();
+                sp->select (juce::jmin (sp->selectedItem, sp->lastCount));
+                if (sp->view.changed) sp->view.changed();
+            });
+        };
+        row->up.setEnabled (i > 0);
+        row->down.setEnabled (i + 1 < (int) fx.size());
+        rows.add (row);
+        addAndMakeVisible (row);
+    }
+    resized();
+}
+
+void FxPanel::select (int item)
+{
+    selectedItem = juce::jlimit (0, lastCount, item);
+    for (int i = 0; i < rows.size(); ++i)
+        if (auto* r = dynamic_cast<ChainRow*> (rows[i])) { r->selected = i == selectedItem; r->repaint(); }
+    if (editor) removeChildComponent (editor.get());
+    if (selectedItem == 0)
+    {
+        auto eq = std::make_unique<EqPanel> (view, track);
+        eq->setEmbedded();
+        editor = std::move (eq);
+    }
+    else
+        editor = std::make_unique<EffectEditor> (view, track, selectedItem - 1);
+    addAndMakeVisible (*editor);
+    refresh();
+    resized();
+}
+
+void FxPanel::showAddMenu()
+{
+    juce::PopupMenu m;
+    std::map<std::string, juce::PopupMenu> groups;
+    const auto& kinds = fxKinds();
+    for (size_t i = 0; i < kinds.size(); ++i)
+        groups[kinds[i].group].addItem ((int) i + 1, kinds[i].name);
+    for (auto* g : { "Dynamics", "Tone", "Character", "Space", "Modulation" })
+        if (groups.count (g)) m.addSubMenu (g, groups[g]);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (add), [this] (int r) {
+        if (r <= 0) return;
+        const int i = view.st.addTrackEffect (track, fxKinds()[(size_t) r - 1].id);
+        rebuildList();
+        select (i + 1);
+        if (view.changed) view.changed();
+    });
+}
+
+void FxPanel::refresh()
+{
+    title.setText (juce::String::fromUTF8 ("Effects  \xc2\xb7  ") + juce::String (view.st.trackInfo (track).name), juce::dontSendNotification);
+    if ((int) view.st.trackEffects (track).size() != lastCount) { rebuildList(); select (selectedItem); return; }
+    if (auto* e = dynamic_cast<EffectEditor*> (editor.get())) e->refresh();
+    if (auto* e = dynamic_cast<EqPanel*> (editor.get())) e->refresh();
+}
+
+void FxPanel::paint (juce::Graphics& g)
+{
+    g.fillAll (col::panel);
+    g.setColour (col::line);
+    g.drawHorizontalLine (0, 0, (float) getWidth());
+}
+
+void FxPanel::resized()
+{
+    auto r = getLocalBounds().reduced (10, 8);
+    auto head = r.removeFromTop (28);
+    close.setBounds (head.removeFromRight (70));
+    title.setBounds (head);
+    r.removeFromTop (6);
+    auto list = r.removeFromLeft (250);
+    r.removeFromLeft (10);
+    for (auto* row : rows) row->setBounds (list.removeFromTop (34));
+    list.removeFromTop (6);
+    add.setBounds (list.removeFromTop (30));
+    if (editor) editor->setBounds (r);
+}
+
+} // namespace roomtone::ui

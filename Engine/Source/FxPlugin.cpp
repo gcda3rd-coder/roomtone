@@ -1,0 +1,667 @@
+#include "FxPlugin.h"
+#include "roomtone/fx/Eq6.h"
+#include "roomtone/fx/Gate6.h"
+#include "roomtone/fx/Limiter6.h"
+#include "roomtone/fx/MultiComp.h"
+#include "roomtone/fx/Shape6.h"
+#include <cmath>
+#include <map>
+
+namespace roomtone {
+
+namespace te = tracktion;
+using namespace fx;
+
+// ============================================================================ the kinds
+
+std::string bandParamId (int band, const std::string& id) { return "b" + std::to_string (band) + "_" + id; }
+
+static FxParam P (std::string id, std::string label, double lo, double hi, double def, std::string unit = "", double mid = 0)
+{
+    FxParam p; p.id = std::move (id); p.label = std::move (label); p.lo = lo; p.hi = hi; p.def = def; p.unit = std::move (unit); p.mid = mid;
+    return p;
+}
+static FxParam B (FxParam p) { p.perBand = true; return p; }
+static FxParam T (std::string id, std::string label, bool def, bool perBand = false)
+{
+    FxParam p = P (std::move (id), std::move (label), 0, 1, def ? 1 : 0); p.toggle = true; p.perBand = perBand; return p;
+}
+static FxParam C (std::string id, std::string label, std::vector<std::string> choices, int def, bool perBand = false)
+{
+    FxParam p = P (std::move (id), std::move (label), 0, (double) choices.size() - 1, def); p.choices = std::move (choices); p.perBand = perBand; return p;
+}
+
+static std::vector<FxParam> crossover (int bands, std::vector<double> xo)
+{
+    std::vector<FxParam> v { P ("bands", "Bands", 1, 6, bands) };
+    v.back().mid = 0;
+    for (int i = 0; i < 5; ++i)
+        v.push_back (P ("xo" + std::to_string (i + 1), "Split " + std::to_string (i + 1), 30, 18000, xo[(size_t) i], " Hz", 1000));
+    return v;
+}
+
+static std::vector<FxParam> join (std::vector<FxParam> a, const std::vector<FxParam>& b) { a.insert (a.end(), b.begin(), b.end()); return a; }
+
+static std::vector<FxParam> wetFilters (double lowCut, double highCut)
+{
+    return { P ("lowcut", "Wet low cut", 20, 2000, lowCut, " Hz", 200), P ("highcut", "Wet high cut", 1000, 20000, highCut, " Hz", 6000) };
+}
+
+const std::vector<FxKind>& fxKinds()
+{
+    static const std::vector<FxKind> kinds = [] {
+        const std::vector<double> xo3 { 150, 2500, 8000, 12000, 16000 };
+        std::vector<FxKind> k;
+        k.push_back ({ "comp6", "Multiband compressor", "Dynamics", true, join (crossover (3, xo3), {
+            P ("mix", "Mix", 0, 100, 100, " %"), P ("out", "Output", -24, 24, 0, " dB"),
+            B (P ("threshold", "Threshold", -60, 0, -18, " dB")), B (P ("ratio", "Ratio", 1, 20, 3, ":1", 4)),
+            B (P ("knee", "Knee", 0, 24, 6, " dB")), B (P ("attack", "Attack", 0.1, 200, 10, " ms", 20)),
+            B (P ("release", "Release", 5, 2000, 120, " ms", 200)), B (P ("makeup", "Makeup", -12, 24, 0, " dB")),
+            T ("solo", "Solo", false, true), T ("bypass", "Bypass", false, true) }) });
+        k.push_back ({ "gate6", "Multiband gate", "Dynamics", true, join (crossover (1, xo3), {
+            B (P ("threshold", "Threshold", -90, 0, -50, " dB")), B (P ("ratio", "Ratio", 1, 20, 4, ":1", 4)),
+            B (P ("range", "Range", 0, 80, 40, " dB")), B (P ("attack", "Attack", 0.1, 50, 1, " ms", 5)),
+            B (P ("hold", "Hold", 0, 500, 30, " ms", 60)), B (P ("release", "Release", 5, 2000, 150, " ms", 200)),
+            T ("solo", "Solo", false, true), T ("bypass", "Bypass", false, true) }) });
+        k.push_back ({ "deess6", "De-esser", "Dynamics", true, join (crossover (3, { 4000, 9000, 12000, 15000, 17000 }), {
+            T ("listen", "Listen", false),
+            T ("on", "On", false, true), B (P ("threshold", "Threshold (over the mix)", 0, 24, 6, " dB")),
+            B (P ("maxReduction", "Max reduction", 0, 24, 8, " dB")), B (P ("attack", "Attack", 0.1, 20, 0.5, " ms", 2)),
+            B (P ("release", "Release", 5, 500, 60, " ms", 80)) }) });
+        k.push_back ({ "sat6", "Multiband saturation", "Character", true, join (crossover (3, xo3), {
+            T ("autoGain", "Auto gain", true),
+            B (P ("drive", "Drive", 0, 36, 6, " dB")), C ("type", "Type", { "Tape", "Tube", "Clip", "Fuzz" }, 0, true),
+            B (P ("mix", "Mix", 0, 100, 100, " %")), B (P ("out", "Output", -24, 12, 0, " dB")),
+            T ("solo", "Solo", false, true), T ("bypass", "Bypass", false, true) }) });
+        k.push_back ({ "imager6", "Stereo imager", "Tone", true, join (crossover (3, xo3), {
+            B (P ("width", "Width", 0, 200, 100, " %")), B (P ("pan", "Pan", -100, 100, 0, "")),
+            T ("solo", "Solo", false, true), T ("bypass", "Bypass", false, true) }) });
+        k.push_back ({ "trans6", "Transient shaper", "Dynamics", true, join (crossover (1, xo3), {
+            B (P ("attackDb", "Attack", -24, 24, 0, " dB")), B (P ("sustainDb", "Sustain", -24, 24, 0, " dB")),
+            B (P ("speed", "Speed", 1, 200, 20, " ms", 20)), T ("solo", "Solo", false, true), T ("bypass", "Bypass", false, true) }) });
+        k.push_back ({ "limit6", "Multiband limiter", "Dynamics", true, join (crossover (1, xo3), {
+            P ("input", "Input gain", -12, 24, 0, " dB"), P ("ceiling", "Ceiling", -12, 0, -1, " dB"), P ("release", "Release", 5, 1000, 80, " ms", 100),
+            B (P ("threshold", "Band threshold", -24, 0, 0, " dB")), T ("solo", "Solo", false, true), T ("bypass", "Bypass", false, true) }) });
+        k.push_back ({ "reverb", "Reverb", "Space", false, join ({
+            C ("type", "Type", { "Room", "Hall", "Plate", "Spring" }, 1), P ("size", "Size", 0, 100, 60, " %"),
+            P ("damping", "Damping", 0, 100, 45, " %"), P ("width", "Width", 0, 100, 100, " %"),
+            P ("predelay", "Pre-delay", 0, 200, 20, " ms", 40), P ("mix", "Mix", 0, 100, 25, " %") }, wetFilters (200, 9000)) });
+        k.push_back ({ "delay", "Delay", "Space", false, join ({
+            T ("sync", "Tempo sync", true), C ("note", "Note", { "1/2", "1/4", "1/4 dotted", "1/4 triplet", "1/8", "1/8 dotted", "1/8 triplet", "1/16" }, 4),
+            P ("time", "Time (not synced)", 1, 2000, 350, " ms", 300), P ("feedback", "Feedback", 0, 95, 35, " %"),
+            T ("pingpong", "Ping-pong", false), T ("tape", "Tape", false), P ("mix", "Mix", 0, 100, 25, " %") }, wetFilters (150, 8000)) });
+        k.push_back ({ "chorus", "Chorus", "Modulation", false, join ({
+            P ("rate", "Rate", 0.05, 5, 0.8, " Hz", 1), P ("depth", "Depth", 0, 100, 40, " %"), P ("mix", "Mix", 0, 100, 50, " %") },
+            wetFilters (80, 16000)) });
+        k.push_back ({ "flanger", "Flanger", "Modulation", false, join ({
+            P ("rate", "Rate", 0.05, 5, 0.25, " Hz", 0.8), P ("depth", "Depth", 0, 100, 60, " %"),
+            P ("feedback", "Feedback", -95, 95, 40, " %"), P ("mix", "Mix", 0, 100, 50, " %") }, wetFilters (40, 18000)) });
+        k.push_back ({ "phaser", "Phaser", "Modulation", false, {
+            P ("rate", "Rate", 0.05, 5, 0.4, " Hz", 0.8), P ("depth", "Depth", 0, 100, 70, " %"),
+            C ("stages", "Stages", { "4", "8", "12" }, 1), P ("feedback", "Feedback", 0, 90, 30, " %"), P ("mix", "Mix", 0, 100, 50, " %") } });
+        k.push_back ({ "tremolo", "Tremolo / auto-pan", "Modulation", false, {
+            C ("mode", "Mode", { "Tremolo", "Auto-pan" }, 0), C ("shape", "Shape", { "Smooth", "Square" }, 0),
+            P ("rate", "Rate", 0.1, 20, 4, " Hz", 3), P ("depth", "Depth", 0, 100, 60, " %") } });
+        k.push_back ({ "lofi", "Lo-fi", "Character", false, {
+            P ("bits", "Bits", 2, 16, 8, ""), P ("rate", "Sample rate", 1000, 48000, 11025, " Hz", 8000),
+            P ("drive", "Drive", 0, 24, 0, " dB"), P ("mix", "Mix", 0, 100, 100, " %") } });
+        return k;
+    }();
+    return kinds;
+}
+
+const FxKind* fxKind (const std::string& id)
+{
+    for (auto& k : fxKinds())
+        if (k.id == id) return &k;
+    return nullptr;
+}
+
+// flattened value layout: each param once, per-band ones six times
+namespace {
+    struct Layout
+    {
+        std::vector<std::string> ids;
+        std::vector<double> defaults;
+        std::map<std::string, int> index;
+        explicit Layout (const FxKind& k)
+        {
+            for (auto& p : k.params)
+            {
+                if (p.perBand)
+                    for (int b = 0; b < 6; ++b) add (bandParamId (b, p.id), p.def);
+                else
+                    add (p.id, p.def);
+            }
+        }
+        void add (const std::string& id, double def) { index[id] = (int) ids.size(); ids.push_back (id); defaults.push_back (def); }
+    };
+
+    const Layout& layoutOf (const FxKind& k)
+    {
+        static std::map<std::string, std::unique_ptr<Layout>> cache;
+        auto& l = cache[k.id];
+        if (! l) l = std::make_unique<Layout> (k);
+        return *l;
+    }
+}
+
+// ============================================================================ the DSP
+
+struct FxPlugin::Processor
+{
+    virtual ~Processor() = default;
+    virtual void prepare (double sr) = 0;
+    virtual void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>& bv, double bpm) = 0;
+    virtual void process (float* L, float* R, int n) = 0;
+    virtual double meter (int) const { return 0; }
+    virtual int latency() const { return 0; }
+    virtual double tail() const { return 0; }
+};
+
+namespace {
+
+void crossoverFreqs (const std::function<double (const char*)>& v, int& bands, double* f)
+{
+    bands = juce::jlimit (1, 6, (int) std::round (v ("bands")));
+    const char* ids[] = { "xo1", "xo2", "xo3", "xo4", "xo5" };
+    for (int i = 0; i < 5; ++i) f[i] = v (ids[i]);
+    std::sort (f, f + juce::jmax (0, bands - 1));
+}
+
+struct CompP : FxPlugin::Processor
+{
+    MultiComp c;
+    void prepare (double sr) override { c.prepare (sr); }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>& bv, double) override
+    {
+        int n; double f[5]; crossoverFreqs (v, n, f);
+        c.setBands (n, f);
+        for (int b = 0; b < 6; ++b)
+            c.setBand (b, { bv (b, "threshold"), bv (b, "ratio"), bv (b, "knee"), bv (b, "attack"), bv (b, "release"), bv (b, "makeup"),
+                            bv (b, "solo") > 0.5, bv (b, "bypass") > 0.5 });
+        c.setMix (v ("mix") / 100);
+        c.setOutputDb (v ("out"));
+    }
+    void process (float* L, float* R, int n) override { c.process (L, R, n); }
+    double meter (int b) const override { return c.gainReductionDb (b); }
+};
+
+struct GateP : FxPlugin::Processor
+{
+    Gate6 g;
+    void prepare (double sr) override { g.prepare (sr); }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>& bv, double) override
+    {
+        int n; double f[5]; crossoverFreqs (v, n, f);
+        g.setBands (n, f);
+        for (int b = 0; b < 6; ++b)
+            g.setBand (b, { bv (b, "threshold"), bv (b, "ratio"), bv (b, "range"), bv (b, "attack"), bv (b, "hold"), bv (b, "release"), 4,
+                            bv (b, "solo") > 0.5, bv (b, "bypass") > 0.5 });
+    }
+    void process (float* L, float* R, int n) override { g.process (L, R, n); }
+    double meter (int b) const override { return g.attenuationDb (b); }
+};
+
+struct DeEssP : FxPlugin::Processor
+{
+    DeEsser6 d;
+    void prepare (double sr) override { d.prepare (sr); }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>& bv, double) override
+    {
+        int n; double f[5]; crossoverFreqs (v, n, f);
+        d.setBands (n, f);
+        for (int b = 0; b < 6; ++b)
+            d.setBand (b, { bv (b, "on") > 0.5, bv (b, "threshold"), bv (b, "maxReduction"), bv (b, "attack"), bv (b, "release") });
+        d.setListen (v ("listen") > 0.5);
+    }
+    void process (float* L, float* R, int n) override { d.process (L, R, n); }
+    double meter (int b) const override { return d.reductionDb (b); }
+};
+
+struct SatP : FxPlugin::Processor
+{
+    Saturate6 s;
+    void prepare (double sr) override { s.prepare (sr); }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>& bv, double) override
+    {
+        int n; double f[5]; crossoverFreqs (v, n, f);
+        s.setBands (n, f);
+        for (int b = 0; b < 6; ++b)
+        {
+            SatBand sb;
+            sb.driveDb = bv (b, "drive"); sb.mix = bv (b, "mix") / 100; sb.outDb = bv (b, "out");
+            sb.type = (SatType) juce::jlimit (0, 3, (int) std::round (bv (b, "type")));
+            sb.solo = bv (b, "solo") > 0.5; sb.bypass = bv (b, "bypass") > 0.5;
+            s.setBand (b, sb);
+        }
+        s.setAutoGain (v ("autoGain") > 0.5);
+    }
+    void process (float* L, float* R, int n) override { s.process (L, R, n); }
+};
+
+struct ImagerP : FxPlugin::Processor
+{
+    Imager6 im;
+    void prepare (double sr) override { im.prepare (sr); }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>& bv, double) override
+    {
+        int n; double f[5]; crossoverFreqs (v, n, f);
+        im.setBands (n, f);
+        for (int b = 0; b < 6; ++b)
+            im.setBand (b, { bv (b, "width") / 100, bv (b, "pan") / 100, bv (b, "solo") > 0.5, bv (b, "bypass") > 0.5 });
+    }
+    void process (float* L, float* R, int n) override { if (L != R) im.process (L, R, n); }
+};
+
+struct TransP : FxPlugin::Processor
+{
+    Transient6 t;
+    void prepare (double sr) override { t.prepare (sr); }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>& bv, double) override
+    {
+        int n; double f[5]; crossoverFreqs (v, n, f);
+        t.setBands (n, f);
+        for (int b = 0; b < 6; ++b)
+            t.setBand (b, { bv (b, "attackDb"), bv (b, "sustainDb"), bv (b, "speed"), bv (b, "solo") > 0.5, bv (b, "bypass") > 0.5 });
+    }
+    void process (float* L, float* R, int n) override { t.process (L, R, n); }
+    double meter (int b) const override { return t.gainDb (b); }
+};
+
+struct LimitP : FxPlugin::Processor
+{
+    Limiter6 l;
+    double sr = 48000;
+    void prepare (double s) override { sr = s; l.prepare (s); }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>& bv, double) override
+    {
+        int n; double f[5]; crossoverFreqs (v, n, f);
+        l.setBands (n, f);
+        for (int b = 0; b < 6; ++b)
+            l.setBand (b, { bv (b, "threshold"), v ("release"), bv (b, "solo") > 0.5, bv (b, "bypass") > 0.5 });
+        l.setInputGain (v ("input"));
+        l.setCeiling (v ("ceiling"));
+        l.setRelease (v ("release"));
+    }
+    void process (float* L, float* R, int n) override { l.process (L, R, n); }
+    double meter (int b) const override { return l.bandReductionDb (b); }
+    int latency() const override { return l.latency(); }
+};
+
+// the wet signal's low and high cut (time effects)
+struct WetFilters
+{
+    Eq6 eq;
+    void prepare (double sr) { eq.prepare (sr); }
+    void set (double low, double high)
+    {
+        EqBand a; a.on = true; a.shape = Shape::LowCut; a.freq = low; a.slope = 12;
+        EqBand b; b.on = true; b.shape = Shape::HighCut; b.freq = high; b.slope = 12;
+        eq.setBand (0, a);
+        eq.setBand (5, b);
+    }
+    void process (float* L, float* R, int n) { eq.process (L, R, n); }
+};
+
+// a stereo delay line with fractional reads
+struct Line
+{
+    std::vector<float> b[2];
+    int w = 0, size = 1;
+    void prepare (int n) { size = n; for (auto& c : b) c.assign ((size_t) n, 0.0f); w = 0; }
+    void push (float l, float r) { b[0][(size_t) w] = l; b[1][(size_t) w] = r; w = (w + 1) % size; }
+    float read (int ch, double delaySamples) const
+    {
+        double p = w - 1 - delaySamples;
+        while (p < 0) p += size;
+        const int i0 = (int) p % size, i1 = (i0 + 1) % size;
+        const float fr = (float) (p - std::floor (p));
+        return b[ch][(size_t) i0] + fr * (b[ch][(size_t) i1] - b[ch][(size_t) i0]);
+    }
+};
+
+struct ReverbP : FxPlugin::Processor
+{
+    juce::Reverb rv;
+    Line pre;
+    WetFilters wet;
+    double sr = 48000, preMs = 20, mix = 0.25;
+    std::vector<float> wl, wr;
+    void prepare (double s) override { sr = s; rv.setSampleRate (s); rv.reset(); pre.prepare ((int) (0.25 * s) + 4); wet.prepare (s); }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double) override
+    {
+        juce::Reverb::Parameters p;
+        const int type = (int) std::round (v ("type"));
+        const double typeSize[] = { 0.45, 0.85, 0.7, 0.55 }, typeDamp[] = { 0.55, 0.35, 0.15, 0.25 };
+        p.roomSize = (float) juce::jlimit (0.0, 1.0, typeSize[juce::jlimit (0, 3, type)] * (0.4 + 0.6 * v ("size") / 100) + 0.1);
+        p.damping = (float) juce::jlimit (0.0, 1.0, 0.5 * typeDamp[juce::jlimit (0, 3, type)] + 0.5 * v ("damping") / 100);
+        p.width = (float) (v ("width") / 100);
+        p.wetLevel = 1; p.dryLevel = 0;
+        rv.setParameters (p);
+        preMs = v ("predelay");
+        mix = v ("mix") / 100;
+        wet.set (v ("lowcut"), v ("highcut"));
+    }
+    void process (float* L, float* R, int n) override
+    {
+        wl.resize ((size_t) n); wr.resize ((size_t) n);
+        const double d = preMs * 0.001 * sr;
+        for (int i = 0; i < n; ++i)
+        {
+            pre.push (L[i], R[i]);
+            wl[(size_t) i] = pre.read (0, d);
+            wr[(size_t) i] = pre.read (1, d);
+        }
+        rv.processStereo (wl.data(), wr.data(), n);
+        wet.process (wl.data(), wr.data(), n);
+        const float m = (float) mix;
+        for (int i = 0; i < n; ++i)
+        {
+            L[i] = L[i] * (1 - m) + wl[(size_t) i] * m;
+            if (R != L) R[i] = R[i] * (1 - m) + wr[(size_t) i] * m;
+        }
+    }
+    double tail() const override { return 6; }
+};
+
+struct DelayP : FxPlugin::Processor
+{
+    Line line;
+    WetFilters wet;
+    double sr = 48000, delay = 0.35, fb = 0.35, mix = 0.25, phase = 0;
+    bool ping = false, tape = false;
+    float lpL = 0, lpR = 0;
+    std::vector<float> wl, wr;
+    void prepare (double s) override { sr = s; line.prepare ((int) (4.2 * s)); wet.prepare (s); }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double bpm) override
+    {
+        const double beats[] = { 2, 1, 1.5, 2.0 / 3, 0.5, 0.75, 1.0 / 3, 0.25 };
+        delay = v ("sync") > 0.5 ? 60.0 / juce::jmax (20.0, bpm) * beats[juce::jlimit (0, 7, (int) std::round (v ("note")))]
+                                 : v ("time") * 0.001;
+        delay = juce::jlimit (0.001, 4.0, delay);
+        fb = v ("feedback") / 100; mix = v ("mix") / 100;
+        ping = v ("pingpong") > 0.5; tape = v ("tape") > 0.5;
+        wet.set (v ("lowcut"), v ("highcut"));
+    }
+    void process (float* L, float* R, int n) override
+    {
+        wl.resize ((size_t) n); wr.resize ((size_t) n);
+        const float k = (float) std::exp (-2 * juce::MathConstants<double>::pi * 3500 / sr);   // tape: darker repeats
+        for (int i = 0; i < n; ++i)
+        {
+            double d = delay * sr;
+            if (tape) { phase += 0.35 / sr; d += std::sin (2 * juce::MathConstants<double>::pi * phase) * 0.0006 * sr; }
+            float yl = line.read (0, d), yr = line.read (1, d);
+            if (tape) { lpL = yl + k * (lpL - yl); lpR = yr + k * (lpR - yr); yl = std::tanh (lpL); yr = std::tanh (lpR); }
+            wl[(size_t) i] = yl; wr[(size_t) i] = yr;
+            const float inL = L[i], inR = R[i];
+            if (ping) line.push (0.5f * (inL + inR) + (float) fb * yr, (float) fb * yl);   // repeats bounce left-right
+            else line.push (inL + (float) fb * yl, inR + (float) fb * yr);
+        }
+        wet.process (wl.data(), wr.data(), n);
+        const float m = (float) mix;
+        for (int i = 0; i < n; ++i)
+        {
+            L[i] = L[i] * (1 - m) + wl[(size_t) i] * m;
+            if (R != L) R[i] = R[i] * (1 - m) + wr[(size_t) i] * m;
+        }
+    }
+    double tail() const override { return juce::jmin (12.0, delay * (fb > 0.01 ? std::log (0.001) / std::log (fb) : 1)); }
+};
+
+// chorus and flanger: modulated short delays
+struct ModDelayP : FxPlugin::Processor
+{
+    explicit ModDelayP (bool f) : flanger (f) {}
+    bool flanger;
+    Line line;
+    WetFilters wet;
+    double sr = 48000, rate = 1, depth = 0.4, fb = 0, mix = 0.5, phase = 0;
+    float lastL = 0, lastR = 0;
+    std::vector<float> wl, wr;
+    void prepare (double s) override { sr = s; line.prepare ((int) (0.05 * s)); wet.prepare (s); }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double) override
+    {
+        rate = v ("rate"); depth = v ("depth") / 100; mix = v ("mix") / 100;
+        fb = flanger ? v ("feedback") / 100 : 0;
+        wet.set (v ("lowcut"), v ("highcut"));
+    }
+    void process (float* L, float* R, int n) override
+    {
+        wl.resize ((size_t) n); wr.resize ((size_t) n);
+        const double base = flanger ? 0.0025 : 0.012, swing = flanger ? 0.002 : 0.007;
+        for (int i = 0; i < n; ++i)
+        {
+            phase += rate / sr;
+            if (phase > 1) phase -= 1;
+            const double a = std::sin (2 * juce::MathConstants<double>::pi * phase);
+            const double b = std::sin (2 * juce::MathConstants<double>::pi * (phase + 0.25));   // right voice a quarter turn later
+            const float yl = line.read (0, (base + swing * depth * a) * sr);
+            const float yr = line.read (1, (base + swing * depth * b) * sr);
+            line.push (L[i] + (float) fb * yl, R[i] + (float) fb * yr);
+            wl[(size_t) i] = yl; wr[(size_t) i] = yr;
+        }
+        wet.process (wl.data(), wr.data(), n);
+        const float m = (float) mix;
+        for (int i = 0; i < n; ++i)
+        {
+            L[i] = L[i] * (1 - m * 0.5f) + wl[(size_t) i] * m;
+            if (R != L) R[i] = R[i] * (1 - m * 0.5f) + wr[(size_t) i] * m;
+        }
+    }
+};
+
+struct PhaserP : FxPlugin::Processor
+{
+    double sr = 48000, rate = 0.4, depth = 0.7, fb = 0.3, mix = 0.5, phase = 0;
+    int stages = 8;
+    std::array<std::array<float, 12>, 2> z {};
+    float last[2] {};
+    void prepare (double s) override { sr = s; for (auto& c : z) c.fill (0); last[0] = last[1] = 0; }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double) override
+    {
+        rate = v ("rate"); depth = v ("depth") / 100; fb = v ("feedback") / 100; mix = v ("mix") / 100;
+        const int s[] = { 4, 8, 12 };
+        stages = s[juce::jlimit (0, 2, (int) std::round (v ("stages")))];
+    }
+    void process (float* L, float* R, int n) override
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            phase += rate / sr;
+            if (phase > 1) phase -= 1;
+            for (int ch = 0; ch < (R != L ? 2 : 1); ++ch)
+            {
+                const double lfo = 0.5 + 0.5 * std::sin (2 * juce::MathConstants<double>::pi * (phase + ch * 0.25));
+                const double f = 200 * std::pow (20.0, lfo * depth);   // 200 Hz .. 4 kHz sweep
+                const double t = std::tan (juce::MathConstants<double>::pi * juce::jmin (f, sr * 0.45) / sr);
+                const float a = (float) ((t - 1) / (t + 1));
+                float* x = ch ? R : L;
+                float y = x[i] + (float) fb * last[ch];
+                for (int k = 0; k < stages; ++k)   // first-order all-passes
+                {
+                    const float o = a * y + z[(size_t) ch][(size_t) k];
+                    z[(size_t) ch][(size_t) k] = y - a * o;
+                    y = o;
+                }
+                last[ch] = y;
+                x[i] = x[i] * (1 - (float) mix * 0.5f) + y * (float) mix * 0.5f;
+            }
+        }
+    }
+};
+
+struct TremoloP : FxPlugin::Processor
+{
+    double sr = 48000, rate = 4, depth = 0.6, phase = 0;
+    bool pan = false, square = false;
+    void prepare (double s) override { sr = s; }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double) override
+    {
+        pan = v ("mode") > 0.5; square = v ("shape") > 0.5; rate = v ("rate"); depth = v ("depth") / 100;
+    }
+    void process (float* L, float* R, int n) override
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            phase += rate / sr;
+            if (phase > 1) phase -= 1;
+            double s = std::sin (2 * juce::MathConstants<double>::pi * phase);
+            if (square) s = std::tanh (s * 6);   // softened square: no clicks
+            if (pan && R != L)
+            {
+                const double p = 0.5 + 0.5 * s * depth;   // constant-power auto-pan
+                const float gl = (float) std::cos (p * juce::MathConstants<double>::halfPi) * 1.4142f;
+                const float gr = (float) std::sin (p * juce::MathConstants<double>::halfPi) * 1.4142f;
+                L[i] *= gl; R[i] *= gr;
+            }
+            else
+            {
+                const float g = (float) (1 - depth * (0.5 + 0.5 * s));
+                L[i] *= g;
+                if (R != L) R[i] *= g;
+            }
+        }
+    }
+};
+
+struct LofiP : FxPlugin::Processor
+{
+    double sr = 48000, bits = 8, rate = 11025, drive = 1, mix = 1, acc = 0;
+    float held[2] {};
+    void prepare (double s) override { sr = s; acc = 0; held[0] = held[1] = 0; }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double) override
+    {
+        bits = v ("bits"); rate = v ("rate"); drive = juce::Decibels::decibelsToGain (v ("drive")); mix = v ("mix") / 100;
+    }
+    void process (float* L, float* R, int n) override
+    {
+        const double step = std::pow (2.0, bits - 1);
+        for (int i = 0; i < n; ++i)
+        {
+            acc += rate / sr;
+            if (acc >= 1)   // take a new sample at the reduced rate
+            {
+                acc -= std::floor (acc);
+                held[0] = (float) (std::round (std::tanh (L[i] * drive) * step) / step);
+                held[1] = (float) (std::round (std::tanh ((R != L ? R[i] : L[i]) * drive) * step) / step);
+            }
+            L[i] = L[i] * (1 - (float) mix) + held[0] * (float) mix;
+            if (R != L) R[i] = R[i] * (1 - (float) mix) + held[1] * (float) mix;
+        }
+    }
+};
+
+std::unique_ptr<FxPlugin::Processor> makeProcessor (const std::string& id)
+{
+    if (id == "comp6") return std::make_unique<CompP>();
+    if (id == "gate6") return std::make_unique<GateP>();
+    if (id == "deess6") return std::make_unique<DeEssP>();
+    if (id == "sat6") return std::make_unique<SatP>();
+    if (id == "imager6") return std::make_unique<ImagerP>();
+    if (id == "trans6") return std::make_unique<TransP>();
+    if (id == "limit6") return std::make_unique<LimitP>();
+    if (id == "reverb") return std::make_unique<ReverbP>();
+    if (id == "delay") return std::make_unique<DelayP>();
+    if (id == "chorus") return std::make_unique<ModDelayP> (false);
+    if (id == "flanger") return std::make_unique<ModDelayP> (true);
+    if (id == "phaser") return std::make_unique<PhaserP>();
+    if (id == "tremolo") return std::make_unique<TremoloP>();
+    if (id == "lofi") return std::make_unique<LofiP>();
+    return std::make_unique<CompP>();
+}
+
+} // namespace
+
+// ============================================================================ the plug-in
+
+const char* FxPlugin::xmlTypeName = "roomtoneFx";
+static const juce::Identifier kKindId ("fxKind");
+
+FxPlugin::FxPlugin (te::PluginCreationInfo info) : Plugin (info)
+{
+    kindPtr = fxKind (state[kKindId].toString().toStdString());
+    if (! kindPtr) { kindPtr = &fxKinds()[0]; state.setProperty (kKindId, juce::String (kindPtr->id), nullptr); }
+    auto& lay = layoutOf (*kindPtr);
+    values = std::vector<std::atomic<double>> (lay.ids.size());
+    proc = makeProcessor (kindPtr->id);
+    readState();
+    state.addListener (&watch);
+}
+
+FxPlugin::~FxPlugin()
+{
+    state.removeListener (&watch);
+    notifyListenersOfDeletion();
+}
+
+juce::String FxPlugin::getName() const { return kindPtr ? juce::String (kindPtr->name) : "Effect"; }
+
+static std::atomic<int> gVersion { 0 };   // any change: the audio thread re-reads (cheap; changes are rare)
+
+void FxPlugin::readState()
+{
+    auto& lay = layoutOf (*kindPtr);
+    for (size_t i = 0; i < lay.ids.size(); ++i)
+    {
+        auto v = state.getProperty (juce::Identifier (lay.ids[i]));
+        values[i].store (v.isVoid() ? lay.defaults[i] : (double) v, std::memory_order_relaxed);
+    }
+    ++gVersion;
+}
+
+double FxPlugin::param (const std::string& id) const
+{
+    auto& lay = layoutOf (*kindPtr);
+    auto it = lay.index.find (id);
+    return it == lay.index.end() ? 0.0 : values[(size_t) it->second].load (std::memory_order_relaxed);
+}
+
+void FxPlugin::setParam (const std::string& id, double v, juce::UndoManager* um)
+{
+    auto& lay = layoutOf (*kindPtr);
+    if (lay.index.count (id))
+        state.setProperty (juce::Identifier (id), v, um);
+}
+
+double FxPlugin::meterDb (int band) const { return proc ? proc->meter (band) : 0.0; }
+
+void FxPlugin::initialise (const te::PluginInitialisationInfo& info)
+{
+    sr = info.sampleRate;
+    proc = makeProcessor (kindPtr->id);
+    proc->prepare (sr);
+    ++gVersion;
+}
+
+void FxPlugin::reset()
+{
+    if (proc) proc->prepare (sr);
+    ++gVersion;
+}
+
+double FxPlugin::getLatencySeconds() { return proc ? proc->latency() / sr : 0.0; }
+double FxPlugin::getTailLength() const { return proc ? proc->tail() : 0.0; }
+
+void FxPlugin::applyToBuffer (const te::PluginRenderContext& fc)
+{
+    if (fc.destBuffer == nullptr || fc.bufferNumSamples <= 0 || ! proc)
+        return;
+    const int ver = gVersion.load (std::memory_order_relaxed);
+    if (ver != seenVersion)
+    {
+        auto& lay = layoutOf (*kindPtr);
+        auto v = [&] (const char* id) { auto it = lay.index.find (id); return it == lay.index.end() ? 0.0 : values[(size_t) it->second].load (std::memory_order_relaxed); };
+        auto bv = [&] (int b, const char* id) { auto it = lay.index.find (bandParamId (b, id)); return it == lay.index.end() ? 0.0 : values[(size_t) it->second].load (std::memory_order_relaxed); };
+        const double bpm = edit.tempoSequence.getTempos()[0]->getBpm();
+        proc->update (v, bv, bpm);
+        seenVersion = ver;
+    }
+    auto& buf = *fc.destBuffer;
+    float* L = buf.getWritePointer (0, fc.bufferStartSample);
+    float* R = buf.getNumChannels() > 1 ? buf.getWritePointer (1, fc.bufferStartSample) : L;
+    proc->process (L, R, fc.bufferNumSamples);
+}
+
+} // namespace roomtone

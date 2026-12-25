@@ -1,5 +1,5 @@
 #include "StudioView.h"
-#include "EqPanel.h"
+#include "FxPanel.h"
 #include "PianoRoll.h"
 #include "KeysPanel.h"
 #include <cmath>
@@ -129,7 +129,7 @@ TrackHeader::TrackHeader (View& v, int t) : track (t), view (v)
                 "No audio input was found. Choose one in Menu > Audio settings, then arm the track again.");
         }
     };
-    eq.setTooltip ("Open this track's 6-band EQ");
+    eq.setTooltip ("This track's effects: the 6-band EQ, compressor, reverb, delay and more");
     eq.setColour (juce::TextButton::buttonColourId, col::line);
     eq.onClick = [this] { if (view.openEq) view.openEq (track); };
     addAndMakeVisible (eq);
@@ -979,7 +979,7 @@ void StudioView::showEq (int t)
     closePanels();
     if (! same)
     {
-        eqPanel = std::make_unique<EqPanel> (view, t);
+        eqPanel = std::make_unique<FxPanel> (view, t);
         eqPanel->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] {
             if (sp) { sp->closePanels(); sp->resized(); } }); };
         showMixer = false;
@@ -1047,7 +1047,7 @@ void StudioView::resized()
     if (keysPanel)
         keysPanel->setBounds (r.removeFromBottom (150));
     if (eqPanel)
-        eqPanel->setBounds (r.removeFromBottom (330));
+        eqPanel->setBounds (r.removeFromBottom (juce::jmin (400, r.getHeight() - 160)));
     else if (roll)
         roll->setBounds (r.removeFromBottom (juce::jmin (420, r.getHeight() / 2 + 60)));
     else if (showMixer)

@@ -2,6 +2,7 @@
 // Tracks are addressed by index (top to bottom); regions by a stable id within the song.
 #pragma once
 #include "roomtone/fx/Eq6.h"
+#include "FxKinds.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -36,6 +37,8 @@ struct Region
 };
 
 struct Level { float leftDb = -100, rightDb = -100; };
+
+struct EffectInfo { std::string kind, name; bool bypassed = false; };
 
 class Studio
 {
@@ -91,6 +94,16 @@ public:
     double trackEqResponseDb (int track, double hz) const;
     double trackEqBandResponseDb (int track, int band, double hz) const;
     double trackEqRecentAudio (int track, float* out, int n) const;   // latest n mono samples after the EQ; returns rate
+
+    // the track's effects after its EQ, in order (see FxKinds.h for the kinds and their settings)
+    std::vector<EffectInfo> trackEffects (int track) const;
+    int addTrackEffect (int track, const std::string& kind);   // returns its index, -1 for an unknown kind
+    bool removeTrackEffect (int track, int index);
+    bool moveTrackEffect (int track, int from, int to);
+    bool setTrackEffectBypassed (int track, int index, bool);
+    double effectParam (int track, int index, const std::string& id) const;
+    void setEffectParam (int track, int index, const std::string& id, double value);
+    double effectMeterDb (int track, int index, int band) const;
 
     // regions
     bool addAudioRegion (int track, const std::string& audioPath, double startSeconds);   // wav/aiff/flac/ogg/mp3
