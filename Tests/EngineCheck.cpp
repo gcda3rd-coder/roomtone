@@ -603,6 +603,28 @@ int main()
         CHECK (ok);
     }
 
+    // ---- Auto-mix: a too-quiet vocal and a too-loud part end up near their usual levels
+    {
+        roomtone::Studio st;
+        st.newProject (dir.getChildFile ("automix.roomtone").getFullPathName().toStdString());
+        int v = st.addAudioTrack ("Lead vocal"), a = st.addAudioTrack ("Synth"), b2 = st.addAudioTrack ("Pad");
+        st.addAudioRegion (v, dir.getChildFile ("sharp.wav").getFullPathName().toStdString(), 0.0);
+        st.addAudioRegion (a, dir.getChildFile ("melody.wav").getFullPathName().toStdString(), 0.0);
+        st.addAudioRegion (b2, dir.getChildFile ("melody.wav").getFullPathName().toStdString(), 0.0);
+        st.setTrackVolumeDb (v, -20);
+        st.setTrackVolumeDb (a, 4);
+        auto lines = st.autoMix();
+        for (auto& l : lines) std::printf ("  auto-mix: %s\n", l.c_str());
+        CHECK (lines.size() == 3);
+        CHECK (st.trackInfo (v).volumeDb > -20 + 8 && std::abs (st.trackInfo (v).pan) < 1e-3);
+        CHECK (st.trackInfo (a).volumeDb < 4 - 4);
+        CHECK (st.trackInfo (a).pan * st.trackInfo (b2).pan < 0);   // the two parts spread to either side
+        CHECK (std::abs (st.trackInfo (a).volumeDb - st.trackInfo (b2).volumeDb) < 0.5f);   // same sound, same level
+        CHECK (st.canUndo());
+        st.undo();
+        CHECK (std::abs (st.trackInfo (v).volumeDb + 20) < 0.05f && std::abs (st.trackInfo (a).volumeDb - 4) < 0.05f);
+    }
+
     // ---- Blenda instruments: sounds list, a synth sound and a sampled piano play in tune, saved with the song
     {
         CHECK (roomtone::Studio::setSoundsFolder (ROOMTONE_BLENDA_PRESETS));

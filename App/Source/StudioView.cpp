@@ -153,12 +153,14 @@ TrackHeader::TrackHeader (View& v, int t) : track (t), view (v)
     volume.setSkewFactorFromMidPoint (-12);
     volume.setDoubleClickReturnValue (true, 0);
     volume.onValueChange = [this] { view.st.setTrackVolumeDb (track, (float) volume.getValue()); };
+    volume.onDragStart = [this] { view.st.beginEdit(); };
     volume.setTextValueSuffix (" dB");
     volume.setPopupDisplayEnabled (true, true, nullptr);
     addAndMakeVisible (volume);
     pan.setRange (-1, 1, 0.01);
     pan.setDoubleClickReturnValue (true, 0);
     pan.onValueChange = [this] { view.st.setTrackPan (track, (float) pan.getValue()); };
+    pan.onDragStart = [this] { view.st.beginEdit(); };
     pan.setPopupDisplayEnabled (true, true, nullptr);
     pan.setTooltip ("Pan");
     addAndMakeVisible (pan);
@@ -737,6 +739,7 @@ MixerStrip::MixerStrip (View& v, int t) : track (t), view (v)
     fader.setDoubleClickReturnValue (true, 0);
     fader.setTextValueSuffix (" dB");
     fader.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 18);
+    fader.onDragStart = [this] { view.st.beginEdit(); };
     fader.onValueChange = [this] {
         if (track < 0) view.st.setMasterVolumeDb ((float) fader.getValue());
         else view.st.setTrackVolumeDb (track, (float) fader.getValue());
@@ -753,6 +756,7 @@ MixerStrip::MixerStrip (View& v, int t) : track (t), view (v)
         pan.setRange (-1, 1, 0.01);
         pan.setDoubleClickReturnValue (true, 0);
         pan.onValueChange = [this] { view.st.setTrackPan (track, (float) pan.getValue()); };
+        pan.onDragStart = [this] { view.st.beginEdit(); };
         addAndMakeVisible (pan);
         for (auto* b : { &mute, &solo }) { b->setClickingTogglesState (true); b->setColour (juce::TextButton::buttonColourId, col::line); addAndMakeVisible (*b); }
         mute.setColour (juce::TextButton::buttonOnColourId, col::mute);
@@ -1643,6 +1647,7 @@ void StudioView::showMenu()
     m.addItem (3, "Save");
     m.addItem (4, "Save as...");
     m.addSeparator();
+    m.addItem (11, "Auto-mix (a starting balance for every track)");
     m.addItem (10, "Master the song (mastering on the master)...");
     m.addItem (5, "Export mix (WAV)...");
     m.addItem (6, "Audio settings...");
@@ -1661,6 +1666,19 @@ void StudioView::showMenu()
             case 6: audioSettings(); break;
             case 9: chooseLibrary(); break;
             case 10: openMastering(); break;
+            case 11:
+            {
+                juce::MouseCursor::showWaitCursor();
+                auto lines = st.autoMix();
+                juce::MouseCursor::hideWaitCursor();
+                refresh();
+                juce::String text = lines.empty() ? juce::String ("There's nothing to balance yet: add some audio or notes first.")
+                                                  : juce::String ("Faders and pans set (Undo puts them back):\n\n");
+                for (auto& l : lines) text << l << "\n";
+                if (! lines.empty()) text << "\nTracks are recognised by name (drums, bass, vocal...). This is a starting point - trust your ears.";
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Auto-mix", text);
+                break;
+            }
             case 7: juce::URL (kSupportUrl).launchInDefaultBrowser(); break;
             case 8:
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Roomtone Studio",

@@ -187,6 +187,10 @@ public:
     void beginEdit();   // groups the following changes into one undo step (called by each change anyway)
 
     bool renderTo (const std::string& wavPath);   // offline mixdown of the whole song
+    // auto-mix: a starting balance. Each track is measured on its own and its fader set so drums, bass, vocals
+    // and the other parts sit at usual levels; other parts are spread left and right. One undo step.
+    // Returns a line per track that changed ("Drums: -3.1 dB, centre").
+    std::vector<std::string> autoMix();
 
     juce::AudioDeviceManager& audioDevices();     // for the audio settings dialog
 

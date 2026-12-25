@@ -554,18 +554,37 @@ void Studio::setTrackColour (int ti, uint32_t c)
     if (auto* t = impl->track (ti)) { beginEdit(); t->setColour (juce::Colour (c)); }
 }
 
+// a fader or pan move as an undo step (Tracktion's parameters don't put these through the song's undo)
+struct FaderAction : juce::UndoableAction
+{
+    FaderAction (te::VolumeAndPanPlugin* p, bool isPan, float from, float to) : plugin (p), pan (isPan), a (from), b (to) {}
+    void set (float v) { if (auto* p = plugin.get()) { if (pan) p->setPan (v); else p->setVolumeDb (v); } }
+    bool perform() override { set (b); return true; }
+    bool undo() override { set (a); return true; }
+    int getSizeInUnits() override { return 16; }
+    juce::UndoableAction* createCoalescedAction (juce::UndoableAction* next) override
+    {   // a fader drag is one step
+        if (auto* n = dynamic_cast<FaderAction*> (next))
+            if (n->plugin == plugin && n->pan == pan) return new FaderAction (plugin.get(), pan, a, n->b);
+        return nullptr;
+    }
+    juce::ReferenceCountedObjectPtr<te::VolumeAndPanPlugin> plugin;
+    bool pan;
+    float a, b;
+};
+
 void Studio::setTrackVolumeDb (int ti, float db)
 {
     if (auto* t = impl->track (ti))
         if (auto vp = t->getVolumePlugin())
-            vp->setVolumeDb (juce::jlimit (-100.0f, 12.0f, db));
+            impl->undo().perform (new FaderAction (vp, false, vp->getVolumeDb(), juce::jlimit (-100.0f, 12.0f, db)));
 }
 
 void Studio::setTrackPan (int ti, float pan)
 {
     if (auto* t = impl->track (ti))
         if (auto vp = t->getVolumePlugin())
-            vp->setPan (juce::jlimit (-1.0f, 1.0f, pan));
+            impl->undo().perform (new FaderAction (vp, true, vp->getPan(), juce::jlimit (-1.0f, 1.0f, pan)));
 }
 
 void Studio::setTrackMute (int ti, bool m)
@@ -689,7 +708,7 @@ Level Studio::masterLevel()
 void Studio::setMasterVolumeDb (float db)
 {
     if (auto vp = impl->edit->getMasterVolumePlugin())
-        vp->setVolumeDb (juce::jlimit (-100.0f, 12.0f, db));
+        impl->undo().perform (new FaderAction (vp.get(), false, vp->getVolumeDb(), juce::jlimit (-100.0f, 12.0f, db)));
 }
 
 float Studio::masterVolumeDb() const
@@ -1215,6 +1234,87 @@ juce::AudioDeviceManager& Studio::audioDevices() { return impl->engine.getDevice
 } // namespace roomtone
 
 namespace roomtone {
+
+std::vector<std::string> Studio::autoMix()
+{
+    std::vector<std::string> out;
+    auto tracks = te::getAudioTracks (*impl->edit);
+    if (tracks.isEmpty()) return out;
+    const double len = impl->edit->getLength().inSeconds();
+    if (len <= 0.05) return out;
+    // measure without the master's processing
+    std::vector<te::Plugin*> masterOn;
+    for (auto* p : impl->edit->getMasterPluginList()) if (p->isEnabled()) { masterOn.push_back (p); p->setEnabled (false); }
+    enum Role { drums, bass, vocal, other };
+    struct M { int index; Role role; double rmsDb; };
+    std::vector<M> ms;
+    auto has = [] (const juce::String& s, std::initializer_list<const char*> words) {
+        for (auto* w : words) if (s.containsIgnoreCase (w)) return true;
+        return false;
+    };
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("roomtone_automix.wav");
+    for (int i = 0; i < tracks.size(); ++i)
+    {
+        auto* t = tracks[i];
+        if (t->isMuted (false) || t->getClips().isEmpty()) continue;
+        const auto name = t->getName();
+        auto info = trackInfo (i);
+        Role role = other;
+        if (has (name, { "drum", "beat", "kick", "snare", "hat", "perc" })) role = drums;
+        else if (has (name, { "bass", "808" })) role = bass;
+        else if (has (name, { "vocal", "vox", "voice", "sing", "rap", "verse", "chorus", "hook", "adlib" })) role = vocal;
+        else if (! info.instrument)
+            for (auto* f : impl->effects (t))
+                if (f->kind().id == "autopitch" || f->kind().id == "voiceclean" || f->kind().id == "rider") role = vocal;
+        tmp.deleteFile();
+        juce::Array<te::Track*> one; one.add (t);
+        if (! te::Renderer::renderToFile ({}, tmp, *impl->edit, { te::TimePosition(), te::TimePosition::fromSeconds (len) },
+                                          te::toBitSet (one), true, true, {}, false)) continue;
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (tmp));
+        if (! r) continue;
+        juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+        r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+        const int fr = juce::jmax (64, (int) (0.05 * r->sampleRate));   // loudness where it plays: 50 ms frames within 30 dB of its loudest
+        r.reset();
+        std::vector<double> p;
+        for (int at = 0; at + fr <= b.getNumSamples(); at += fr)
+        {
+            double e = 0;
+            for (int c = 0; c < b.getNumChannels(); ++c) { auto x = b.getRMSLevel (c, at, fr); e += x * x; }
+            p.push_back (e / juce::jmax (1, b.getNumChannels()));
+        }
+        double mx = 0; for (auto v : p) mx = juce::jmax (mx, v);
+        if (mx < 1e-10) continue;
+        double sum = 0; int n = 0;
+        for (auto v : p) if (v > mx * 1e-3) { sum += v; ++n; }
+        ms.push_back ({ i, role, 10 * std::log10 (sum / n) });
+    }
+    tmp.deleteFile();
+    for (auto* p : masterOn) p->setEnabled (true);
+    int others = 0;
+    for (auto& m : ms) if (m.role == other) ++others;
+    beginEdit();
+    int side = 0;
+    for (auto& m : ms)
+    {
+        double target = m.role == drums ? -17 : m.role == bass ? -19 : m.role == vocal ? -16 : -21 - 1.5 * std::log2 (juce::jmax (1, others));
+        const float now = trackInfo (m.index).volumeDb;
+        const float vol = (float) juce::jlimit (-40.0, 6.0, now + target - m.rmsDb);
+        float pan = 0;
+        if (m.role == other && others > 1)
+        {
+            static const float spread[] = { -0.35f, 0.35f, -0.2f, 0.2f, -0.5f, 0.5f };
+            pan = spread[side++ % 6];
+        }
+        setTrackVolumeDb (m.index, vol);
+        setTrackPan (m.index, pan);
+        static const char* roles[] = { "drums", "bass", "vocal", "part" };
+        out.push_back (trackInfo (m.index).name + " (" + roles[m.role] + "): " + juce::String (vol, 1).toStdString() + " dB, "
+                       + (pan == 0 ? std::string ("centre") : (pan < 0 ? "left " : "right ") + std::to_string ((int) std::lround (std::abs (pan) * 100)) + "%"));
+    }
+    return out;
+}
 
 int Studio::audioToMidi (uint64_t id, const std::string& soundPath)
 {

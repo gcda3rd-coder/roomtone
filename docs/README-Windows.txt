@@ -105,3 +105,11 @@ Right-click an audio region > "Turn the melody into MIDI notes". Roomtone listen
 (singing, humming, whistling, a bass line or a lead - one note at a time) and writes it as notes on
 a new piano track right below, in time. Change the sound with the track's sound button, or fix
 notes in the piano roll. Chords and drums can't be turned into notes this way.
+
+AUTO-MIX
+--------
+Menu > "Auto-mix". Roomtone listens to each track on its own and sets its fader so drums, bass,
+vocals and the other parts sit at usual levels, and spreads the other parts left and right.
+Tracks are recognised by their names (drum, beat, bass, vocal, voice...) and vocal effects.
+It's a starting balance - adjust by ear. Undo puts the faders back. Fader and pan moves are
+now undoable too.
