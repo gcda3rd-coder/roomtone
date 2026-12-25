@@ -469,6 +469,58 @@ int main()
         CHECK (std::abs (cents (setC, 220)) < 12);
     }
 
+    // ---- Voice cleaner and vocal rider (Lyricore)
+    {
+        auto take = dir.getChildFile ("noisy.wav");
+        {
+            const double sr = 48000;
+            juce::Random rnd (7);
+            juce::AudioBuffer<float> b (2, (int) (4.0 * sr));
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                const double t = i / sr;
+                double x = 0.004 * (rnd.nextFloat() * 2 - 1);                       // hiss about -54 dB RMS
+                if (t < 1.5) x += 0.3 * std::sin (2 * juce::MathConstants<double>::pi * 220 * t);        // loud phrase
+                else if (t > 2.0 && t < 3.5) x += 0.03 * std::sin (2 * juce::MathConstants<double>::pi * 220 * t);   // quiet phrase
+                b.setSample (0, i, (float) x), b.setSample (1, i, (float) x);
+            }
+            take.deleteFile();
+            juce::WavAudioFormat wavf;
+            std::unique_ptr<juce::AudioFormatWriter> w (wavf.createWriterFor (new juce::FileOutputStream (take), sr, 2, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        auto run = [&] (const char* kind, std::vector<std::pair<const char*, double>> ps, juce::AudioBuffer<float>& b, double& sr) {
+            roomtone::Studio st;
+            st.newProject (dir.getChildFile ("clean.roomtone").getFullPathName().toStdString());
+            int t = st.addAudioTrack ("Vocal");
+            st.addAudioRegion (t, take.getFullPathName().toStdString(), 0.0);
+            if (kind) { int e = st.addTrackEffect (t, kind); for (auto& [id, v] : ps) st.setEffectParam (t, e, id, v); }
+            auto out = dir.getChildFile ("clean.wav");
+            if (! st.renderTo (out.getFullPathName().toStdString())) return false;
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            sr = r->sampleRate;
+            b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            return true;
+        };
+        auto db = [] (const juce::AudioBuffer<float>& b, double sr, double a, double len) {
+            return 20 * std::log10 (juce::jmax (1e-9f, b.getRMSLevel (0, (int) (a * sr), (int) (len * sr))));
+        };
+        juce::AudioBuffer<float> dry, clean, ridden; double sr = 48000;
+        CHECK (run (nullptr, {}, dry, sr));
+        CHECK (run ("voiceclean", { { "noise", 100 }, { "gateRange", 0 } }, clean, sr));
+        const double hissDry = db (dry, sr, 1.6, 0.3), hissClean = db (clean, sr, 1.6, 0.3);
+        const double toneDry = db (dry, sr, 0.5, 0.8), toneClean = db (clean, sr, 0.5, 0.8);
+        std::printf ("  voice cleaner: hiss %.1f -> %.1f dB, voice %.1f -> %.1f dB\n", hissDry, hissClean, toneDry, toneClean);
+        CHECK (hissClean < hissDry - 10);
+        CHECK (std::abs (toneClean - toneDry) < 1.5);
+        CHECK (run ("rider", { { "target", -18 }, { "range", 12 }, { "speed", 80 } }, ridden, sr));
+        const double gapDry = db (dry, sr, 0.8, 0.6) - db (dry, sr, 2.8, 0.6), gapRidden = db (ridden, sr, 0.8, 0.6) - db (ridden, sr, 2.8, 0.6);
+        std::printf ("  vocal rider: loud vs quiet phrase %.1f dB -> %.1f dB\n", gapDry, gapRidden);
+        CHECK (gapRidden < gapDry - 8);
+    }
+
     // ---- Blenda instruments: sounds list, a synth sound and a sampled piano play in tune, saved with the song
     {
         CHECK (roomtone::Studio::setSoundsFolder (ROOMTONE_BLENDA_PRESETS));

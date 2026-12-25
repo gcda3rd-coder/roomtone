@@ -5,6 +5,7 @@
 #include "roomtone/fx/MultiComp.h"
 #include "roomtone/fx/Shape6.h"
 #include "lyricore/modules/PitchModule.h"
+#include "lyricore/modules/IntelligentModules.h"
 #include "lyricore/params/ParamDefs.h"
 #include <cmath>
 #include <map>
@@ -112,6 +113,15 @@ const std::vector<FxKind>& fxKinds()
             P ("strength", "Strength", 0, 100, 100, " %"), P ("transpose", "Transpose", -12, 12, 0, " st"),
             P ("formant", "Formant", -12, 12, 0, " st"),
             C ("voice", "Voice range", { "Low (50-500 Hz)", "Mid (70-1000 Hz)", "High (150-1600 Hz)" }, 1) } });
+        k.push_back ({ "voiceclean", "Voice cleaner", "Vocal", false, {
+            P ("noise", "Noise reduction", 0, 100, 40, " %"), P ("sense", "Noise sensitivity", 0, 100, 50, " %"),
+            P ("smooth", "Smoothness", 0, 100, 50, " %"),
+            C ("hum", "Hum removal", { "Off", "50 Hz (Europe...)", "60 Hz (Americas...)" }, 0),
+            P ("room", "Room noise", 0, 100, 0, " %"), P ("dereverb", "De-reverb", 0, 100, 0, " %"),
+            P ("gateThresh", "Gate threshold", -80, -20, -60, " dB"), P ("gateRange", "Gate depth", 0, 40, 12, " dB") } });
+        k.push_back ({ "rider", "Vocal rider", "Vocal", false, {
+            P ("target", "Target level", -30, -6, -18, " dB"), P ("range", "Range", 0, 12, 6, " dB"),
+            P ("speed", "Speed", 0, 100, 50, " %"), P ("sense", "Ignore below", 0, 100, 50, " %") } });
         k.push_back ({ "lofi", "Lo-fi", "Character", false, {
             P ("bits", "Bits", 2, 16, 8, ""), P ("rate", "Sample rate", 1000, 48000, 11025, " Hz", 8000),
             P ("drive", "Drive", 0, 24, 0, " dB"), P ("mix", "Mix", 0, 100, 100, " %") } });
@@ -571,6 +581,91 @@ struct LofiP : FxPlugin::Processor
     }
 };
 
+static void lyricoreDefaults (lyricore::engine::ParamCache& c, double sr)
+{
+    for (int i = 0; i < lyricore::params::kNumParams; ++i) c.v[i] = lyricore::params::kParams[i].defaultValue;
+    c.sampleRate = sr;
+}
+
+// Voice cleaner: Lyricore's cleanup (spectral noise reduction, room noise, de-reverb, hum notches, gate).
+// The spectral stage always runs, so its latency (about 21 ms) stays the same whatever the settings.
+struct VoiceCleanP : FxPlugin::Processor
+{
+    lyricore::modules::Cleanup m;
+    lyricore::engine::ParamCache c;
+    double sr = 48000;
+    bool ready = false;
+    int hum = -1;
+    void prepare (double rate) override { sr = rate; m.prepare ({ sr, lyricore::engine::kControlBlock }); ready = false; }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double) override
+    {
+        using namespace lyricore::params;
+        lyricoreDefaults (c, sr);
+        c.v[NrEnable] = 1;
+        c.v[NrAmount] = (float) v ("noise");
+        c.v[NrSensitivity] = (float) v ("sense");
+        c.v[NrArtifact] = (float) v ("smooth");
+        c.v[NrHum] = (float) v ("hum");
+        c.v[NrHumAmount] = 80;
+        c.v[NrRoom] = (float) v ("room");
+        c.v[DrvEnable] = 1;
+        c.v[DrvAmount] = (float) v ("dereverb");
+        c.v[NrGateThresh] = (float) v ("gateThresh");
+        c.v[NrGateRange] = (float) v ("gateRange");
+        if (! ready) { m.applyDiscrete (c); m.update (c); m.selectConfig (c); ready = true; hum = (int) v ("hum"); }
+        if ((int) v ("hum") != hum) { m.applyDiscrete (c); hum = (int) v ("hum"); }
+        m.update (c);
+    }
+    void process (float* L, float* R, int n) override
+    {
+        if (! ready) return;
+        for (int i = 0; i < n; i += lyricore::engine::kControlBlock)
+        {
+            const int k = juce::jmin (lyricore::engine::kControlBlock, n - i);
+            if (L == R) { std::copy (L + i, L + i + k, mono); m.process (L + i, mono, k); }
+            else m.process (L + i, R + i, k);
+        }
+    }
+    int latency() const override { return m.maxLatency(); }
+    double meter (int) const override { return m.gateGainDb(); }
+    float mono[lyricore::engine::kControlBlock] {};
+};
+
+// Vocal rider: Lyricore's automatic level riding (like a fader moved by hand through the take).
+struct RiderP : FxPlugin::Processor
+{
+    lyricore::modules::VocalRider m;
+    lyricore::engine::ParamCache c;
+    double sr = 48000;
+    bool ready = false;
+    void prepare (double rate) override { sr = rate; m.prepare ({ sr, lyricore::engine::kControlBlock }); ready = false; }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double) override
+    {
+        using namespace lyricore::params;
+        lyricoreDefaults (c, sr);
+        c.v[RiderEnable] = 1;
+        c.v[RiderMode] = 0;
+        c.v[RiderTarget] = (float) v ("target");
+        c.v[RiderRange] = (float) v ("range");
+        c.v[RiderSpeed] = (float) v ("speed");
+        c.v[RiderSensitivity] = (float) v ("sense");
+        if (! ready) { m.applyDiscrete (c); ready = true; }
+        m.update (c);
+    }
+    void process (float* L, float* R, int n) override
+    {
+        if (! ready) return;
+        for (int i = 0; i < n; i += lyricore::engine::kControlBlock)
+        {
+            const int k = juce::jmin (lyricore::engine::kControlBlock, n - i);
+            if (L == R) { std::copy (L + i, L + i + k, mono); m.process (L + i, mono, k); }
+            else m.process (L + i, R + i, k);
+        }
+    }
+    double meter (int) const override { return m.gainDb(); }
+    float mono[lyricore::engine::kControlBlock] {};
+};
+
 // AutoPitch: Lyricore's pitch corrector (pitch detection + PSOLA, formant keeping). Follows the song's key unless set.
 struct AutoPitchP : FxPlugin::Processor
 {
@@ -634,6 +729,8 @@ struct AutoPitchP : FxPlugin::Processor
 std::unique_ptr<FxPlugin::Processor> makeProcessor (const std::string& id)
 {
     if (id == "autopitch") return std::make_unique<AutoPitchP>();
+    if (id == "voiceclean") return std::make_unique<VoiceCleanP>();
+    if (id == "rider") return std::make_unique<RiderP>();
     if (id == "comp6") return std::make_unique<CompP>();
     if (id == "gate6") return std::make_unique<GateP>();
     if (id == "deess6") return std::make_unique<DeEssP>();

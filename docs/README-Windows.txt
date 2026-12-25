@@ -77,3 +77,12 @@ the song's key (change the key in the top bar and it follows), or a key and scal
   Voice range: pick Low for deep voices, High for high ones if tracking wobbles.
 It adds a short delay (about 30 ms), which Roomtone compensates on playback and export.
 AutoPitch comes from Lyricore, the vocal suite by the same author.
+
+VOICE CLEANER and VOCAL RIDER
+-----------------------------
+FX > + Add effect > Vocal.
+Voice cleaner takes hiss and background noise out of a recording (Noise reduction; raise
+Smoothness if it sounds watery), steady room or air-conditioner noise (Room noise), the echo of a
+bare room (De-reverb), mains hum (pick 50 or 60 Hz), and quietens the gaps (Gate; depth 0 = off).
+Vocal rider evens out a take like a hand on the fader: quiet lines come up, loud ones go down,
+towards the Target level, by up to Range dB. "Ignore below" keeps it from lifting breaths.
