@@ -6,6 +6,7 @@
 #include "BlendaPlugin.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include <map>
+#include <set>
 
 namespace te = tracktion;
 using namespace std::literals;
@@ -1790,6 +1791,87 @@ std::string Studio::resampleSong (int ti, int p)
     if (! trimAndSave (b, rate, tmp)) { tmp.deleteFile(); return {}; }
     if (isPadTrack (ti)) loadPad (ti, p, tmp.getFullPathName().toStdString());
     return tmp.getFullPathName().toStdString();
+}
+
+} // namespace roomtone
+
+namespace roomtone {
+
+static const char* kPackPrefix = "roomtonepack:";
+
+bool Studio::exportPack (const std::string& packPath, int* packed)
+{
+    if (! save()) return false;
+    auto xml = juce::XmlDocument::parse (impl->file);
+    if (! xml) return false;
+    // every attribute that names an audio file that exists: that file goes in the pack
+    std::map<juce::String, juce::String> inPack;   // absolute path -> name in the pack
+    std::set<juce::String> used;
+    std::function<void (juce::XmlElement&)> walk = [&] (juce::XmlElement& e) {
+        for (int i = 0; i < e.getNumAttributes(); ++i)
+        {
+            const auto v = e.getAttributeValue (i);
+            if (v.length() < 4 || v.length() > 1024 || v.startsWith (kPackPrefix)) continue;
+            juce::File f = juce::File::isAbsolutePath (v) ? juce::File (v) : impl->file.getParentDirectory().getChildFile (v);
+            if (! juce::File::isAbsolutePath (v) && ! v.containsChar ('/') && ! v.containsChar ('\\')) continue;
+            if (! f.existsAsFile() || ! f.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3")) continue;
+            auto key = f.getFullPathName();
+            if (! inPack.count (key))
+            {
+                juce::String name = f.getFileName();
+                for (int k = 2; used.count (name.toLowerCase()); ++k) name = f.getFileNameWithoutExtension() + " " + juce::String (k) + f.getFileExtension();
+                used.insert (name.toLowerCase());
+                inPack[key] = name;
+            }
+            e.setAttribute (e.getAttributeName (i), kPackPrefix + inPack[key]);
+        }
+        for (auto* c : e.getChildIterator()) walk (*c);
+    };
+    walk (*xml);
+    juce::ZipFile::Builder zip;
+    auto songText = std::make_unique<juce::MemoryOutputStream>();
+    *songText << xml->toString();
+    auto tmpSong = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("pack", ".roomtone", false);
+    tmpSong.replaceWithText (xml->toString());
+    zip.addFile (tmpSong, 9, "song.roomtone");
+    for (auto& [abs, name] : inPack) zip.addFile (juce::File (abs), 6, "Audio/" + name);
+    juce::File out (packPath);
+    out.deleteFile();
+    bool ok = false;
+    {
+        juce::FileOutputStream os (out);
+        ok = os.openedOk() && zip.writeToStream (os, nullptr);
+    }
+    tmpSong.deleteFile();
+    if (packed) *packed = (int) inPack.size();
+    return ok && out.existsAsFile();
+}
+
+std::string Studio::importPack (const std::string& packPath, const std::string& destFolder)
+{
+    juce::File pack (packPath);
+    juce::ZipFile zip (pack);
+    if (zip.getIndexOfFileName ("song.roomtone") < 0) return {};
+    auto folder = juce::File (destFolder).getNonexistentChildFile (pack.getFileNameWithoutExtension(), "", false);
+    if (! folder.createDirectory()) return {};
+    if (zip.uncompressTo (folder, true).failed()) return {};
+    auto song = folder.getChildFile ("song.roomtone");
+    auto xml = juce::XmlDocument::parse (song);
+    if (! xml) return {};
+    std::function<void (juce::XmlElement&)> walk = [&] (juce::XmlElement& e) {
+        for (int i = 0; i < e.getNumAttributes(); ++i)
+        {
+            const auto v = e.getAttributeValue (i);
+            if (v.startsWith (kPackPrefix))
+                e.setAttribute (e.getAttributeName (i), folder.getChildFile ("Audio").getChildFile (v.substring ((int) strlen (kPackPrefix))).getFullPathName());
+        }
+        for (auto* c : e.getChildIterator()) walk (*c);
+    };
+    walk (*xml);
+    auto named = folder.getChildFile (pack.getFileNameWithoutExtension() + ".roomtone");
+    named.replaceWithText (xml->toString());
+    song.deleteFile();
+    return openProject (named.getFullPathName().toStdString()) ? named.getFullPathName().toStdString() : std::string();
 }
 
 } // namespace roomtone

@@ -41,7 +41,12 @@ public:
         auto songs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Roomtone");
         songs.createDirectory();
         auto toOpen = juce::File::createFileWithoutCheckingPath (args.unquoted().trim());
-        if (! (args.isNotEmpty() && toOpen.existsAsFile() && studio->openProject (toOpen.getFullPathName().toStdString())))
+        if (args.isNotEmpty() && toOpen.existsAsFile() && toOpen.hasFileExtension ("roomtonepack"))
+        {   // a pack double-clicked: unpacked into Documents/Roomtone
+            const auto song = studio->importPack (toOpen.getFullPathName().toStdString(), songs.getFullPathName().toStdString());
+            if (! song.empty()) toOpen = juce::File (song);
+        }
+        if (! (args.isNotEmpty() && toOpen.existsAsFile() && (toOpen.hasFileExtension ("roomtone") ? studio->openProject (toOpen.getFullPathName().toStdString()) : ! studio->projectPath().empty())))
             studio->newProject (songs.getNonexistentChildFile ("Untitled", ".roomtone", false).getFullPathName().toStdString());
         window = std::make_unique<MainWindow> (*studio);
     }

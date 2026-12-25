@@ -68,6 +68,11 @@ public:
     bool save();
     bool saveAs (const std::string& editFilePath);
     std::string projectPath() const;
+    // a song in one file, to move between devices (iPad <-> PC): the song plus every sound it uses (recordings,
+    // imported audio, loops, pad and sampler sounds) in a .roomtonepack (a zip). Saves the song first.
+    bool exportPack (const std::string& packPath, int* soundsPacked = nullptr);
+    // unpacks a .roomtonepack into its own folder inside destFolder and opens it; returns the song's path ("" = failed)
+    std::string importPack (const std::string& packPath, const std::string& destFolder);
     bool hasChanges() const;
 
     void setTempo (double bpm);

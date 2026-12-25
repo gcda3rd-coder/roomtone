@@ -1619,17 +1619,46 @@ void StudioView::newSong()
 void StudioView::openSong()
 {
     confirmDiscard ([this] {
-        chooser = std::make_unique<juce::FileChooser> ("Open a song", songsFolder(), "*.roomtone;*.tracktionedit");
+        chooser = std::make_unique<juce::FileChooser> ("Open a song", songsFolder(), "*.roomtone;*.roomtonepack;*.tracktionedit");
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this] (const juce::FileChooser& fc) {
             auto f = fc.getResult();
             if (f == juce::File()) return;
-            if (! st.openProject (f.getFullPathName().toStdString()))
+            if (f.hasFileExtension ("roomtonepack"))
+            {   // a song from another device: unpacked into its own folder in Documents/Roomtone
+                if (st.importPack (f.getFullPathName().toStdString(), songsFolder().getFullPathName().toStdString()).empty())
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open", f.getFileName() + " isn't a Roomtone pack.");
+            }
+            else if (! st.openProject (f.getFullPathName().toStdString()))
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open", f.getFileName());
             view.selected = 0; view.selectedTrack = -1; view.viewStart = 0;
             lastTrackCount = -1;
             refresh();
         });
+    });
+}
+
+void StudioView::sharePack()
+{
+    auto song = juce::File (st.projectPath());
+    chooser = std::make_unique<juce::FileChooser> ("Save the song as one file, to open on another device",
+                                                   song.withFileExtension ("roomtonepack"), "*.roomtonepack");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const juce::FileChooser& fc) {
+        auto f = fc.getResult();
+        if (f == juce::File()) return;
+        f = f.withFileExtension ("roomtonepack");
+        int n = 0;
+        juce::MouseCursor::showWaitCursor();
+        const bool ok = st.exportPack (f.getFullPathName().toStdString(), &n);
+        juce::MouseCursor::hideWaitCursor();
+        refresh();
+        juce::AlertWindow::showMessageBoxAsync (ok ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,
+            ok ? "Ready to share" : "Couldn't save the pack",
+            ok ? f.getFileName() + " has the song and its " + juce::String (n) + " sound" + (n == 1 ? "" : "s") + " (" + juce::File::descriptionOfSizeInBytes (f.getSize()) + ").\n\n"
+                 "Move it to your iPad or another PC (iCloud Drive, OneDrive, Google Drive, AirDrop, email, or a cable), "
+                 "then open it in Roomtone there: Menu > Open..."
+               : juce::String ("Check there's space where you saved it."));
     });
 }
 
@@ -1810,6 +1839,7 @@ void StudioView::showMenu()
     m.addItem (2, "Open...");
     m.addItem (3, "Save");
     m.addItem (4, "Save as...");
+    m.addItem (12, "Share as one file (for iPad / another PC)...");
     m.addSeparator();
     m.addItem (11, "Auto-mix (a starting balance for every track)");
     m.addItem (10, "Master the song (mastering on the master)...");
@@ -1830,6 +1860,7 @@ void StudioView::showMenu()
             case 6: audioSettings(); break;
             case 9: chooseLibrary(); break;
             case 10: openMastering(); break;
+            case 12: sharePack(); break;
             case 11:
             {
                 juce::MouseCursor::showWaitCursor();

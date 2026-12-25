@@ -246,6 +246,7 @@ private:
     void showPads (int track);
     void showLooper();
     void openMastering();
+    void sharePack();
     void showSampler (int track);
     void chooseSample (std::function<void (juce::File)> picked);
     void addLoopAt (const LoopEntry&, int track, double at);

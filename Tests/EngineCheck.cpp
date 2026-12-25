@@ -777,6 +777,43 @@ int main()
         CHECK (again.isPadTrack (0) && std::abs (again.pad (0, 1).pitch - 12) < 1e-9 && again.pad (0, 2).mode == 1 && again.padSeconds (0, 19) > 0);
     }
 
+    // ---- One-file packs (iPad <-> PC): the song and all its sounds, opened somewhere else
+    {
+        auto file = dir.getChildFile ("packsrc").getChildFile ("Beat.roomtone");
+        file.getParentDirectory().createDirectory();
+        auto pack = dir.getChildFile ("Beat.roomtonepack");
+        auto dest = dir.getChildFile ("unpacked");
+        dest.deleteRecursively();
+        dest.createDirectory();
+        {
+            roomtone::Studio st;
+            st.newProject (file.getFullPathName().toStdString());
+            int a = st.addAudioTrack ("Vocal");
+            CHECK (st.addAudioRegion (a, dir.getChildFile ("melody.wav").getFullPathName().toStdString(), 0));
+            int p = st.addPadTrack ("Pads");
+            CHECK (st.loadPad (p, 0, dir.getChildFile ("burst.wav").getFullPathName().toStdString()));
+            CHECK (st.loadPad (p, 1, dir.getChildFile ("burst.wav").getFullPathName().toStdString()));   // the same sound twice: packed once
+            int n = 0;
+            CHECK (st.exportPack (pack.getFullPathName().toStdString(), &n));
+            std::printf ("  pack: %d sounds, %.0f KB\n", n, pack.getSize() / 1024.0);
+            CHECK (n == 2);
+        }
+        file.getParentDirectory().deleteRecursively();   // the originals are gone, as on another device
+        roomtone::Studio other;
+        const auto opened = other.importPack (pack.getFullPathName().toStdString(), dest.getFullPathName().toStdString());
+        CHECK (! opened.empty());
+        CHECK (other.numTracks() == 2 && other.regions (0).size() == 1);
+        CHECK (other.isPadTrack (1) && std::abs (other.padSeconds (1, 0) - 1.0) < 0.01 && other.padSeconds (1, 1) > 0);
+        CHECK (juce::String (other.pad (1, 0).file).startsWith (dest.getFullPathName()));
+        auto out = dir.getChildFile ("unpacked.wav");
+        CHECK (other.renderTo (out.getFullPathName().toStdString()));
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+        juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+        r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+        CHECK (b.getRMSLevel (0, 0, juce::jmin (b.getNumSamples(), (int) r->sampleRate)) > 0.01f);   // the vocal plays from the pack
+    }
+
     // ---- Blenda instruments: sounds list, a synth sound and a sampled piano play in tune, saved with the song
     {
         CHECK (roomtone::Studio::setSoundsFolder (ROOMTONE_BLENDA_PRESETS));

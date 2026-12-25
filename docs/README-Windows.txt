@@ -164,3 +164,12 @@ PADS (pocket-sampler style)
   - Right-click a pad: load, sample onto it, copy to another pad, clear.
   - Make a beat: double-click the pad track's clip for the step grid (a row per pad), or arm the
     track (R), press Rec and play the pads. Sampled sounds are saved in "Samples" next to the song.
+
+MOVING SONGS BETWEEN iPAD AND PC
+--------------------------------
+Menu > "Share as one file (for iPad / another PC)..." saves the song and every sound it uses
+(recordings, imported audio, loops, pads, sampler sounds) as one .roomtonepack file.
+Move that file however is easiest - iCloud Drive (iCloud for Windows), OneDrive, Google Drive,
+AirDrop to a Mac, email, or a USB cable - then on the other device: Menu > Open... and pick it.
+It's unpacked into its own folder in Documents/Roomtone and opens ready to play.
+Blenda instrument sounds come from each device's own Blenda sound library.
