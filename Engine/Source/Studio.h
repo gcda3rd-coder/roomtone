@@ -3,6 +3,7 @@
 #pragma once
 #include "roomtone/fx/Eq6.h"
 #include "FxKinds.h"
+#include "PadSettings.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -97,6 +98,28 @@ public:
     // the sampler: an instrument track that plays one audio file across the keys, or chopped into slices on the
     // keys from C2 (36) up. mode 0 = across the keys, 1 = slices at the hits, 2 = 16 equal slices
     int addSamplerTrack (const std::string& name, const std::string& audioPath, int mode);
+
+    // pads: a pad sampler track (64 pads in 4 banks of 16; pad n plays from note 36 + n)
+    int addPadTrack (const std::string& name);
+    bool isPadTrack (int track) const;
+    PadSettings pad (int track, int pad) const;
+    bool setPad (int track, int pad, const PadSettings&);            // one undo step per call (see beginEdit)
+    bool loadPad (int track, int pad, const std::string& audioFile);   // the whole file, settings back to normal
+    bool clearPad (int track, int pad);
+    bool copyPad (int track, int from, int to);
+    double padSeconds (int track, int pad) const;
+    std::vector<float> padPeaks (int track, int pad) const;          // a peak per 1/200 s
+    int padLastPlayed (int track) const;
+    // chops a sound onto pads from firstPad: mode 0 = at its hits (up to 16), 1 = 8 equal parts, 2 = 16 equal parts
+    int chopToPads (int track, const std::string& audioFile, int firstPad, int mode);
+    // sampling: records from an audio input (index into audioInputs()) until stopSampling, which trims the
+    // silence at both ends, saves it next to the song (Samples/) and puts it on the pad. Returns the file ("" = nothing)
+    bool startSampling (int input);
+    bool isSampling() const;
+    float samplingLevel() const;   // 0..1, what's coming in while sampling
+    std::string stopSampling (int track, int pad);
+    // resampling: the song (the loop range if there is one, else the whole song) becomes a sound on the pad
+    std::string resampleSong (int track, int pad);
     bool setSamplerMode (int track, int mode);
     bool setSamplerFile (int track, const std::string& audioPath);
     struct SamplerInfo { std::string file; int mode = -1; double length = 0; std::vector<double> slices; };

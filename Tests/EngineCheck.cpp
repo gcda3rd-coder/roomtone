@@ -709,6 +709,74 @@ int main()
         CHECK (lows > 20 && mids < 0);
     }
 
+    // ---- Pads (the pad sampler)
+    {
+        auto file = dir.getChildFile ("pads.roomtone");
+        auto burst = dir.getChildFile ("burst.wav").getFullPathName().toStdString();   // 330 Hz for 1 s
+        auto renderOf = [&] (roomtone::Studio& st, juce::AudioBuffer<float>& b, double& sr) {
+            auto out = dir.getChildFile ("pads.wav");
+            if (! st.renderTo (out.getFullPathName().toStdString())) return false;
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            sr = r->sampleRate;
+            b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            return true;
+        };
+        auto periodHz = [] (const juce::AudioBuffer<float>& b, double sr, double at) {
+            const int s0 = (int) (at * sr), n = (int) (0.1 * sr);
+            double best = -1; int lagBest = 0;
+            for (int lag = (int) (sr / 1500); lag < (int) (sr / 100); ++lag)
+            {
+                double c = 0, e1 = 0, e2 = 0;
+                for (int i = 0; i < n; ++i) { const double a = b.getSample (0, s0 + i), d = b.getSample (0, s0 + i + lag); c += a * d; e1 += a * a; e2 += d * d; }
+                const double r = c / std::sqrt (e1 * e2 + 1e-20);
+                if (r > best + 1e-9) { best = r; lagBest = lag; }
+                if (best > 0.95 && r < best - 0.3) break;
+            }
+            return lagBest ? sr / lagBest : 0.0;
+        };
+        auto rmsAt = [] (const juce::AudioBuffer<float>& b, double sr, double a, double len) { return b.getRMSLevel (0, (int) (a * sr), (int) (len * sr)); };
+        {
+            roomtone::Studio st;
+            st.newProject (file.getFullPathName().toStdString());
+            st.setTempo (120);
+            const int t = st.addPadTrack ("Pads");
+            CHECK (t >= 0 && st.isPadTrack (t) && st.trackInfo (t).instrument);
+            CHECK (st.loadPad (t, 0, burst));
+            CHECK (std::abs (st.padSeconds (t, 0) - 1.0) < 0.01 && ! st.padPeaks (t, 0).empty());
+            auto up = st.pad (t, 0);
+            up.pitch = 12;
+            st.beginEdit();
+            CHECK (st.copyPad (t, 0, 1));
+            st.setPad (t, 1, up);
+            auto hold = st.pad (t, 0);
+            hold.mode = 1;
+            st.setPad (t, 2, hold);
+            // pad 1 (one-shot) a short tap at 0 s; pad 2 (octave up) at 2 s; pad 3 (hold) tapped at 4 s
+            CHECK (st.addMidiRegion (t, 0, 12, { { 36, 0, 0.1, 110 }, { 37, 4, 0.1, 110 }, { 38, 8, 0.1, 110 } }));
+            juce::AudioBuffer<float> b; double sr = 48000;
+            CHECK (renderOf (st, b, sr));
+            const double f0 = periodHz (b, sr, 0.3), f1 = periodHz (b, sr, 2.3);
+            const float oneShotLate = rmsAt (b, sr, 0.8, 0.1), holdLate = rmsAt (b, sr, 4.3, 0.1), holdEarly = rmsAt (b, sr, 4.0, 0.03);
+            std::printf ("  pads: pad 1 %.1f Hz, pad 2 (+12) %.1f Hz; one-shot still playing at 0.8 s (%.3f); hold stopped after the tap (%.4f vs %.3f)\n",
+                         f0, f1, oneShotLate, holdLate, holdEarly);
+            CHECK (std::abs (f0 - 330) < 6 && std::abs (f1 - 660) < 12);
+            CHECK (oneShotLate > 0.05f && holdLate < 0.002f && holdEarly > 0.05f);
+            // chop: 8 equal parts of the melody onto pads 16-23
+            CHECK (st.chopToPads (t, dir.getChildFile ("melody.wav").getFullPathName().toStdString(), 16, 1) == 8);
+            CHECK (std::abs (st.pad (t, 19).start - 3.0 / 8) < 1e-4 && std::abs (st.pad (t, 19).end - 4.0 / 8) < 1e-4);
+            CHECK (st.chopToPads (t, dir.getChildFile ("melody.wav").getFullPathName().toStdString(), 32, 0) >= 4);   // 4 notes: 4 hits
+            // resample the song onto pad 48
+            const auto res = st.resampleSong (t, 48);
+            CHECK (! res.empty() && juce::File (res).existsAsFile() && st.padSeconds (t, 48) > 1);
+            CHECK (st.save());
+        }
+        roomtone::Studio again;
+        CHECK (again.openProject (file.getFullPathName().toStdString()));
+        CHECK (again.isPadTrack (0) && std::abs (again.pad (0, 1).pitch - 12) < 1e-9 && again.pad (0, 2).mode == 1 && again.padSeconds (0, 19) > 0);
+    }
+
     // ---- Blenda instruments: sounds list, a synth sound and a sampled piano play in tune, saved with the song
     {
         CHECK (roomtone::Studio::setSoundsFolder (ROOMTONE_BLENDA_PRESETS));

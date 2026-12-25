@@ -1,6 +1,7 @@
 #include "Studio.h"
 #include "EqPlugin.h"
 #include "FxPlugin.h"
+#include "PadPlugin.h"
 #include "lyricore/modules/PitchModule.h"
 #include "BlendaPlugin.h"
 #include <tracktion_engine/tracktion_engine.h>
@@ -70,6 +71,7 @@ struct Studio::Impl : private juce::ChangeListener
         engine.getPluginManager().createBuiltInType<EqPlugin>();
         engine.getPluginManager().createBuiltInType<FxPlugin>();
         engine.getPluginManager().createBuiltInType<BlendaPlugin>();
+        engine.getPluginManager().createBuiltInType<PadPlugin>();
         auto& dm = engine.getDeviceManager();
         (void) dm.createVirtualMidiDevice (kKeyboardName);   // fails harmlessly once it exists (it is remembered)
         dm.rescanMidiDeviceList();                            // the list is rebuilt on the next message-loop tick
@@ -173,8 +175,46 @@ struct Studio::Impl : private juce::ChangeListener
 
     bool isInstrument (te::AudioTrack* t) const
     {
-        return t && (t->pluginList.getPluginsOfType<te::FourOscPlugin>().size() > 0 || blenda (t) != nullptr);
+        return t && (t->pluginList.getPluginsOfType<te::FourOscPlugin>().size() > 0 || blenda (t) != nullptr || pads (t) != nullptr);
     }
+
+    PadPlugin* pads (te::AudioTrack* t) const
+    {
+        if (t) for (auto* p : t->pluginList) if (auto* b = dynamic_cast<PadPlugin*> (p)) return b;
+        return nullptr;
+    }
+
+    // sampling from an input: the audio device's callback copies the chosen channels into a buffer made
+    // beforehand (up to 5 minutes), so nothing is allocated while recording
+    struct Capture : juce::AudioIODeviceCallback
+    {
+        std::vector<float> l, r;
+        std::atomic<int> written { 0 };
+        std::atomic<bool> on { false };
+        std::atomic<float> level { 0 };
+        int chA = 0, chB = -1;   // indexes among the device's active inputs
+        double rate = 48000;
+        void audioDeviceIOCallbackWithContext (const float* const* in, int nIn, float* const* out, int nOut, int n,
+                                               const juce::AudioIODeviceCallbackContext&) override
+        {
+            for (int c = 0; c < nOut; ++c) if (out[c]) juce::FloatVectorOperations::clear (out[c], n);   // this callback plays nothing
+            if (! on.load() || chA >= nIn || ! in[chA]) return;
+            const int w = written.load();
+            const int k = juce::jmin (n, (int) l.size() - w);
+            float pk = 0;
+            for (int i = 0; i < k; ++i)
+            {
+                const float a = in[chA][i], b = chB >= 0 && chB < nIn && in[chB] ? in[chB][i] : a;
+                l[(size_t) (w + i)] = a; r[(size_t) (w + i)] = b;
+                pk = juce::jmax (pk, std::abs (a), std::abs (b));
+            }
+            written = w + juce::jmax (0, k);
+            level = juce::jmax (pk, level.load() * 0.9f);
+        }
+        void audioDeviceAboutToStart (juce::AudioIODevice* d) override { rate = d->getCurrentSampleRate(); }
+        void audioDeviceStopped() override {}
+    };
+    std::unique_ptr<Capture> capture;
 
     BlendaPlugin* blenda (te::AudioTrack* t) const
     {
@@ -1528,6 +1568,228 @@ int Studio::audioToMidi (uint64_t id, const std::string& soundPath)
     if (t < 0) return -1;
     addMidiRegion (t, startBeat, secondsToBeats (reg.start + reg.length) - startBeat, notes);
     return t;
+}
+
+} // namespace roomtone
+
+namespace roomtone {
+
+static juce::File samplesFolder (const juce::File& song)
+{
+    auto d = song.getParentDirectory().getChildFile ("Samples");
+    d.createDirectory();
+    return d;
+}
+
+// silence trimmed off both ends (below -50 dB of the loudest), with a few ms kept and short fades
+static bool trimAndSave (juce::AudioBuffer<float>& b, double rate, const juce::File& out)
+{
+    const int n = b.getNumSamples();
+    if (n <= 0) return false;
+    const float pk = b.getMagnitude (0, n);
+    if (pk < 1e-5f) return false;
+    const float thr = pk * 0.0032f;
+    int a = 0, z = n - 1;
+    auto loud = [&] (int i) { for (int c = 0; c < b.getNumChannels(); ++c) if (std::abs (b.getSample (c, i)) > thr) return true; return false; };
+    while (a < n && ! loud (a)) ++a;
+    while (z > a && ! loud (z)) --z;
+    a = juce::jmax (0, a - (int) (0.005 * rate));
+    z = juce::jmin (n - 1, z + (int) (0.05 * rate));
+    const int len = z - a + 1;
+    juce::AudioBuffer<float> t (b.getNumChannels(), len);
+    for (int c = 0; c < b.getNumChannels(); ++c) t.copyFrom (c, 0, b, c, a, len);
+    const int f = juce::jmin (len / 4, (int) (0.003 * rate));
+    if (f > 0) { t.applyGainRamp (0, f, 0, 1); t.applyGainRamp (len - f, f, 1, 0); }
+    out.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (out), rate, (unsigned) t.getNumChannels(), 24, {}, 0));
+    return w && w->writeFromAudioSampleBuffer (t, 0, len);
+}
+
+int Studio::addPadTrack (const std::string& name)
+{
+    const int i = addAudioTrack (name);
+    auto* t = impl->track (i);
+    if (! t) return -1;
+    juce::ValueTree v (te::IDs::PLUGIN);
+    v.setProperty (te::IDs::type, PadPlugin::xmlTypeName, nullptr);
+    auto p = impl->edit->getPluginCache().createNewPlugin (v);
+    if (! p) return -1;
+    t->pluginList.insertPlugin (p, 0, nullptr);   // first, before the EQ
+    return i;
+}
+
+bool Studio::isPadTrack (int ti) const { return impl->pads (impl->track (ti)) != nullptr; }
+
+PadSettings Studio::pad (int ti, int p) const
+{
+    auto* pl = impl->pads (impl->track (ti));
+    return pl ? pl->pad (p) : PadSettings {};
+}
+
+bool Studio::setPad (int ti, int p, const PadSettings& s)
+{
+    auto* pl = impl->pads (impl->track (ti));
+    if (! pl || ! juce::isPositiveAndBelow (p, PadPlugin::kPads)) return false;
+    pl->setPad (p, s, &impl->undo());
+    return true;
+}
+
+bool Studio::loadPad (int ti, int p, const std::string& file)
+{
+    juce::File f (file);
+    if (! f.existsAsFile()) return false;
+    beginEdit();
+    PadSettings s;
+    s.file = file;
+    s.name = f.getFileNameWithoutExtension().toStdString();
+    if (! setPad (ti, p, s)) return false;
+    return padSeconds (ti, p) > 0;
+}
+
+bool Studio::clearPad (int ti, int p) { beginEdit(); return setPad (ti, p, {}); }
+
+bool Studio::copyPad (int ti, int from, int to)
+{
+    if (! juce::isPositiveAndBelow (from, PadPlugin::kPads) || from == to) return false;
+    beginEdit();
+    return setPad (ti, to, pad (ti, from));
+}
+
+double Studio::padSeconds (int ti, int p) const
+{
+    auto* pl = impl->pads (impl->track (ti));
+    return pl && juce::isPositiveAndBelow (p, PadPlugin::kPads) ? pl->padSeconds (p) : 0.0;
+}
+
+std::vector<float> Studio::padPeaks (int ti, int p) const
+{
+    auto* pl = impl->pads (impl->track (ti));
+    if (! pl || ! juce::isPositiveAndBelow (p, PadPlugin::kPads)) return {};
+    auto* v = pl->padPeaks (p);
+    return v ? *v : std::vector<float> {};
+}
+
+int Studio::padLastPlayed (int ti) const
+{
+    auto* pl = impl->pads (impl->track (ti));
+    return pl ? pl->lastPlayed() : -1;
+}
+
+int Studio::chopToPads (int ti, const std::string& file, int first, int mode)
+{
+    if (! isPadTrack (ti)) return 0;
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (file)));
+    if (! r || r->lengthInSamples < 64) return 0;
+    const int n = (int) std::min<juce::int64> (r->lengthInSamples, (juce::int64) (r->sampleRate * 120));
+    std::vector<int> at;
+    if (mode == 0)
+    {
+        juce::AudioBuffer<float> b ((int) r->numChannels, n);
+        r->read (&b, 0, n, 0, true, true);
+        std::vector<float> mono ((size_t) n);
+        for (int i = 0; i < n; ++i)
+        {
+            float v = 0;
+            for (int c = 0; c < b.getNumChannels(); ++c) v += b.getSample (c, i);
+            mono[(size_t) i] = v / (float) b.getNumChannels();
+        }
+        at = findAudioHits (mono, r->sampleRate);
+    }
+    else
+    {
+        const int parts = mode == 1 ? 8 : 16;
+        for (int i = 0; i < parts; ++i) at.push_back ((int) ((juce::int64) n * i / parts));
+    }
+    beginEdit();
+    const auto name = juce::File (file).getFileNameWithoutExtension().toStdString();
+    int made = 0;
+    for (size_t i = 0; i < at.size() && first + (int) i < PadPlugin::kPads; ++i)
+    {
+        PadSettings s;
+        s.file = file;
+        s.name = name + " " + std::to_string (i + 1);
+        s.start = (double) at[i] / n;
+        s.end = i + 1 < at.size() ? (double) at[i + 1] / n : 1.0;
+        s.choke = 0;
+        setPad (ti, first + (int) i, s);
+        ++made;
+    }
+    return made;
+}
+
+bool Studio::startSampling (int input)
+{
+    auto& dm = impl->engine.getDeviceManager().deviceManager;
+    auto* d = dm.getCurrentAudioDevice();
+    if (! d || isSampling()) return false;
+    // which of the device's active inputs this Roomtone input is
+    std::vector<te::WaveInputDevice*> ins;
+    for (int i = 0; i < impl->engine.getDeviceManager().getNumWaveInDevices(); ++i)
+        if (auto* w = impl->engine.getDeviceManager().getWaveInDevice (i)) if (w->isEnabled()) ins.push_back (w);
+    int first = 0, count = 1;
+    if (juce::isPositiveAndBelow (input, (int) ins.size()))
+    {
+        auto rg = ins[(size_t) input]->deviceDescription.getDeviceChannelRange();
+        first = (int) rg.first; count = (int) (rg.second - rg.first);
+    }
+    auto active = d->getActiveInputChannels();
+    auto indexAmongActive = [&] (int ch) { int k = 0; for (int i = 0; i < ch; ++i) k += active[i] ? 1 : 0; return active[ch] ? k : -1; };
+    auto c = std::make_unique<Impl::Capture>();
+    c->chA = indexAmongActive (first);
+    c->chB = count > 1 ? indexAmongActive (first + 1) : -1;
+    if (c->chA < 0) return false;
+    c->rate = d->getCurrentSampleRate();
+    const size_t cap = (size_t) (c->rate * 300);
+    c->l.assign (cap, 0.0f); c->r.assign (cap, 0.0f);
+    c->on = true;
+    impl->capture = std::move (c);
+    dm.addAudioCallback (impl->capture.get());
+    return true;
+}
+
+bool Studio::isSampling() const { return impl->capture && impl->capture->on.load(); }
+float Studio::samplingLevel() const { return impl->capture ? impl->capture->level.load() : 0.0f; }
+
+std::string Studio::stopSampling (int ti, int p)
+{
+    if (! impl->capture) return {};
+    impl->capture->on = false;
+    impl->engine.getDeviceManager().deviceManager.removeAudioCallback (impl->capture.get());
+    auto c = std::move (impl->capture);
+    const int n = c->written.load();
+    if (n < (int) (0.02 * c->rate)) return {};
+    juce::AudioBuffer<float> b (c->chB >= 0 ? 2 : 1, n);
+    b.copyFrom (0, 0, c->l.data(), n);
+    if (c->chB >= 0) b.copyFrom (1, 0, c->r.data(), n);
+    auto out = samplesFolder (impl->file).getNonexistentChildFile ("Sample", ".wav", false);
+    if (! trimAndSave (b, c->rate, out)) return {};
+    if (isPadTrack (ti)) loadPad (ti, p, out.getFullPathName().toStdString());
+    return out.getFullPathName().toStdString();
+}
+
+std::string Studio::resampleSong (int ti, int p)
+{
+    auto tmp = samplesFolder (impl->file).getNonexistentChildFile ("Resample", ".wav", false);
+    if (! renderTo (tmp.getFullPathName().toStdString())) return {};
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    juce::AudioBuffer<float> b;
+    double rate = 48000;
+    {
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (tmp));
+        if (! r) return {};
+        rate = r->sampleRate;
+        const bool loopOn = looping() && loopEnd() > loopStart() + 0.05;
+        const juce::int64 a = loopOn ? (juce::int64) (loopStart() * rate) : 0;
+        const juce::int64 z = loopOn ? std::min<juce::int64> (r->lengthInSamples, (juce::int64) (loopEnd() * rate)) : r->lengthInSamples;
+        const int n = (int) std::clamp<juce::int64> (z - a, 0, (juce::int64) (rate * 120));
+        b.setSize ((int) r->numChannels, n);
+        r->read (&b, 0, n, a, true, true);
+    }
+    if (! trimAndSave (b, rate, tmp)) { tmp.deleteFile(); return {}; }
+    if (isPadTrack (ti)) loadPad (ti, p, tmp.getFullPathName().toStdString());
+    return tmp.getFullPathName().toStdString();
 }
 
 } // namespace roomtone

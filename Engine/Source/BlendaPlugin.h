@@ -10,6 +10,9 @@
 
 namespace roomtone {
 
+// where the hits are in a mono signal (sample positions; the first is 0; at most 16)
+std::vector<int> findAudioHits (const std::vector<float>& mono, double sampleRate);
+
 // one sample library for the whole app (instruments load the first time a sound needs them)
 struct BlendaLibrary
 {

@@ -70,7 +70,7 @@ bool BlendaPlugin::setSampler (const std::string& path, int mode, juce::UndoMana
 }
 
 // hits in the audio: where the level jumps well above what came just before (at least 90 ms apart, at most 16)
-static std::vector<int> findHits (const std::vector<float>& m, double sr)
+std::vector<int> findAudioHits (const std::vector<float>& m, double sr)
 {
     const int hop = 256;
     std::vector<float> env;
@@ -131,7 +131,7 @@ void BlendaPlugin::applySampler()
         {
             std::vector<float> mono ((size_t) n);
             for (int i = 0; i < n; ++i) mono[(size_t) i] = 0.5f * (L[(size_t) i] + R[(size_t) i]);
-            at = findHits (mono, r->sampleRate);
+            at = findAudioHits (mono, r->sampleRate);
         }
         if (at.size() < 2)   // no clear hits (or 16 equal slices asked for)
         {
