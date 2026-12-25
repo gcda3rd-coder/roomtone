@@ -98,3 +98,10 @@ the master (the whole mix), after the master's own 6-band EQ.
   Width: narrower or wider stereo.
 The master fader comes after mastering; the first time you add Mastering it goes from -3 dB to
 0 dB so the Ceiling is the true peak of your export. Leave it at 0 dB when mastering.
+
+AUDIO TO MIDI
+-------------
+Right-click an audio region > "Turn the melody into MIDI notes". Roomtone listens to the melody
+(singing, humming, whistling, a bass line or a lead - one note at a time) and writes it as notes on
+a new piano track right below, in time. Change the sound with the track's sound button, or fix
+notes in the piano roll. Chords and drums can't be turned into notes this way.

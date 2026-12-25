@@ -156,7 +156,10 @@ public:
     bool setRegionGain (uint64_t region, float db);
     bool setRegionFades (uint64_t region, double fadeInSeconds, double fadeOutSeconds);   // audio
     bool setRegionReversed (uint64_t region, bool);                                      // audio
-    bool setRegionTranspose (uint64_t region, float semitones);   // audio: pitch shift; MIDI: moves the notes
+    bool setRegionTranspose (uint64_t region, float semitones);
+    // audio to MIDI: the melody of a sung, hummed or played (one note at a time) audio region becomes notes
+    // on a new instrument track, right under it in time. Returns the new track, or -1 (nothing found).
+    int audioToMidi (uint64_t region, const std::string& soundPath = {});   // audio: pitch shift; MIDI: moves the notes
     double lengthSeconds() const;
     // peaks (0..1) of an audio file at `pointsPerSecond`, for drawing waveforms (cached)
     const std::vector<float>& peaks (const std::string& audioPath, int pointsPerSecond = 200);

@@ -1,6 +1,7 @@
 #include "Studio.h"
 #include "EqPlugin.h"
 #include "FxPlugin.h"
+#include "lyricore/modules/PitchModule.h"
 #include "BlendaPlugin.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include <map>
@@ -1210,5 +1211,84 @@ bool Studio::renderTo (const std::string& wav)
 }
 
 juce::AudioDeviceManager& Studio::audioDevices() { return impl->engine.getDeviceManager().deviceManager; }
+
+} // namespace roomtone
+
+namespace roomtone {
+
+int Studio::audioToMidi (uint64_t id, const std::string& soundPath)
+{
+    Region reg; bool found = false;
+    for (int t = 0; t < numTracks() && ! found; ++t)
+        for (auto& r : regions (t)) if (r.id == id) { reg = r; found = true; break; }
+    if (! found || reg.midi || reg.file.empty()) return -1;
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (juce::File (reg.file)));
+    if (! rd) return -1;
+    const double sr = rd->sampleRate, rate = reg.rate > 0 ? reg.rate : 1.0;
+    const double srcLen = reg.loopLength > 0 ? reg.loopLength : reg.length * rate;
+    const juce::int64 from = (juce::int64) (reg.offset * sr), count = juce::jmin ((juce::int64) (srcLen * sr), rd->lengthInSamples - from);
+    if (count < (juce::int64) (0.1 * sr) || count > (juce::int64) (600 * sr)) return -1;
+    juce::AudioBuffer<float> b ((int) rd->numChannels, (int) count);
+    rd->read (&b, 0, (int) count, from, true, true);
+    std::vector<float> x ((size_t) count);
+    for (int i = 0; i < (int) count; ++i)
+    {
+        float v = 0;
+        for (int c = 0; c < b.getNumChannels(); ++c) v += b.getSample (c, i);
+        x[(size_t) i] = v / (float) b.getNumChannels();
+    }
+    // a pitch (MIDI note, or -1) and a level every 10 ms
+    const int window = sr > 50000 ? 4096 : 2048, hop = (int) (0.01 * sr);
+    lyricore::modules::PitchDetector det;
+    det.prepare (window);
+    std::vector<int> note; std::vector<float> level;
+    float peak = 1e-9f;
+    for (int at = 0; at + window <= (int) count; at += hop)
+    {
+        float clarity = 0, e = 0;
+        for (int i = 0; i < window; ++i) e += x[(size_t) (at + i)] * x[(size_t) (at + i)];
+        const float rms = std::sqrt (e / (float) window);
+        const float hz = det.detect (x.data() + at, window, sr, 55, 1400, clarity);
+        note.push_back (hz > 0 ? (int) std::lround (69 + 12 * std::log2 (hz / 440.0)) : -1);
+        level.push_back (rms);
+        peak = juce::jmax (peak, rms);
+    }
+    for (size_t i = 0; i < note.size(); ++i)   // quiet frames (breaths, bleed) are no note
+        if (level[i] < peak * 0.03f) note[i] = -1;
+    // smooth over 5 frames (a majority), so a wobble at a note's edge doesn't split it
+    std::vector<int> sm (note);
+    for (size_t i = 2; i + 2 < note.size(); ++i)
+    {
+        std::map<int, int> votes;
+        for (size_t k = i - 2; k <= i + 2; ++k) ++votes[note[k]];
+        int best = note[i], bestN = 0;
+        for (auto& [n, c] : votes) if (c > bestN) { best = n; bestN = c; }
+        sm[i] = bestN >= 3 ? best : note[i];
+    }
+    // runs of the same note, at least 60 ms long, become notes (times relative to the region, in beats)
+    std::vector<Note> notes;
+    const double startBeat = secondsToBeats (reg.start);
+    auto beatAt = [&] (size_t frame) { return secondsToBeats (reg.start + (frame * hop + window / 2) / sr / rate) - startBeat; };
+    for (size_t i = 0; i < sm.size();)
+    {
+        size_t j = i;
+        while (j < sm.size() && sm[j] == sm[i]) ++j;
+        if (sm[i] >= 24 && sm[i] <= 108 && (j - i) * hop >= 0.06 * sr)
+        {
+            float lv = 0;
+            for (size_t k = i; k < j; ++k) lv = juce::jmax (lv, level[k]);
+            const int vel = juce::jlimit (30, 127, (int) (127 * std::pow (lv / peak, 0.5f)));
+            notes.push_back ({ sm[i], beatAt (i), juce::jmax (0.05, beatAt (j) - beatAt (i)), vel });
+        }
+        i = j;
+    }
+    if (notes.empty()) return -1;
+    beginEdit();
+    const int t = addInstrumentTrack (reg.name + " (MIDI)", soundPath);
+    if (t < 0) return -1;
+    addMidiRegion (t, startBeat, secondsToBeats (reg.start + reg.length) - startBeat, notes);
+    return t;
+}
 
 } // namespace roomtone

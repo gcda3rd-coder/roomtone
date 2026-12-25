@@ -559,6 +559,50 @@ int main()
         CHECK (fx.size() == 1 && fx[0].kind == "master" && std::abs (again.effectParam (roomtone::Studio::masterTrack, 0, "loudness") - 10) < 1e-9);
     }
 
+    // ---- Audio to MIDI: a played melody becomes notes on a new instrument track
+    {
+        auto mel = dir.getChildFile ("melody.wav");
+        struct N { int pitch; double at, len; };
+        const N tune[] = { { 60, 0.0, 0.5 }, { 64, 0.5, 0.5 }, { 67, 1.0, 0.5 }, { 69, 1.75, 0.5 } };
+        {
+            const double sr = 44100;
+            juce::AudioBuffer<float> b (1, (int) (2.5 * sr));
+            b.clear();
+            for (auto& n : tune)
+            {
+                const double f = 440 * std::pow (2.0, (n.pitch - 69) / 12.0);
+                for (int i = (int) (n.at * sr); i < (int) ((n.at + n.len) * sr) - 200; ++i)
+                {
+                    const double t = i / sr - n.at;
+                    double x = 0;
+                    for (int k = 1; k <= 6; ++k) x += std::sin (2 * juce::MathConstants<double>::pi * f * k * t) / (k * k);
+                    b.setSample (0, i, (float) (0.4 * x * juce::jmin (1.0, t * 100)));
+                }
+            }
+            mel.deleteFile();
+            juce::WavAudioFormat wavf;
+            std::unique_ptr<juce::AudioFormatWriter> w (wavf.createWriterFor (new juce::FileOutputStream (mel), sr, 1, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        roomtone::Studio st;
+        st.newProject (dir.getChildFile ("a2m.roomtone").getFullPathName().toStdString());
+        st.setTempo (120);
+        int t = st.addAudioTrack ("Hum");
+        CHECK (st.addAudioRegion (t, mel.getFullPathName().toStdString(), 2.0));
+        const int m = st.audioToMidi (st.regions (t)[0].id);
+        CHECK (m > t);
+        auto rs = m >= 0 ? st.regions (m) : std::vector<roomtone::Region> {};
+        CHECK (rs.size() == 1 && rs[0].midi && std::abs (rs[0].start - 2.0) < 1e-6);
+        auto ns = rs.empty() ? std::vector<roomtone::Note> {} : st.regionNotes (rs[0].id);
+        std::printf ("  audio to MIDI:");
+        for (auto& n : ns) std::printf (" %d@%.2f+%.2f", n.pitch, n.startBeat, n.lengthBeats);
+        std::printf ("  (want 60@0 64@1 67@2 69@3.5, ~1 beat each)\n");
+        bool ok = ns.size() == 4;
+        for (size_t i = 0; ok && i < 4; ++i)
+            ok = ns[i].pitch == tune[i].pitch && std::abs (ns[i].startBeat - tune[i].at * 2) < 0.15 && std::abs (ns[i].lengthBeats - 1) < 0.25;
+        CHECK (ok);
+    }
+
     // ---- Blenda instruments: sounds list, a synth sound and a sampled piano play in tune, saved with the song
     {
         CHECK (roomtone::Studio::setSoundsFolder (ROOMTONE_BLENDA_PRESETS));

@@ -558,6 +558,7 @@ void Lane::showRegionMenu (const Region& r)
     m.addItem (4, "Play from here");
     if (r.midi) m.addItem (5, "Edit notes (piano roll)");
     if (! r.midi && ! r.file.empty()) m.addItem (7, "Make a sampler from this audio");
+    if (! r.midi && ! r.file.empty()) m.addItem (8, "Turn the melody into MIDI notes");
     m.addItem (6, "Region settings (gain, transpose" + juce::String (r.midi ? ")..." : ", fades, reverse)..."));
     const auto id = r.id; const auto start = r.start;
     m.showMenuAsync ({}, [this, id, start, ph] (int res) {
@@ -567,6 +568,23 @@ void Lane::showRegionMenu (const Region& r)
         if (res == 3) { ch = view.st.deleteRegion (id); view.selected = 0; }
         if (res == 4) view.st.setPosition (start);
         if (res == 5 && view.openPianoRoll) view.openPianoRoll (id);
+        if (res == 8)
+        {
+            std::string piano;
+            for (auto& snd : Studio::sounds())
+                if (juce::String (snd.category).containsIgnoreCase ("piano")) { piano = snd.path; break; }
+            juce::MouseCursor::showWaitCursor();
+            const int nt = view.st.audioToMidi (id, piano);
+            juce::MouseCursor::hideWaitCursor();
+            if (nt < 0)
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No melody found",
+                    "Roomtone couldn't hear a clear melody here. It works on one note at a time: singing, humming, a bass line or a lead, not chords or drums.");
+            else
+            {
+                view.selectedTrack = nt;
+                if (view.changed) view.changed();
+            }
+        }
         if (res == 7)
             for (auto& rg : view.st.regions (track))
                 if (rg.id == id && view.makeSampler) view.makeSampler (rg.file, rg.name);
