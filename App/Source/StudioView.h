@@ -19,6 +19,7 @@ struct View
     std::function<void()> changed;     // song changed: refresh everything
     std::function<void()> viewMoved;   // zoom / scroll changed: repaint
     std::function<void (int track)> openEq;
+    std::function<void()> openMastering;
     std::function<void (uint64_t region)> openPianoRoll;
     std::function<void (std::function<void (std::string)>)> chooseSound;   // shows the sound browser
     std::function<bool (int track)> isDrums;   // a drum-kit sound: its regions open in the step grid
@@ -141,7 +142,7 @@ private:
     juce::Label name;
     juce::Slider fader { juce::Slider::LinearVertical, juce::Slider::TextBoxBelow },
                  pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
-    juce::TextButton mute { "M" }, solo { "S" };
+    juce::TextButton mute { "M" }, solo { "S" }, master { "Master" };
     juce::Rectangle<int> meterArea;
     Level level;
 };
@@ -233,6 +234,7 @@ private:
     std::unique_ptr<SamplerPanel> samplerPanel;
     std::unique_ptr<LooperPanel> looperPanel;
     void showLooper();
+    void openMastering();
     void showSampler (int track);
     void chooseSample (std::function<void (juce::File)> picked);
     void addLoopAt (const LoopEntry&, int track, double at);

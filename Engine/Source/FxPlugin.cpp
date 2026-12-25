@@ -122,6 +122,10 @@ const std::vector<FxKind>& fxKinds()
         k.push_back ({ "rider", "Vocal rider", "Vocal", false, {
             P ("target", "Target level", -30, -6, -18, " dB"), P ("range", "Range", 0, 12, 6, " dB"),
             P ("speed", "Speed", 0, 100, 50, " %"), P ("sense", "Ignore below", 0, 100, 50, " %") } });
+        k.push_back ({ "master", "Mastering", "Mastering", false, {
+            C ("style", "Style", { "Balanced", "Warm", "Bright", "Punchy", "Open" }, 0),
+            P ("intensity", "Intensity", 0, 100, 50, " %"), P ("loudness", "Loudness", 0, 12, 4, " dB"),
+            P ("ceiling", "Ceiling", -3, 0, -1, " dB"), P ("width", "Width", 50, 150, 100, " %") } });
         k.push_back ({ "lofi", "Lo-fi", "Character", false, {
             P ("bits", "Bits", 2, 16, 8, ""), P ("rate", "Sample rate", 1000, 48000, 11025, " Hz", 8000),
             P ("drive", "Drive", 0, 24, 0, " dB"), P ("mix", "Mix", 0, 100, 100, " %") } });
@@ -581,6 +585,57 @@ struct LofiP : FxPlugin::Processor
     }
 };
 
+// Mastering: a style's tone curve (shelves and a bell), gentle 3-band glue compression, width, then the limiter
+// pushed by Loudness up to the ceiling. Intensity scales the tone curve and the compression together.
+struct MasterP : FxPlugin::Processor
+{
+    Eq6 eq;
+    MultiComp comp;
+    Imager6 width;
+    Limiter6 lim;
+    void prepare (double sr) override { eq.prepare (sr); comp.prepare (sr); width.prepare (sr); lim.prepare (sr); }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double) override
+    {
+        struct Style { double lowF, lowDb, midF, midDb, midQ, highF, highDb, ratio, attack; };
+        static const Style styles[] = {
+            { 100, 1.0, 1000, 0.0, 0.7, 9000, 1.5, 2.0, 30 },   // Balanced
+            { 120, 2.5, 300, 1.0, 0.8, 8000, -1.0, 2.0, 40 },   // Warm
+            { 90, 0.0, 3000, 1.0, 0.9, 7000, 3.0, 2.0, 25 },    // Bright
+            { 70, 2.0, 2000, 1.5, 1.0, 10000, 1.0, 3.0, 45 },   // Punchy
+            { 60, 0.5, 5000, 0.5, 0.7, 12000, 2.5, 1.6, 30 } }; // Open
+        const auto& st = styles[juce::jlimit (0, 4, (int) v ("style"))];
+        const double k = v ("intensity") / 100.0;
+        EqBand lo; lo.on = true; lo.shape = Shape::LowShelf; lo.freq = st.lowF; lo.gainDb = st.lowDb * 2 * k;
+        EqBand mid; mid.on = st.midDb != 0; mid.shape = Shape::Bell; mid.freq = st.midF; mid.gainDb = st.midDb * 2 * k; mid.q = st.midQ;
+        EqBand hi; hi.on = true; hi.shape = Shape::HighShelf; hi.freq = st.highF; hi.gainDb = st.highDb * 2 * k;
+        EqBand sub; sub.on = true; sub.shape = Shape::LowCut; sub.freq = 25; sub.slope = 24;   // nothing below hearing
+        eq.setBand (0, sub); eq.setBand (1, lo); eq.setBand (2, mid); eq.setBand (3, hi);
+        const double xo[2] = { 150, 3000 };
+        comp.setBands (3, xo);
+        for (int b = 0; b < 3; ++b)
+            comp.setBand (b, { -14.0 - 10 * k, 1 + (st.ratio - 1) * (0.4 + 1.2 * k), 8, st.attack, 180, 2 * k, false, false });
+        comp.setMix (1);
+        comp.setOutputDb (0);
+        const double one = 0;
+        width.setBands (1, &one);
+        width.setBand (0, { v ("width") / 100, 0, false, false });
+        lim.setBands (1, &one);
+        lim.setBand (0, { 0, 80, false, false });
+        lim.setInputGain (v ("loudness"));
+        lim.setCeiling (v ("ceiling"));
+        lim.setRelease (80);
+    }
+    void process (float* L, float* R, int n) override
+    {
+        eq.process (L, R, n);
+        comp.process (L, R, n);
+        if (L != R) width.process (L, R, n);
+        lim.process (L, R, n);
+    }
+    double meter (int) const override { return lim.bandReductionDb (0); }
+    int latency() const override { return lim.latency(); }
+};
+
 static void lyricoreDefaults (lyricore::engine::ParamCache& c, double sr)
 {
     for (int i = 0; i < lyricore::params::kNumParams; ++i) c.v[i] = lyricore::params::kParams[i].defaultValue;
@@ -729,6 +784,7 @@ struct AutoPitchP : FxPlugin::Processor
 std::unique_ptr<FxPlugin::Processor> makeProcessor (const std::string& id)
 {
     if (id == "autopitch") return std::make_unique<AutoPitchP>();
+    if (id == "master") return std::make_unique<MasterP>();
     if (id == "voiceclean") return std::make_unique<VoiceCleanP>();
     if (id == "rider") return std::make_unique<RiderP>();
     if (id == "comp6") return std::make_unique<CompP>();

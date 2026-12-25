@@ -521,6 +521,44 @@ int main()
         CHECK (gapRidden < gapDry - 8);
     }
 
+    // ---- Mastering on the master bus: louder, never over the ceiling, saved with the song
+    {
+        auto file = dir.getChildFile ("master.roomtone");
+        auto mixOf = [&] (roomtone::Studio& st, juce::AudioBuffer<float>& b, double& sr) {
+            auto out = dir.getChildFile ("master.wav");
+            if (! st.renderTo (out.getFullPathName().toStdString())) return false;
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            sr = r->sampleRate;
+            b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            return true;
+        };
+        roomtone::Studio st;
+        st.newProject (file.getFullPathName().toStdString());
+        int t = st.addAudioTrack ("Mix");
+        st.addAudioRegion (t, dir.getChildFile ("noisy.wav").getFullPathName().toStdString(), 0.0);
+        juce::AudioBuffer<float> dry, mastered; double sr = 48000;
+        CHECK (mixOf (st, dry, sr));
+        const int m = st.addTrackEffect (roomtone::Studio::masterTrack, "master");
+        CHECK (m == 0 && st.trackEffects (roomtone::Studio::masterTrack).size() == 1);
+        st.setEffectParam (roomtone::Studio::masterTrack, m, "loudness", 10);
+        st.setEffectParam (roomtone::Studio::masterTrack, m, "ceiling", -1);
+        st.setTrackEqBand (roomtone::Studio::masterTrack, 0, st.trackEqBand (roomtone::Studio::masterTrack, 0));   // the master has an EQ too
+        CHECK (mixOf (st, mastered, sr));
+        const float pk = mastered.getMagnitude (0, mastered.getNumSamples());
+        const double gain = 20 * std::log10 (mastered.getRMSLevel (0, 0, (int) (1.4 * sr)) / dry.getRMSLevel (0, 0, (int) (1.4 * sr)));
+        std::printf ("  mastering: %+.1f dB louder, peak %.2f dBFS (ceiling -1)\n", gain, 20 * std::log10 (pk));
+        CHECK (gain > 4);
+        CHECK (20 * std::log10 (pk) < -0.8 && 20 * std::log10 (pk) > -1.3);
+        CHECK (std::abs (st.masterVolumeDb()) < 0.05f);   // the master fader went to 0 dB with mastering
+        CHECK (st.save());
+        roomtone::Studio again;
+        CHECK (again.openProject (file.getFullPathName().toStdString()));
+        auto fx = again.trackEffects (roomtone::Studio::masterTrack);
+        CHECK (fx.size() == 1 && fx[0].kind == "master" && std::abs (again.effectParam (roomtone::Studio::masterTrack, 0, "loudness") - 10) < 1e-9);
+    }
+
     // ---- Blenda instruments: sounds list, a synth sound and a sampled piano play in tune, saved with the song
     {
         CHECK (roomtone::Studio::setSoundsFolder (ROOMTONE_BLENDA_PRESETS));

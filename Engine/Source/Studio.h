@@ -130,6 +130,7 @@ public:
 
     // the track's effects after its EQ, in order (see FxKinds.h for the kinds and their settings)
     std::vector<EffectInfo> trackEffects (int track) const;
+    static constexpr int masterTrack = -100;   // the effect calls take this for the master bus (mastering)
     int addTrackEffect (int track, const std::string& kind);   // returns its index, -1 for an unknown kind
     bool removeTrackEffect (int track, int index);
     bool moveTrackEffect (int track, int from, int to);

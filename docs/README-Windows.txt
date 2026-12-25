@@ -86,3 +86,15 @@ Smoothness if it sounds watery), steady room or air-conditioner noise (Room nois
 bare room (De-reverb), mains hum (pick 50 or 60 Hz), and quietens the gaps (Gate; depth 0 = off).
 Vocal rider evens out a take like a hand on the fader: quiet lines come up, loud ones go down,
 towards the Target level, by up to Range dB. "Ignore below" keeps it from lifting breaths.
+
+MASTERING
+---------
+Menu > "Master the song...", or "Master" on the master strip in the Mixer. This puts Mastering on
+the master (the whole mix), after the master's own 6-band EQ.
+  Style: Balanced, Warm, Bright, Punchy or Open - the tone curve and how the compression feels.
+  Intensity: how much of the style (tone and glue compression).
+  Loudness: how hard the limiter is pushed (more = louder, but less punch past about 8 dB).
+  Ceiling: the highest peak in the export (-1 dB is safe for streaming).
+  Width: narrower or wider stereo.
+The master fader comes after mastering; the first time you add Mastering it goes from -3 dB to
+0 dB so the Ceiling is the true peak of your export. Leave it at 0 dB when mastering.

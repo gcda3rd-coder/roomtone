@@ -63,8 +63,8 @@ public:
     void refresh();
     int track;
     std::function<void()> onClose;
-private:
     void select (int item);   // 0 = EQ, 1.. = effect index + 1
+private:
     void rebuildList();
     void showAddMenu();
     View& view;

@@ -380,7 +380,7 @@ void EqPanel::refresh()
     updating = true;
     const int i = juce::jlimit (0, 5, graph.selected);
     auto b = view.st.trackEqBand (track, i);
-    title.setText (juce::String::fromUTF8 ("EQ  \xc2\xb7  ") + juce::String (view.st.trackInfo (track).name) + "  -  band " + juce::String (i + 1),
+    title.setText (juce::String::fromUTF8 ("EQ  \xc2\xb7  ") + (track == Studio::masterTrack ? juce::String ("Master") : juce::String (view.st.trackInfo (track).name)) + "  -  band " + juce::String (i + 1),
                    juce::dontSendNotification);
     title.setColour (juce::Label::textColourId, bandColour (i).brighter (0.2f));
     on.setToggleState (b.on, juce::dontSendNotification);

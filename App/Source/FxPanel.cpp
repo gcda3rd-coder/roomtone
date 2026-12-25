@@ -388,7 +388,7 @@ void FxPanel::showAddMenu()
 
 void FxPanel::refresh()
 {
-    title.setText (juce::String::fromUTF8 ("Effects  \xc2\xb7  ") + juce::String (view.st.trackInfo (track).name), juce::dontSendNotification);
+    title.setText (juce::String::fromUTF8 ("Effects  \xc2\xb7  ") + (track == Studio::masterTrack ? juce::String ("Master") : juce::String (view.st.trackInfo (track).name)), juce::dontSendNotification);
     if ((int) view.st.trackEffects (track).size() != lastCount) { rebuildList(); select (selectedItem); return; }
     if (auto* e = dynamic_cast<EffectEditor*> (editor.get())) e->refresh();
     if (auto* e = dynamic_cast<EqPanel*> (editor.get())) e->refresh();

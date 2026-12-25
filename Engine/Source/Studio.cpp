@@ -73,16 +73,25 @@ struct Studio::Impl : private juce::ChangeListener
         return nullptr;
     }
 
-    std::vector<FxPlugin*> effects (te::AudioTrack* t) const
+    // a track's effects chain, or the master's (track Studio::masterTrack)
+    te::PluginList* plugins (int ti) const
+    {
+        if (ti == Studio::masterTrack) return &edit->getMasterPluginList();
+        auto* t = track (ti);
+        return t ? &t->pluginList : nullptr;
+    }
+
+    std::vector<FxPlugin*> effects (te::PluginList* l) const
     {
         std::vector<FxPlugin*> v;
-        if (t) for (auto* p : t->pluginList) if (auto* f = dynamic_cast<FxPlugin*> (p)) v.push_back (f);
+        if (l) for (auto* p : *l) if (auto* f = dynamic_cast<FxPlugin*> (p)) v.push_back (f);
         return v;
     }
+    std::vector<FxPlugin*> effects (te::AudioTrack* t) const { return effects (t ? &t->pluginList : nullptr); }
 
     FxPlugin* effect (int ti, int index) const
     {
-        auto v = effects (track (ti));
+        auto v = effects (plugins (ti));
         return juce::isPositiveAndBelow (index, (int) v.size()) ? v[(size_t) index] : nullptr;
     }
 
@@ -137,6 +146,16 @@ struct Studio::Impl : private juce::ChangeListener
             if (dynamic_cast<te::VolumeAndPanPlugin*> (t->pluginList[i])) { at = i; break; }
             else at = i + 1;
         t->pluginList.insertPlugin (p, at, nullptr);
+        return dynamic_cast<EqPlugin*> (p.get());
+    }
+    EqPlugin* eqAt (int ti, bool create) const
+    {
+        if (ti != Studio::masterTrack) return eq (track (ti), create);
+        auto& l = edit->getMasterPluginList();
+        for (auto* p : l) if (auto* e = dynamic_cast<EqPlugin*> (p)) return e;
+        if (! create) return nullptr;
+        auto p = edit->getPluginCache().createNewPlugin (EqPlugin::xmlTypeName, {});
+        l.insertPlugin (p, 0, nullptr);   // first on the master
         return dynamic_cast<EqPlugin*> (p.get());
     }
     ~Impl() override { close(); }
@@ -682,31 +701,31 @@ float Studio::masterVolumeDb() const
 
 fx::EqBand Studio::trackEqBand (int ti, int b) const
 {
-    auto* e = impl->eq (impl->track (ti), false);
+    auto* e = impl->eqAt (ti, false);
     return e ? e->band (b) : fx::EqBand {};
 }
 
 void Studio::setTrackEqBand (int ti, int b, const fx::EqBand& band)
 {
-    if (auto* e = impl->eq (impl->track (ti), true))
+    if (auto* e = impl->eqAt (ti, true))
         e->setBand (b, band, &impl->undo());
 }
 
 double Studio::trackEqResponseDb (int ti, double f) const
 {
-    auto* e = impl->eq (impl->track (ti), false);
+    auto* e = impl->eqAt (ti, false);
     return e ? e->responseDb (f) : 0.0;
 }
 
 double Studio::trackEqBandResponseDb (int ti, int b, double f) const
 {
-    auto* e = impl->eq (impl->track (ti), false);
+    auto* e = impl->eqAt (ti, false);
     return e ? e->bandResponseDb (b, f) : 0.0;
 }
 
 double Studio::trackEqRecentAudio (int ti, float* out, int n) const
 {
-    if (auto* e = impl->eq (impl->track (ti), false))
+    if (auto* e = impl->eqAt (ti, false))
         return e->recentAudio (out, n);
     std::fill (out, out + n, 0.0f);
     return 48000;
@@ -717,23 +736,27 @@ double Studio::trackEqRecentAudio (int ti, float* out, int n) const
 std::vector<EffectInfo> Studio::trackEffects (int ti) const
 {
     std::vector<EffectInfo> out;
-    for (auto* f : impl->effects (impl->track (ti)))
+    for (auto* f : impl->effects (impl->plugins (ti)))
         out.push_back ({ f->kind().id, f->kind().name, ! f->isEnabled() });
     return out;
 }
 
 int Studio::addTrackEffect (int ti, const std::string& kind)
 {
-    auto* t = impl->track (ti);
-    if (! t || ! fxKind (kind)) return -1;
+    auto* list = impl->plugins (ti);
+    if (! list || ! fxKind (kind)) return -1;
     beginEdit();
     juce::ValueTree v (te::IDs::PLUGIN);
     v.setProperty (te::IDs::type, FxPlugin::xmlTypeName, nullptr);
     v.setProperty ("fxKind", juce::String (kind), nullptr);
     auto p = impl->edit->getPluginCache().createNewPlugin (v);
     if (! p) return -1;
-    t->pluginList.insertPlugin (p, impl->volumeIndex (t), nullptr);   // last in the chain, before volume/pan (undo: the song's)
-    return (int) impl->effects (t).size() - 1;
+    auto* t = impl->track (ti);
+    list->insertPlugin (p, t ? impl->volumeIndex (t) : list->size(), nullptr);   // last in the chain, before volume/pan (undo: the song's)
+    // the master fader comes after mastering: from its new-song -3 dB to 0 dB, so the ceiling is the export's peak
+    if (ti == masterTrack && kind == "master" && std::abs (masterVolumeDb() + 3.0f) < 0.05f)
+        setMasterVolumeDb (0.0f);
+    return (int) impl->effects (list).size() - 1;
 }
 
 bool Studio::removeTrackEffect (int ti, int index)
@@ -747,12 +770,12 @@ bool Studio::removeTrackEffect (int ti, int index)
 
 bool Studio::moveTrackEffect (int ti, int from, int to)
 {
-    auto* t = impl->track (ti);
+    auto* t = impl->plugins (ti);
     auto v = impl->effects (t);
     if (! t || ! juce::isPositiveAndBelow (from, (int) v.size()) || ! juce::isPositiveAndBelow (to, (int) v.size()) || from == to)
         return false;
     beginEdit();
-    auto& list = t->pluginList.state;
+    auto& list = t->state;
     const int a = list.indexOf (v[(size_t) from]->state), b = list.indexOf (v[(size_t) to]->state);
     if (a < 0 || b < 0) return false;
     list.moveChild (a, b, &impl->undo());
@@ -1178,6 +1201,8 @@ bool Studio::renderTo (const std::string& wav)
     for (auto* t : te::getAudioTracks (*impl->edit))
         for (auto* p : t->pluginList)
             if (p->isEnabled()) tail = juce::jmax (tail, p->getTailLength());
+    for (auto* p : impl->edit->getMasterPluginList())
+        if (p->isEnabled()) tail = juce::jmax (tail, p->getTailLength());
     tail = juce::jlimit (0.0, 10.0, tail);
     const te::TimeRange range (te::TimePosition(), te::TimePosition::fromSeconds (impl->edit->getLength().inSeconds() + tail));
     return te::Renderer::renderToFile ({}, out, *impl->edit, range, te::toBitSet (te::getAllTracks (*impl->edit)), true, true, {}, false)

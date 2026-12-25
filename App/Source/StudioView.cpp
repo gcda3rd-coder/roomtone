@@ -724,6 +724,12 @@ MixerStrip::MixerStrip (View& v, int t) : track (t), view (v)
         else view.st.setTrackVolumeDb (track, (float) fader.getValue());
     };
     addAndMakeVisible (fader);
+    if (track < 0)
+    {
+        master.setTooltip ("Master the song: tone, glue compression, width and loudness on the whole mix");
+        master.onClick = [this] { if (view.openMastering) view.openMastering(); };
+        addAndMakeVisible (master);
+    }
     if (track >= 0)
     {
         pan.setRange (-1, 1, 0.01);
@@ -785,7 +791,11 @@ void MixerStrip::resized()
         pan.setBounds (r.removeFromTop (44).withSizeKeepingCentre (40, 40));
     }
     else
-        r.removeFromTop (68);
+    {
+        r.removeFromTop (14);
+        master.setBounds (r.removeFromTop (26).reduced (2, 0));
+        r.removeFromTop (28);
+    }
     meterArea = r.removeFromRight (14).withTrimmedBottom (22);
     fader.setBounds (r);
 }
@@ -997,6 +1007,7 @@ StudioView::StudioView (Studio& s) : st (s)
     top.onAddTrack = [this] { showAddTrack(); };
     tracks.addTrackMenu = [this] { showAddTrack(); };
     view.openEq = [this] (int t) { showEq (t); };
+    view.openMastering = [this] { openMastering(); };
     view.openPianoRoll = [this] (uint64_t id) {
         for (int t = 0; t < st.numTracks(); ++t)
             for (auto& r : st.regions (t))
@@ -1597,6 +1608,15 @@ void StudioView::audioSettings()
     o.launchAsync();
 }
 
+void StudioView::openMastering()
+{
+    // the master's chain; the first time, with Mastering already in it
+    if (st.trackEffects (Studio::masterTrack).empty()) st.addTrackEffect (Studio::masterTrack, "master");
+    if (! (eqPanel && eqPanel->track == Studio::masterTrack)) showEq (Studio::masterTrack);
+    if (eqPanel) eqPanel->select (1);
+    refresh();
+}
+
 void StudioView::showMenu()
 {
     juce::PopupMenu m;
@@ -1605,6 +1625,7 @@ void StudioView::showMenu()
     m.addItem (3, "Save");
     m.addItem (4, "Save as...");
     m.addSeparator();
+    m.addItem (10, "Master the song (mastering on the master)...");
     m.addItem (5, "Export mix (WAV)...");
     m.addItem (6, "Audio settings...");
     m.addItem (9, "Blenda sample library" + juce::String (Studio::sampleLibrary().empty() ? " (not found)..." : "..."));
@@ -1621,6 +1642,7 @@ void StudioView::showMenu()
             case 5: exportMix(); break;
             case 6: audioSettings(); break;
             case 9: chooseLibrary(); break;
+            case 10: openMastering(); break;
             case 7: juce::URL (kSupportUrl).launchInDefaultBrowser(); break;
             case 8:
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Roomtone Studio",
