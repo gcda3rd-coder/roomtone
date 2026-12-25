@@ -7,6 +7,8 @@
 
 namespace roomtone {
 
+void setFxSongKey (int root, bool minor);   // AutoPitch follows the song's key
+
 class FxPlugin : public tracktion::Plugin
 {
 public:

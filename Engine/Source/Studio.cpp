@@ -162,10 +162,18 @@ struct Studio::Impl : private juce::ChangeListener
             eq (t, true);
         edit->getUndoManager().clearUndoHistory();
         edit->resetChangedStatus();
+        syncKey();
+    }
+
+    void syncKey()
+    {
+        auto& p = *edit->pitchSequence.getPitch (0);
+        setFxSongKey (p.getPitch() % 12, p.getScale() == te::Scale::minor);
     }
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override
     {
+        if (edit) syncKey();   // undo can change the key
         if (owner.onChange)
             owner.onChange();
     }
@@ -256,6 +264,7 @@ void Studio::setKey (int root, bool minor)
     p.setPitch (60 + (((root % 12) + 12) % 12));
     p.setScaleID (minor ? te::Scale::minor : te::Scale::major);
     impl->retuneLoops();
+    impl->syncKey();
 }
 
 int Studio::keyRoot() const { return impl->edit->pitchSequence.getPitch (0)->getPitch() % 12; }

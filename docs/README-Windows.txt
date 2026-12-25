@@ -65,3 +65,15 @@ round the loop range (1, 2, 4 or 8 bars) and follow the song's tempo and key. Ea
 track ("Looper: Drums" ...), so what you build stays in your song: extend it, record over it,
 or edit it on the timeline. A minor loop in a major song plays in the relative minor
 (A minor in C major), and a major loop in a minor song in the relative major.
+
+AUTOPITCH (vocal tuning)
+------------------------
+FX > + Add effect > Vocal > AutoPitch, on a vocal track. It pulls the voice onto the notes of
+the song's key (change the key in the top bar and it follows), or a key and scale you pick.
+  Retune speed: 0 ms = hard, robotic tune; 40 ms (default) = natural; higher = gentler.
+  Humanize keeps the natural drift on long notes. Strength = how far notes are pulled.
+  Style Robotic flattens vibrato for the classic effect. Transpose moves the voice in semitones,
+  Formant makes it deeper (-) or brighter (+) without changing the pitch.
+  Voice range: pick Low for deep voices, High for high ones if tracking wobbles.
+It adds a short delay (about 30 ms), which Roomtone compensates on playback and export.
+AutoPitch comes from Lyricore, the vocal suite by the same author.

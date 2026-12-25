@@ -10,7 +10,7 @@ target_compile_definitions(roomtone_engine PUBLIC
 target_link_libraries(roomtone_engine
     PRIVATE tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph
             juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils juce::juce_dsp
-    PUBLIC roomtone_fx blenda_core juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
+    PUBLIC roomtone_fx blenda_core lyricore_dsp juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
 target_compile_definitions(roomtone_engine INTERFACE $<TARGET_PROPERTY:roomtone_engine,COMPILE_DEFINITIONS>)
 target_include_directories(roomtone_engine INTERFACE $<TARGET_PROPERTY:roomtone_engine,INCLUDE_DIRECTORIES>)
 set_target_properties(roomtone_engine PROPERTIES POSITION_INDEPENDENT_CODE TRUE VISIBILITY_INLINES_HIDDEN TRUE

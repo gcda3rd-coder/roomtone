@@ -375,7 +375,7 @@ void FxPanel::showAddMenu()
     const auto& kinds = fxKinds();
     for (size_t i = 0; i < kinds.size(); ++i)
         groups[kinds[i].group].addItem ((int) i + 1, kinds[i].name);
-    for (auto* g : { "Dynamics", "Tone", "Character", "Space", "Modulation" })
+    for (auto* g : { "Vocal", "Dynamics", "Tone", "Character", "Space", "Modulation" })
         if (groups.count (g)) m.addSubMenu (g, groups[g]);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (add), [this] (int r) {
         if (r <= 0) return;

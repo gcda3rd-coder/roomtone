@@ -4,6 +4,8 @@
 #include "roomtone/fx/Limiter6.h"
 #include "roomtone/fx/MultiComp.h"
 #include "roomtone/fx/Shape6.h"
+#include "lyricore/modules/PitchModule.h"
+#include "lyricore/params/ParamDefs.h"
 #include <cmath>
 #include <map>
 
@@ -102,6 +104,14 @@ const std::vector<FxKind>& fxKinds()
         k.push_back ({ "tremolo", "Tremolo / auto-pan", "Modulation", false, {
             C ("mode", "Mode", { "Tremolo", "Auto-pan" }, 0), C ("shape", "Shape", { "Smooth", "Square" }, 0),
             P ("rate", "Rate", 0.1, 20, 4, " Hz", 3), P ("depth", "Depth", 0, 100, 60, " %") } });
+        k.push_back ({ "autopitch", "AutoPitch", "Vocal", false, {
+            C ("key", "Key", { "Song key", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0),
+            C ("scale", "Scale", { "Song scale", "Chromatic", "Major", "Minor", "Major pentatonic", "Minor pentatonic", "Blues" }, 0),
+            C ("style", "Style", { "Natural", "Robotic" }, 0),
+            P ("speed", "Retune speed", 0, 400, 40, " ms", 50), P ("humanize", "Humanize", 0, 100, 30, " %"),
+            P ("strength", "Strength", 0, 100, 100, " %"), P ("transpose", "Transpose", -12, 12, 0, " st"),
+            P ("formant", "Formant", -12, 12, 0, " st"),
+            C ("voice", "Voice range", { "Low (50-500 Hz)", "Mid (70-1000 Hz)", "High (150-1600 Hz)" }, 1) } });
         k.push_back ({ "lofi", "Lo-fi", "Character", false, {
             P ("bits", "Bits", 2, 16, 8, ""), P ("rate", "Sample rate", 1000, 48000, 11025, " Hz", 8000),
             P ("drive", "Drive", 0, 24, 0, " dB"), P ("mix", "Mix", 0, 100, 100, " %") } });
@@ -118,6 +128,14 @@ const FxKind* fxKind (const std::string& id)
 }
 
 // flattened value layout: each param once, per-band ones six times
+static std::atomic<int> gVersion { 0 };   // any change: the audio thread re-reads (cheap; changes are rare)
+static std::atomic<int> gSongKey { 0 };
+static std::atomic<bool> gSongMinor { false };
+void setFxSongKey (int root, bool minor)
+{
+    if (gSongKey.exchange (((root % 12) + 12) % 12) != ((root % 12) + 12) % 12 || gSongMinor.exchange (minor) != minor) ++gVersion;
+}
+
 namespace {
     struct Layout
     {
@@ -553,8 +571,69 @@ struct LofiP : FxPlugin::Processor
     }
 };
 
+// AutoPitch: Lyricore's pitch corrector (pitch detection + PSOLA, formant keeping). Follows the song's key unless set.
+struct AutoPitchP : FxPlugin::Processor
+{
+    lyricore::modules::PitchCorrector pc;
+    lyricore::engine::ParamCache cache;
+    double sr = 48000;
+    void fill (const std::function<double (const char*)>& v)
+    {
+        using namespace lyricore::params;
+        for (int i = 0; i < kNumParams; ++i) cache.v[i] = kParams[i].defaultValue;
+        cache.pitchEngage = 1.f;
+        cache.sampleRate = sr;
+        auto set = [&] (ParamId p, double x) { cache.v[p] = (float) x; };
+        const int key = (int) v ("key"), scale = (int) v ("scale");
+        set (PitchEnable, 1);
+        set (PitchKey, key == 0 ? gSongKey.load() : key - 1);
+        static const int scales[] = { 0, 1, 2, 5, 6, 7 };   // Lyricore's list: Chromatic, Major, Minor, .., Maj Pent, Min Pent, Blues
+        set (PitchScale, scale == 0 ? (gSongMinor.load() ? 2 : 1) : scales[juce::jlimit (0, 5, scale - 1)]);
+        set (PitchMode, v ("style"));
+        set (PitchSpeed, v ("speed"));
+        set (PitchHumanize, v ("humanize"));
+        set (PitchStrength, v ("strength"));
+        set (PitchTranspose, std::round (v ("transpose")));
+        set (PitchFormantKeep, 1);
+        const double f = v ("formant");
+        set (FmtEnable, std::abs (f) > 0.01 ? 1 : 0);
+        set (FmtShift, f);
+        static const float lo[] = { 50, 70, 150 }, hi[] = { 500, 1000, 1600 };
+        const int vr = juce::jlimit (0, 2, (int) v ("voice"));
+        set (PitchRangeLow, lo[vr]);
+        set (PitchRangeHigh, hi[vr]);
+    }
+    void prepare (double rate) override
+    {
+        sr = rate;
+        pc.prepare ({ sr, lyricore::engine::kControlBlock });
+        prepared = false;
+    }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double) override
+    {
+        fill (v);
+        if (! prepared) { pc.update (cache); pc.selectConfig (cache); prepared = true; }
+        pc.update (cache);
+    }
+    void process (float* L, float* R, int n) override
+    {
+        if (! prepared) return;
+        for (int i = 0; i < n; i += lyricore::engine::kControlBlock)
+        {
+            const int m = juce::jmin (lyricore::engine::kControlBlock, n - i);
+            if (L == R) { std::copy (L + i, L + i + m, mono); pc.process (L + i, mono, m); }
+            else pc.process (L + i, R + i, m);
+        }
+    }
+    int latency() const override { return pc.maxLatency(); }
+    double meter (int) const override { return pc.correctionCents(); }
+    bool prepared = false;
+    float mono[lyricore::engine::kControlBlock] {};
+};
+
 std::unique_ptr<FxPlugin::Processor> makeProcessor (const std::string& id)
 {
+    if (id == "autopitch") return std::make_unique<AutoPitchP>();
     if (id == "comp6") return std::make_unique<CompP>();
     if (id == "gate6") return std::make_unique<GateP>();
     if (id == "deess6") return std::make_unique<DeEssP>();
@@ -598,7 +677,6 @@ FxPlugin::~FxPlugin()
 
 juce::String FxPlugin::getName() const { return kindPtr ? juce::String (kindPtr->name) : "Effect"; }
 
-static std::atomic<int> gVersion { 0 };   // any change: the audio thread re-reads (cheap; changes are rare)
 
 void FxPlugin::readState()
 {

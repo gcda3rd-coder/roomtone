@@ -49,6 +49,18 @@ set(BLENDA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(BLENDA_BUILD_DESKTOP OFF CACHE BOOL "" FORCE)
 add_subdirectory(${ROOMTONE_BLENDA_DIR} blenda EXCLUDE_FROM_ALL)
 set_target_properties(blenda_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# Lyricore (the vocal tools: AutoPitch): its DSP core only. A local checkout (ROOMTONE_LYRICORE_DIR) or the pinned commit.
+set(ROOMTONE_LYRICORE_DIR "" CACHE PATH "Local Lyricore checkout (optional)")
+if (NOT ROOMTONE_LYRICORE_DIR)
+    FetchContent_Declare(lyricore GIT_REPOSITORY https://github.com/gcda3rd-coder/lyracore.git GIT_TAG 89e8d26108c4b51bf401b0c7ff6fd1796bbf6473)
+    FetchContent_Populate(lyricore)
+    set(ROOMTONE_LYRICORE_DIR ${lyricore_SOURCE_DIR})
+endif()
+set(LYRICORE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LYRICORE_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(LYRICORE_BUILD_DESKTOP OFF CACHE BOOL "" FORCE)
+add_subdirectory(${ROOMTONE_LYRICORE_DIR} lyricore EXCLUDE_FROM_ALL)
+
 set(ROOMTONE_BLENDA_PRESETS "${ROOMTONE_BLENDA_DIR}/Presets")
 
 add_subdirectory(Engine)

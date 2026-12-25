@@ -411,6 +411,64 @@ int main()
         }
     }
 
+    // ---- AutoPitch (Lyricore's pitch corrector): a voice-like tone 39 cents sharp of A3 is pulled onto the song's key
+    {
+        auto tone = dir.getChildFile ("sharp.wav");
+        {
+            const double sr = 48000, f = 225.0;
+            juce::AudioBuffer<float> b (2, (int) (2.0 * sr));
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                double x = 0;
+                for (int k = 1; k <= 10; ++k) x += std::sin (2 * juce::MathConstants<double>::pi * f * k * i / sr) / k;
+                b.setSample (0, i, 0.3f * (float) x), b.setSample (1, i, b.getSample (0, i));
+            }
+            tone.deleteFile();
+            juce::WavAudioFormat wavf;
+            std::unique_ptr<juce::AudioFormatWriter> w (wavf.createWriterFor (new juce::FileOutputStream (tone), sr, 2, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        auto tuned = [&] (int key, bool minor, int keyParam) -> double {
+            roomtone::Studio st;
+            st.newProject (dir.getChildFile ("autopitch.roomtone").getFullPathName().toStdString());
+            st.setKey (key, minor);
+            int t = st.addAudioTrack ("Vocal");
+            st.addAudioRegion (t, tone.getFullPathName().toStdString(), 0.0);
+            int ap = st.addTrackEffect (t, "autopitch");
+            st.setEffectParam (t, ap, "speed", 0);
+            st.setEffectParam (t, ap, "humanize", 0);
+            st.setEffectParam (t, ap, "key", keyParam);
+            auto out = dir.getChildFile ("autopitch.wav");
+            if (! st.renderTo (out.getFullPathName().toStdString())) return 0;
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            const double sr = r->sampleRate;
+            const int s0 = (int) (1.0 * sr), n = (int) (0.3 * sr);
+            double best = -1; double bestLag = 0;
+            for (int lag = (int) (sr / 300); lag < (int) (sr / 150); ++lag)
+            {
+                double c = 0, e1 = 0, e2 = 0;
+                for (int i = 0; i < n; ++i)
+                {
+                    const double a = b.getSample (0, s0 + i), d = b.getSample (0, s0 + i + lag);
+                    c += a * d; e1 += a * a; e2 += d * d;
+                }
+                const double rr = c / std::sqrt (e1 * e2 + 1e-20);
+                if (rr > best) { best = rr; bestLag = lag; }
+            }
+            return bestLag > 0 ? sr / bestLag : 0.0;
+        };
+        const double inC = tuned (0, false, 0), inB = tuned (11, false, 0), setC = tuned (11, false, 1);
+        auto cents = [] (double f, double want) { return 1200 * std::log2 (f / want); };
+        std::printf ("  AutoPitch: 225 Hz in C major -> %.1f Hz (%+.0f c from A3), in B major -> %.1f Hz (%+.0f c from A#3), key set to C -> %.1f Hz\n",
+                     inC, cents (inC, 220), inB, cents (inB, 233.08), setC);
+        CHECK (std::abs (cents (inC, 220)) < 12);
+        CHECK (std::abs (cents (inB, 233.08)) < 12);
+        CHECK (std::abs (cents (setC, 220)) < 12);
+    }
+
     // ---- Blenda instruments: sounds list, a synth sound and a sampled piano play in tune, saved with the song
     {
         CHECK (roomtone::Studio::setSoundsFolder (ROOMTONE_BLENDA_PRESETS));
