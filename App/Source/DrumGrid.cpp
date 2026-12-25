@@ -3,16 +3,27 @@
 
 namespace roomtone::ui {
 
-const std::vector<DrumSteps::Drum>& DrumSteps::drums()
+DrumSteps::DrumSteps (View& v, uint64_t r) : view (v), region (r)
 {
+    int track = -1;
+    for (int t = 0; t < view.st.numTracks() && track < 0; ++t)
+        for (auto& g : view.st.regions (t)) if (g.id == region) { track = t; break; }
+    if (track >= 0 && view.st.isPadTrack (track))
+    {   // a pad track: a row per pad with a sound (pad 1 at the bottom, like the drum rows)
+        for (int p = 0; p < 64; ++p)
+        {
+            const auto s = view.st.pad (track, p);
+            if (! s.file.empty())
+                rows.insert (rows.begin(), { 36 + p, juce::String::charToString ((juce::juce_wchar) ('A' + p / 16)).toStdString() + std::to_string (p % 16 + 1) + " " + s.name });
+        }
+        if (rows.empty()) for (int p = 15; p >= 0; --p) rows.push_back ({ 36 + p, "A" + std::to_string (p + 1) });
+        return;
+    }
     // the General MIDI drum notes Blenda's kits use
-    static const std::vector<Drum> d { { 49, "Crash" }, { 51, "Ride" }, { 46, "Open hat" }, { 44, "Pedal hat" }, { 42, "Closed hat" },
-                                       { 47, "High tom" }, { 45, "Mid tom" }, { 43, "Low tom" }, { 39, "Clap" }, { 37, "Side stick" },
-                                       { 38, "Snare" }, { 36, "Kick" } };
-    return d;
+    rows = { { 49, "Crash" }, { 51, "Ride" }, { 46, "Open hat" }, { 44, "Pedal hat" }, { 42, "Closed hat" },
+             { 47, "High tom" }, { 45, "Mid tom" }, { 43, "Low tom" }, { 39, "Clap" }, { 37, "Side stick" },
+             { 38, "Snare" }, { 36, "Kick" } };
 }
-
-DrumSteps::DrumSteps (View& v, uint64_t r) : view (v), region (r) {}
 
 double DrumSteps::regionBeats() const
 {
@@ -200,7 +211,7 @@ void DrumPanel::resized()
     title.setBounds (head);
     r.removeFromTop (6);
     scroller.setBounds (r);
-    steps.setSize (juce::jmax (r.getWidth(), steps.widthNeeded()), (int) DrumSteps::drums().size() * DrumSteps::rowH);
+    steps.setSize (juce::jmax (r.getWidth(), steps.widthNeeded()), (int) steps.drums().size() * DrumSteps::rowH);
 }
 
 } // namespace roomtone::ui

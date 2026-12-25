@@ -148,3 +148,19 @@ plays, the other track dips only in the frequencies the vocal is using right the
 clear without turning the backing down. Depth = how far it dips; Sensitivity = how quiet a sound
 still makes room; Lowest/Highest limit it to a range (e.g. 40-200 Hz for kick vs bass).
 "Whole band (ducking)" dips all frequencies instead, like classic sidechain ducking.
+
+PADS (pocket-sampler style)
+---------------------------
++ Track > Pads. 64 pads in 4 banks (A-D) of 16. The track's "Open the pads" button opens them.
+  - Sample: pick the input (your mic or interface), press Sample, make the sound, press Stop.
+    Silence at both ends is trimmed and the sound goes on the selected pad.
+  - Resample song: the song (or its loop range) becomes a sound on the pad.
+  - Load sound... or drag sound files onto a pad (several files fill the next pads).
+  - Chop...: cut the pad's sound onto the pads from there - at its hits, or 8 or 16 equal parts.
+  - Play: tap a pad (higher on the pad = louder), or keys 1-4, Q-R, A-F, Z-V (pad 1 = Z).
+  - The selected pad: drag the white lines on its waveform to trim; Pitch, Volume, Pan, Fade in,
+    Fade out; Reverse; One-shot (plays to the end), Hold (plays while held) or Loop; choke groups
+    (pads in a group cut each other, like open and closed hi-hats).
+  - Right-click a pad: load, sample onto it, copy to another pad, clear.
+  - Make a beat: double-click the pad track's clip for the step grid (a row per pad), or arm the
+    track (R), press Rec and play the pads. Sampled sounds are saved in "Samples" next to the song.

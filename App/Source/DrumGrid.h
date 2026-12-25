@@ -15,8 +15,9 @@ public:
     static constexpr int rowH = 26, nameW = 110, stepW = 30;
     int stepsPerBeat = 4;
     int widthNeeded() const;
-    struct Drum { int note; const char* name; };
-    static const std::vector<Drum>& drums();
+    struct Drum { int note; std::string name; };
+    const std::vector<Drum>& drums() const { return rows; }   // a drum kit's drums, or a pad track's pads
+    std::vector<Drum> rows;
 private:
     double regionBeats() const;
     int find (int note, double beat) const;   // the note at that step, or -1

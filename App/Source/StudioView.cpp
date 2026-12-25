@@ -6,6 +6,7 @@
 #include "LoopBrowser.h"
 #include "SamplerPanel.h"
 #include "LooperPanel.h"
+#include "PadsPanel.h"
 #include <cmath>
 #include <map>
 #include <set>
@@ -138,6 +139,7 @@ TrackHeader::TrackHeader (View& v, int t) : track (t), view (v)
     sound.setColour (juce::TextButton::buttonColourId, col::line);
     sound.setTooltip ("This instrument's sound: click to choose another");
     sound.onClick = [this] {
+        if (view.st.isPadTrack (track)) { if (view.openPads) view.openPads (track); return; }
         if (view.st.samplerInfo (track).mode >= 0) { if (view.openSampler) view.openSampler (track); return; }
         if (view.chooseSound)
             view.chooseSound ([this] (std::string path) {
@@ -179,7 +181,7 @@ void TrackHeader::update()
     if (! pan.isMouseButtonDown()) pan.setValue (info.pan, juce::dontSendNotification);
     const auto snd = view.st.trackSound (track);
     sound.setVisible (info.instrument);
-    sound.setButtonText (snd.empty() ? "Choose sound" : juce::String (snd));
+    sound.setButtonText (view.st.isPadTrack (track) ? juce::String ("Open the pads") : snd.empty() ? juce::String ("Choose sound") : juce::String (snd));
     repaint();
 }
 
@@ -1082,7 +1084,7 @@ StudioView::StudioView (Studio& s) : st (s)
     view.openPianoRoll = [this] (uint64_t id) {
         for (int t = 0; t < st.numTracks(); ++t)
             for (auto& r : st.regions (t))
-                if (r.id == id && view.isDrums && view.isDrums (t)) { showDrums (id); return; }
+                if (r.id == id && ((view.isDrums && view.isDrums (t)) || st.isPadTrack (t))) { showDrums (id); return; }
         showRoll (id);
     };
     view.isDrums = [this] (int t) {
@@ -1109,6 +1111,7 @@ StudioView::StudioView (Studio& s) : st (s)
     };
     view.dropLoop = [this] (const LoopEntry& l, int t, double at) { addLoopAt (l, t, at); };
     view.openSampler = [this] (int t) { showSampler (t); };
+    view.openPads = [this] (int t) { showPads (t); };
     view.makeSampler = [this] (const std::string& file, const std::string& name) {
         // short sounds play across the keys; longer ones (a loop, a phrase) are sliced at their hits
         juce::AudioFormatManager fm; fm.registerBasicFormats();
@@ -1182,6 +1185,11 @@ void StudioView::refresh()
     if (st.liveTrack() >= st.numTracks()) st.setLiveTrack (-1);
     if (keysPanel) keysPanel->refresh();
     if (looperPanel) looperPanel->refresh();
+    if (padsPanel)
+    {
+        if (padsPanel->track < st.numTracks() && st.isPadTrack (padsPanel->track)) padsPanel->refresh();
+        else { closePanels(); resized(); }
+    }
     if (samplerPanel)
     {
         if (samplerPanel->track < st.numTracks() && st.samplerInfo (samplerPanel->track).mode >= 0) samplerPanel->refresh();
@@ -1272,6 +1280,21 @@ void StudioView::showLooper()
     resized();
 }
 
+void StudioView::showPads (int t)
+{
+    closePanels();
+    view.selectedTrack = t;
+    padsPanel = std::make_unique<PadsPanel> (view, t);
+    padsPanel->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] {
+        if (sp) { sp->closePanels(); sp->resized(); } }); };
+    showMixer = false;
+    top.mixerButton.setToggleState (false, juce::dontSendNotification);
+    mixer.setVisible (false);
+    addAndMakeVisible (*padsPanel);
+    resized();
+    padsPanel->grabKeyboardFocus();
+}
+
 void StudioView::showSampler (int t)
 {
     closePanels();
@@ -1292,6 +1315,7 @@ void StudioView::showSampler (int t)
 void StudioView::closePanels()
 {
     if (looperPanel) { removeChildComponent (looperPanel.get()); looperPanel.reset(); }
+    if (padsPanel) { removeChildComponent (padsPanel.get()); padsPanel.reset(); }
     if (samplerPanel) { removeChildComponent (samplerPanel.get()); samplerPanel.reset(); }
     if (eqPanel) { removeChildComponent (eqPanel.get()); eqPanel.reset(); }
     if (roll) { removeChildComponent (roll.get()); roll.reset(); }
@@ -1392,6 +1416,8 @@ void StudioView::resized()
         eqPanel->setBounds (r.removeFromBottom (juce::jmin (400, r.getHeight() - 160)));
     else if (roll)
         roll->setBounds (r.removeFromBottom (juce::jmin (420, r.getHeight() / 2 + 60)));
+    else if (padsPanel)
+        padsPanel->setBounds (r.removeFromBottom (juce::jmin (420, r.getHeight() - 150)));
     else if (looperPanel)
         looperPanel->setBounds (r.removeFromBottom (juce::jmin (340, r.getHeight() - 160)));
     else if (samplerPanel)
@@ -1479,7 +1505,8 @@ void StudioView::showAddTrack()
     m.addItem (2, "Instrument  (choose a Blenda sound)");
     m.addItem (20, "Instrument with a starter chord part");
     m.addItem (4, "Drums  (drum kit + step sequencer)");
-    m.addItem (5, "Sampler  (play a sample on the keys or pads)");
+    m.addItem (6, "Pads  (sample, chop and play - 64 pads)");
+    m.addItem (5, "Sampler  (one sound across the keys)");
     m.addItem (3, "Import audio file...");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (top.mixerButton), [this] (int r) {
         if (r == 1) view.selectedTrack = st.addAudioTrack ("Audio " + std::to_string (st.numTracks() + 1));
@@ -1508,6 +1535,19 @@ void StudioView::showAddTrack()
             view.selectedTrack = t;
             for (auto& rg : st.regions (t)) showDrums (rg.id);
             refresh();
+        }
+        if (r == 6)
+        {
+            const int t = st.addPadTrack ("Pads " + std::to_string (st.numTracks() + 1));
+            if (t >= 0)
+            {
+                st.setTrackColour (t, 0xfff2a65a);
+                const int per = st.timeSigNumerator();
+                st.addMidiRegion (t, std::floor (st.secondsToBeats (st.position()) / per) * per, per * 4.0, {});
+                view.selectedTrack = t;
+                refresh();
+                showPads (t);
+            }
         }
         if (r == 5)
             chooseSample ([this] (juce::File f) { if (view.makeSampler) view.makeSampler (f.getFullPathName().toStdString(), f.getFileNameWithoutExtension().toStdString()); });
