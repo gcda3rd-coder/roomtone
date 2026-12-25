@@ -3,6 +3,7 @@
 #include "PianoRoll.h"
 #include "KeysPanel.h"
 #include <cmath>
+#include <map>
 
 namespace roomtone::ui {
 
@@ -129,6 +130,15 @@ TrackHeader::TrackHeader (View& v, int t) : track (t), view (v)
                 "No audio input was found. Choose one in Menu > Audio settings, then arm the track again.");
         }
     };
+    sound.setColour (juce::TextButton::buttonColourId, col::line);
+    sound.setTooltip ("This instrument's sound: click to choose another");
+    sound.onClick = [this] {
+        if (view.chooseSound)
+            view.chooseSound ([this] (std::string path) {
+                if (view.st.setTrackSound (track, path) && view.changed) view.changed();
+            });
+    };
+    addChildComponent (sound);
     eq.setTooltip ("This track's effects: the 6-band EQ, compressor, reverb, delay and more");
     eq.setColour (juce::TextButton::buttonColourId, col::line);
     eq.onClick = [this] { if (view.openEq) view.openEq (track); };
@@ -159,6 +169,9 @@ void TrackHeader::update()
     arm.setToggleState (info.armed, juce::dontSendNotification);
     if (! volume.isMouseButtonDown()) volume.setValue (info.volumeDb, juce::dontSendNotification);
     if (! pan.isMouseButtonDown()) pan.setValue (info.pan, juce::dontSendNotification);
+    const auto snd = view.st.trackSound (track);
+    sound.setVisible (info.instrument);
+    sound.setButtonText (snd.empty() ? "Choose sound" : juce::String (snd));
     repaint();
 }
 
@@ -171,7 +184,8 @@ void TrackHeader::paint (juce::Graphics& g)
     g.fillRoundedRectangle (6, 8, 5, (float) getHeight() - 16, 2.5f);
     g.setColour (col::dim);
     g.setFont (font (11));
-    g.drawText (info.instrument ? "INSTRUMENT" : "AUDIO", 18, getHeight() - 22, 90, 16, juce::Justification::centredLeft);
+    if (! info.instrument)
+        g.drawText ("AUDIO", 18, getHeight() - 22, 90, 16, juce::Justification::centredLeft);
     g.setColour (col::line);
     g.drawLine (0, (float) getHeight() - 0.5f, (float) getWidth(), (float) getHeight() - 0.5f);
 }
@@ -185,6 +199,7 @@ void TrackHeader::resized()
     arm.setBounds (bx + 60, 8, 26, 22);
     volume.setBounds (14, 36, getWidth() - 70, 22);
     eq.setBounds (getWidth() - 94, getHeight() - 26, 40, 20);
+    sound.setBounds (14, getHeight() - 26, getWidth() - 116, 20);
     pan.setBounds (getWidth() - 50, 32, 34, 34);
 }
 
@@ -871,6 +886,7 @@ StudioView::StudioView (Studio& s) : st (s)
     tracks.addTrackMenu = [this] { showAddTrack(); };
     view.openEq = [this] (int t) { showEq (t); };
     view.openPianoRoll = [this] (uint64_t id) { showRoll (id); };
+    view.chooseSound = [this] (std::function<void (std::string)> f) { showSounds (std::move (f)); };
     top.onToggleKeys = [this] { toggleKeys (top.keysButton.getToggleState()); };
     top.onToggleMixer = [this] {
         closePanels();
@@ -1127,11 +1143,24 @@ void StudioView::showAddTrack()
     juce::PopupMenu m;
     m.addSectionHeader ("Add track");
     m.addItem (1, "Voice / Audio  (record or import)");
-    m.addItem (2, "Instrument  (synth)");
+    m.addItem (2, "Instrument  (choose a Blenda sound)");
+    m.addItem (20, "Instrument with a starter chord part");
     m.addItem (3, "Import audio file...");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (top.mixerButton), [this] (int r) {
         if (r == 1) view.selectedTrack = st.addAudioTrack ("Audio " + std::to_string (st.numTracks() + 1));
         if (r == 2)
+        {
+            showSounds ([this] (std::string path) {
+                const auto name = juce::File (path).getFileNameWithoutExtension().toStdString();
+                int t = st.addInstrumentTrack (name, path);
+                const int per = st.timeSigNumerator();
+                st.addMidiRegion (t, std::floor (st.secondsToBeats (st.position()) / per) * per, per * 4.0, {});
+                view.selectedTrack = t;
+                st.setLiveTrack (t);
+                refresh();
+            });
+        }
+        if (r == 20)
         {
             int t = st.addInstrumentTrack ("Synth " + std::to_string (st.numTracks() + 1));
             // a starter chord region, so the track makes sound (the piano roll comes in the next update)
@@ -1227,6 +1256,54 @@ void StudioView::saveSong (bool askName)
     });
 }
 
+void StudioView::showSounds (std::function<void (std::string)> picked)
+{
+    auto all = Studio::sounds();
+    if (all.empty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "No sounds found",
+            "Roomtone's Blenda sounds weren't found next to the app (the Sounds folder).");
+        return;
+    }
+    juce::PopupMenu m;
+    std::map<std::string, juce::PopupMenu> cats;
+    std::vector<std::string> paths;
+    for (auto& s : all)
+    {
+        paths.push_back (s.path);
+        cats[s.category].addItem ((int) paths.size(), s.name);
+    }
+    m.addSectionHeader (Studio::sampleLibrary().empty() ? "Sounds (sample library not found: Menu > Blenda sample library)" : "Sounds");
+    for (auto& [c, sub] : cats) m.addSubMenu (c, sub);
+    m.showMenuAsync (juce::PopupMenu::Options().withMinimumWidth (220), [paths, picked] (int r) {
+        if (r > 0 && r <= (int) paths.size()) picked (paths[(size_t) r - 1]);
+    });
+}
+
+void StudioView::chooseLibrary()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Find the Blenda Library folder (it has folders like Pianos, Strings...)",
+                                                   juce::File::getSpecialLocation (juce::File::userDocumentsDirectory));
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                          [this] (const juce::FileChooser& fc) {
+        auto d = fc.getResult();
+        if (d == juce::File()) return;
+        if (Studio::setSampleLibrary (d.getFullPathName().toStdString()))
+        {
+            juce::PropertiesFile::Options o;
+            o.applicationName = "Roomtone"; o.filenameSuffix = ".settings"; o.folderName = "Roomtone"; o.osxLibrarySubFolder = "Application Support";
+            juce::PropertiesFile p (o);
+            p.setValue ("blendaLibrary", d.getFullPathName());
+            p.saveIfNeeded();
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Sample library found",
+                "Roomtone will use " + d.getFullPathName() + ". Sounds chosen from now on use it; reopen a song to reload its sounds.");
+        }
+        else
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Not a Blenda library",
+                "No instruments (.sfz) were found in that folder's subfolders.");
+    });
+}
+
 void StudioView::exportMix()
 {
     auto def = songsFolder().getChildFile (juce::File (st.projectPath()).getFileNameWithoutExtension() + ".wav");
@@ -1265,6 +1342,7 @@ void StudioView::showMenu()
     m.addSeparator();
     m.addItem (5, "Export mix (WAV)...");
     m.addItem (6, "Audio settings...");
+    m.addItem (9, "Blenda sample library" + juce::String (Studio::sampleLibrary().empty() ? " (not found)..." : "..."));
     m.addSeparator();
     m.addItem (7, juce::String::fromUTF8 ("\xe2\x98\x95  Support Roomtone"));
     m.addItem (8, "About Roomtone");
@@ -1277,6 +1355,7 @@ void StudioView::showMenu()
             case 4: saveSong (true); break;
             case 5: exportMix(); break;
             case 6: audioSettings(); break;
+            case 9: chooseLibrary(); break;
             case 7: juce::URL (kSupportUrl).launchInDefaultBrowser(); break;
             case 8:
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Roomtone Studio",

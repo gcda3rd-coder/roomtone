@@ -37,12 +37,41 @@ public:
     {
         juce::LookAndFeel::setDefaultLookAndFeel (&laf);
         studio = std::make_unique<Studio>();
+        findSounds();
         auto songs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Roomtone");
         songs.createDirectory();
         auto toOpen = juce::File::createFileWithoutCheckingPath (args.unquoted().trim());
         if (! (args.isNotEmpty() && toOpen.existsAsFile() && studio->openProject (toOpen.getFullPathName().toStdString())))
             studio->newProject (songs.getNonexistentChildFile ("Untitled", ".roomtone", false).getFullPathName().toStdString());
         window = std::make_unique<MainWindow> (*studio);
+    }
+
+    // Blenda's sounds ship next to the app ("Sounds"); its sample library is found in the usual places or where
+    // the user pointed last time (Menu > Blenda sample library)
+    void findSounds()
+    {
+        auto exeDir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+        for (auto d : { exeDir.getChildFile ("Sounds"), exeDir.getParentDirectory().getChildFile ("Resources/Sounds"),
+                        juce::File (ROOMTONE_BLENDA_PRESETS) })
+            if (d.isDirectory() && Studio::setSoundsFolder (d.getFullPathName().toStdString()))
+                break;
+        auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+        auto saved = settings().getValue ("blendaLibrary");
+        for (auto d : { juce::File::createFileWithoutCheckingPath (saved), docs.getChildFile ("Blenda/Blenda/Blenda Library"),
+                        docs.getChildFile ("Blenda/Blenda Library"), docs.getChildFile ("Blenda Library"),
+                        exeDir.getChildFile ("Blenda Library") })
+            if (d.isDirectory() && Studio::setSampleLibrary (d.getFullPathName().toStdString()))
+                break;
+    }
+
+    static juce::PropertiesFile& settings()
+    {
+        static juce::PropertiesFile p ([] {
+            juce::PropertiesFile::Options o;
+            o.applicationName = "Roomtone"; o.filenameSuffix = ".settings"; o.folderName = "Roomtone";
+            o.osxLibrarySubFolder = "Application Support";
+            return o; }());
+        return p;
     }
 
     void shutdown() override

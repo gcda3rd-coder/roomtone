@@ -39,6 +39,8 @@ jobs:
           mkdir -p pkg/Roomtone
           cp "$(find build -name 'Roomtone.exe' -type f | head -1)" pkg/Roomtone/
           cp docs/README-Windows.txt pkg/Roomtone/
+          cp -r "$(find build -type d -path '*blenda-src/Presets' | head -1)" pkg/Roomtone/Sounds
+          test -d pkg/Roomtone/Sounds/Pianos
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:

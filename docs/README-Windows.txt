@@ -22,6 +22,9 @@ Getting started
   "+ Add effect": multiband compressor, gate, de-esser, saturation, stereo imager, transient shaper, limiter (1-6 bands:
   drag the split lines; click a band to set it, with solo/bypass and a meter per band), reverb, delay (tempo sync,
   ping-pong, tape), chorus, flanger, phaser, tremolo/auto-pan and lo-fi. Each has On/bypass, and ^ v to reorder.
+- Instruments are Blenda's 500 sounds ("+ Track" > Instrument, or the sound button on an instrument track to change
+  it). Sampled sounds (pianos, guitars, strings...) use your Blenda Library: Roomtone finds it in
+  Documents\Blenda\Blenda\Blenda Library (or Documents\Blenda Library); otherwise Menu > Blenda sample library.
 - Instruments: double-click an instrument region to open the piano roll (click to draw notes, drag to move,
   drag a note's right edge to change its length, right-click to delete; velocity lane below; grid and quantize).
   Double-click empty space on an instrument track for a new 1-bar region.

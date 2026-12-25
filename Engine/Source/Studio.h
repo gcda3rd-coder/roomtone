@@ -38,6 +38,8 @@ struct Region
 
 struct Level { float leftDb = -100, rightDb = -100; };
 
+struct SoundInfo { std::string name, category, path; };
+
 struct EffectInfo { std::string kind, name; bool bypassed = false; };
 
 class Studio
@@ -67,7 +69,14 @@ public:
 
     // tracks
     int addAudioTrack (const std::string& name);                        // returns track index
-    int addInstrumentTrack (const std::string& name);                   // built-in synth for now
+    int addInstrumentTrack (const std::string& name, const std::string& soundPath = {});   // a Blenda sound (preset file)
+    // Blenda: the sounds (preset .json files in <folder>/<Category>/) and the sample library they use
+    static bool setSoundsFolder (const std::string& dir);
+    static std::vector<SoundInfo> sounds();
+    static bool setSampleLibrary (const std::string& dir);   // Blenda's library: <dir>/<Category>/*.sfz
+    static std::string sampleLibrary();
+    bool setTrackSound (int track, const std::string& soundPath);   // one undo step
+    std::string trackSound (int track) const;                        // the sound's name ("" = not a Blenda track)
     void deleteTrack (int track);
     int numTracks() const;
     TrackInfo trackInfo (int track) const;

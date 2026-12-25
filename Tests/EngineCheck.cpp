@@ -363,6 +363,70 @@ int main()
         }
     }
 
+    // ---- Blenda instruments: sounds list, a synth sound and a sampled piano play in tune, saved with the song
+    {
+        CHECK (roomtone::Studio::setSoundsFolder (ROOMTONE_BLENDA_PRESETS));
+        auto sounds = roomtone::Studio::sounds();
+        std::printf ("  Blenda: %d sounds\n", (int) sounds.size());
+        CHECK (sounds.size() >= 400);
+        const bool haveLibrary = roomtone::Studio::setSampleLibrary ("/home/claude/BlendaLibrary");
+        auto pitchOf = [] (const juce::AudioBuffer<float>& b, double sr, double from, double len) {
+            const int s0 = (int) (from * sr), n = (int) (len * sr);
+            double best = 0; int bestLag = 0;
+            for (int lag = (int) (sr / 2000); lag < (int) (sr / 100); ++lag)
+            {
+                double c = 0, e1 = 0, e2 = 0;
+                for (int i = 0; i < n; ++i)
+                {
+                    const double a = b.getSample (0, s0 + i), d = b.getSample (0, s0 + i + lag);
+                    c += a * d; e1 += a * a; e2 += d * d;
+                }
+                const double r = c / std::sqrt (e1 * e2 + 1e-20);
+                if (r > best + 1e-9) { best = r; bestLag = lag; }
+                if (best > 0.93 && r < best - 0.2) break;   // first strong peak: the fundamental
+            }
+            return bestLag > 0 ? sr / bestLag : 0.0;
+        };
+        auto findSound = [&] (const char* cat) {
+            for (auto& s : sounds) if (juce::String (s.category).containsIgnoreCase (cat)) return s;
+            return roomtone::SoundInfo {};
+        };
+        for (const char* cat : { "Lead", "Piano" })
+        {
+            auto sound = findSound (cat);
+            CHECK (! sound.path.empty());
+            if (sound.path.empty() || (juce::String (cat) == "Piano" && ! haveLibrary)) continue;
+            roomtone::Studio st;
+            auto songFile = dir.getChildFile (juce::String ("blenda_") + cat + ".roomtone");
+            st.newProject (songFile.getFullPathName().toStdString());
+            st.setTempo (120);
+            int t = st.addInstrumentTrack ("Inst", sound.path);
+            CHECK (st.trackInfo (t).instrument && st.trackSound (t) != "");
+            CHECK (st.addMidiRegion (t, 0, 4, { { 69, 0, 2, 100 } }));   // A4 for 1 s
+            auto out = dir.getChildFile ("blenda.wav");
+            CHECK (st.renderTo (out.getFullPathName().toStdString()));
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            if (! r) { CHECK (false); continue; }
+            juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            const float level = b.getRMSLevel (0, (int) (0.2 * r->sampleRate), (int) (0.5 * r->sampleRate));
+            const double hz = pitchOf (b, r->sampleRate, 0.3, 0.1);
+            const double cents = hz > 0 ? 1200 * std::log2 (hz / 440.0) : 9999;
+            std::printf ("  %s \"%s\": level %.3f, pitch %.1f Hz (%+.0f cents from A4)\n", cat, st.trackSound (t).c_str(), level, hz, cents);
+            CHECK (level > 0.005f);
+            CHECK (std::abs (std::remainder (cents, 1200.0)) < 25);   // in tune (any octave)
+            CHECK (st.save());
+            roomtone::Studio again;
+            CHECK (again.openProject (songFile.getFullPathName().toStdString()));
+            CHECK (again.trackSound (0) == st.trackSound (t));
+            auto other = findSound ("Bass");
+            CHECK (st.setTrackSound (t, other.path) && st.trackSound (t) == other.name);
+            CHECK (st.undo() && st.trackSound (t) == sound.name);
+        }
+        if (! haveLibrary) std::printf ("  (no sample library here: the piano check was skipped)\n");
+    }
+
     std::printf ("%d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }

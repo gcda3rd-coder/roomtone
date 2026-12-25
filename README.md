@@ -14,3 +14,7 @@ then run `roomtone_engine_check` (renders a short song headless and checks the m
 Roomtone is free. If it helps your music, you can support its development at
 **[buymeacoffee.com/gcda3rd](https://buymeacoffee.com/gcda3rd)**. Donations are optional and never unlock
 anything: every feature stays free for everyone.
+
+
+## Licences of what's inside
+Roomtone (GPLv3) uses JUCE and Tracktion Engine (GPLv3 or commercial) and Blenda's engine and sounds (AGPLv3, same author).

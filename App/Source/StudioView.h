@@ -20,6 +20,7 @@ struct View
     std::function<void()> viewMoved;   // zoom / scroll changed: repaint
     std::function<void (int track)> openEq;
     std::function<void (uint64_t region)> openPianoRoll;
+    std::function<void (std::function<void (std::string)>)> chooseSound;   // shows the sound browser
 
     double xToTime (float x) const { return viewStart + x / pps; }
     float timeToX (double t) const { return (float) ((t - viewStart) * pps); }
@@ -52,7 +53,7 @@ public:
 private:
     View& view;
     juce::Label name;
-    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, eq { "FX" };
+    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, eq { "FX" }, sound;
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox },
                  pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     TrackInfo info;
@@ -194,6 +195,8 @@ private:
     void showMenu();
     void showAddTrack();
     void exportMix();
+    void chooseLibrary();
+    void showSounds (std::function<void (std::string)> picked);
     void audioSettings();
     void updateScroll();
     void zoomAround (double factor, double atTime);

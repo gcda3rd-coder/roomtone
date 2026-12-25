@@ -1,6 +1,7 @@
 #include "Studio.h"
 #include "EqPlugin.h"
 #include "FxPlugin.h"
+#include "BlendaPlugin.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include <map>
 
@@ -43,6 +44,7 @@ struct Studio::Impl : private juce::ChangeListener
         formats.registerBasicFormats();
         engine.getPluginManager().createBuiltInType<EqPlugin>();
         engine.getPluginManager().createBuiltInType<FxPlugin>();
+        engine.getPluginManager().createBuiltInType<BlendaPlugin>();
         auto& dm = engine.getDeviceManager();
         (void) dm.createVirtualMidiDevice (kKeyboardName);   // fails harmlessly once it exists (it is remembered)
         dm.rescanMidiDeviceList();                            // the list is rebuilt on the next message-loop tick
@@ -91,7 +93,16 @@ struct Studio::Impl : private juce::ChangeListener
         return t->pluginList.size();
     }
 
-    bool isInstrument (te::AudioTrack* t) const { return t && t->pluginList.getPluginsOfType<te::FourOscPlugin>().size() > 0; }
+    bool isInstrument (te::AudioTrack* t) const
+    {
+        return t && (t->pluginList.getPluginsOfType<te::FourOscPlugin>().size() > 0 || blenda (t) != nullptr);
+    }
+
+    BlendaPlugin* blenda (te::AudioTrack* t) const
+    {
+        if (t) for (auto* p : t->pluginList) if (auto* b = dynamic_cast<BlendaPlugin*> (p)) return b;
+        return nullptr;
+    }
 
     EqPlugin* eq (te::AudioTrack* t, bool create) const
     {
@@ -262,14 +273,91 @@ int Studio::addAudioTrack (const std::string& name)
     return n;
 }
 
-int Studio::addInstrumentTrack (const std::string& name)
+namespace {
+    std::string& soundsDir() { static std::string d; return d; }
+}
+
+bool Studio::setSoundsFolder (const std::string& dir)
+{
+    if (! juce::File (dir).isDirectory()) return false;
+    soundsDir() = dir;
+    return true;
+}
+
+std::vector<SoundInfo> Studio::sounds()
+{
+    std::vector<SoundInfo> out;
+    juce::File d (soundsDir());
+    if (soundsDir().empty() || ! d.isDirectory()) return out;
+    auto cats = d.findChildFiles (juce::File::findDirectories, false);
+    cats.sort();
+    for (auto& c : cats)
+    {
+        auto files = c.findChildFiles (juce::File::findFiles, false, "*.json");
+        files.sort();
+        for (auto& f : files)
+            out.push_back ({ f.getFileNameWithoutExtension().toStdString(), c.getFileName().toStdString(), f.getFullPathName().toStdString() });
+    }
+    return out;
+}
+
+bool Studio::setSampleLibrary (const std::string& dir) { return BlendaLibrary::get().setFolder (dir); }
+std::string Studio::sampleLibrary() { return BlendaLibrary::get().folder(); }
+
+int Studio::addInstrumentTrack (const std::string& name, const std::string& soundPath)
 {
     auto i = addAudioTrack (name);
     auto* t = impl->track (i);
+    std::string path = soundPath;
+    if (path.empty())   // no sound chosen: a piano if there is one, else the first sound
+    {
+        auto all = sounds();
+        for (auto& s : all) if (path.empty() && juce::String (s.category).containsIgnoreCase ("piano")) path = s.path;
+        if (path.empty() && ! all.empty()) path = all.front().path;
+    }
+    if (! path.empty())
+    {
+        juce::ValueTree v (te::IDs::PLUGIN);
+        v.setProperty (te::IDs::type, BlendaPlugin::xmlTypeName, nullptr);
+        auto p = impl->edit->getPluginCache().createNewPlugin (v);
+        if (auto* b = dynamic_cast<BlendaPlugin*> (p.get()))
+        {
+            t->pluginList.insertPlugin (p, 0, nullptr);   // before the EQ
+            if (b->loadPresetFile (path, nullptr))
+                return i;
+            b->deleteFromParent();
+        }
+    }
+    // no Blenda sounds found: Tracktion's built-in synth
     if (auto synth = dynamic_cast<te::FourOscPlugin*> (impl->edit->getPluginCache()
                          .createNewPlugin (te::FourOscPlugin::xmlTypeName, {}).get()))
-        t->pluginList.insertPlugin (*synth, 0, nullptr);   // before the EQ
+        t->pluginList.insertPlugin (*synth, 0, nullptr);
     return i;
+}
+
+bool Studio::setTrackSound (int ti, const std::string& path)
+{
+    auto* t = impl->track (ti);
+    if (! t) return false;
+    beginEdit();
+    auto* b = impl->blenda (t);
+    if (! b)   // a track with Tracktion's synth: swap it for Blenda
+    {
+        for (auto* p : t->pluginList.getPluginsOfType<te::FourOscPlugin>()) p->deleteFromParent();
+        juce::ValueTree v (te::IDs::PLUGIN);
+        v.setProperty (te::IDs::type, BlendaPlugin::xmlTypeName, nullptr);
+        auto p = impl->edit->getPluginCache().createNewPlugin (v);
+        b = dynamic_cast<BlendaPlugin*> (p.get());
+        if (! b) return false;
+        t->pluginList.insertPlugin (p, 0, nullptr);
+    }
+    return b->loadPresetFile (path, &impl->undo());
+}
+
+std::string Studio::trackSound (int ti) const
+{
+    auto* b = impl->blenda (impl->track (ti));
+    return b ? b->soundName().toStdString() : std::string();
 }
 
 void Studio::deleteTrack (int ti)
@@ -294,7 +382,7 @@ TrackInfo Studio::trackInfo (int ti) const
     info.colour = t->getColour().getARGB();
     if (info.colour == 0)
         info.colour = kPalette[ti % (int) std::size (kPalette)];
-    info.instrument = t->pluginList.getPluginsOfType<te::FourOscPlugin>().size() > 0;
+    info.instrument = impl->isInstrument (t);
     if (auto vp = t->getVolumePlugin())
         info.volumeDb = vp->getVolumeDb(), info.pan = vp->getPan();
     info.mute = t->isMuted (false);
