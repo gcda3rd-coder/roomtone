@@ -1,5 +1,6 @@
 # Roomtone effects: plain C++ (no JUCE), shared by the studio, the iPad app and the tests.
-add_library(roomtone_fx STATIC src/Filters.cpp src/Eq6.cpp src/Crossover.cpp src/MultiComp.cpp)
+add_library(roomtone_fx STATIC src/Filters.cpp src/Eq6.cpp src/Crossover.cpp src/MultiComp.cpp
+            src/Gate6.cpp src/Shape6.cpp src/Limiter6.cpp)
 target_include_directories(roomtone_fx PUBLIC include)
 target_compile_features(roomtone_fx PUBLIC cxx_std_20)
 if (MSVC)

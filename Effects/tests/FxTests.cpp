@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "roomtone/fx/Eq6.h"
 #include "roomtone/fx/MultiComp.h"
+#include "roomtone/fx/Gate6.h"
+#include "roomtone/fx/Shape6.h"
+#include "roomtone/fx/Limiter6.h"
+
+#include <random>
 
 #include <chrono>
 #include <cstdio>
@@ -202,6 +207,184 @@ void testMultiComp() {
     CHECK(finite);
 }
 
+
+// Level (dB re amp 1) of the component at frequency f in L[from..from+len), by correlation.
+double component(const std::vector<float>& L, double f, int from, int len) {
+    double sc = 0, cc = 0;
+    const int cyc = int(std::floor(len * f / kSr));
+    const int m = cyc > 0 ? int(std::lround(cyc * kSr / f)) : len;
+    for (int i = 0; i < m; ++i) {
+        const double ph = 2 * kPi * f * double(from + i) / kSr;
+        sc += L[size_t(from + i)] * std::sin(ph);
+        cc += L[size_t(from + i)] * std::cos(ph);
+    }
+    return gainToDb(2.0 * std::sqrt(sc * sc + cc * cc) / m);
+}
+std::vector<float> tones(std::initializer_list<std::pair<double, double>> t, int n) {
+    std::vector<float> x(size_t(n), 0.f);
+    for (auto [f, a] : t)
+        for (int i = 0; i < n; ++i) x[size_t(i)] += float(a * std::sin(2 * kPi * f * double(i) / kSr));
+    return x;
+}
+template <class P> void run(P& p, std::vector<float>& L, std::vector<float>& R) {
+    for (int i = 0; i < int(L.size()); i += 256) p.process(L.data() + i, R.data() + i, std::min(256, int(L.size()) - i));
+}
+
+void testGateAndDeEss() {
+    std::printf("gate, de-esser\n");
+    Gate6 g; g.prepare(kSr);
+    g.setBands(1, nullptr);
+    GateBand gb; gb.threshold = -50; gb.ratio = 100; gb.range = 40;
+    g.setBand(0, gb); g.reset();
+    CHECK_NEAR(measure([&](float* L, float* R, int n) { g.process(L, R, n); }, 1000, 0.001), -40.0, 0.5);   // -60 dBFS: shut (range 40)
+    g.reset();
+    CHECK_NEAR(measure([&](float* L, float* R, int n) { g.process(L, R, n); }, 1000, 0.1), 0.0, 0.05);      // -20 dBFS: open
+    CHECK_NEAR(g.curveDb(0, -60), -100.0, 1e-9);
+    gb.ratio = 2; gb.range = 40; g.setBand(0, gb);
+    CHECK_NEAR(g.curveDb(0, -60), -70.0, 1e-9);   // 1:2 expander: 10 dB under -> 10 dB more
+    // multiband: only the low band is gated
+    Gate6 mg; mg.prepare(kSr);
+    const double f1[1] = { 250 };
+    mg.setBands(2, f1);
+    GateBand open; open.threshold = -120;
+    mg.setBand(0, gb); mg.setBand(1, open); mg.reset();
+    auto L = tones({ { 80, 0.001 }, { 2000, 0.001 } }, 96000), R = L;
+    run(mg, L, R);
+    CHECK_NEAR(component(L, 80, 48000, 48000), gainToDb(0.001) - 10, 1.0);   // 1:2 expander, 10 dB under: 10 dB down
+    CHECK_NEAR(component(L, 2000, 48000, 48000), gainToDb(0.001), 0.1);
+
+    DeEsser6 d; d.prepare(kSr);
+    const double f2[1] = { 5000 };
+    d.setBands(2, f2);
+    DeEssBand db; db.on = true; db.threshold = -12; db.maxReduction = 10;
+    d.setBand(1, db); d.reset();
+    auto s1 = tones({ { 300, 0.3 }, { 7000, 0.3 } }, 96000), s1r = s1;   // a loud "s"
+    run(d, s1, s1r);
+    const double essCut = component(s1, 7000, 48000, 48000) - gainToDb(0.3);
+    CHECK(essCut < -4.0 && essCut > -10.5);
+    CHECK_NEAR(component(s1, 300, 48000, 48000), gainToDb(0.3), 0.1);    // the voice is untouched
+    d.reset();
+    auto s2 = tones({ { 300, 0.3 }, { 7000, 0.003 } }, 96000), s2r = s2;   // a quiet top end: left alone
+    run(d, s2, s2r);
+    CHECK_NEAR(component(s2, 7000, 48000, 48000), gainToDb(0.003), 0.1);
+    // listen mode plays only what is removed
+    d.reset(); d.setListen(true);
+    auto s3 = tones({ { 300, 0.3 }, { 7000, 0.3 } }, 96000), s3r = s3;
+    run(d, s3, s3r);
+    CHECK(component(s3, 300, 48000, 48000) < -60 && component(s3, 7000, 48000, 48000) > gainToDb(0.3) - 12);
+}
+
+void testSaturation() {
+    std::printf("saturation\n");
+    for (auto t : { SatType::Tape, SatType::Tube, SatType::Clip, SatType::Fuzz }) {
+        CHECK_NEAR(Saturate6::curve(t, 0.0), 0.0, 1e-12);
+        const double lim = t == SatType::Tube ? 1.34 : 1.0 + 1e-9;   // the tube is asymmetric by design
+        CHECK(std::abs(Saturate6::curve(t, 10.0)) <= lim && std::abs(Saturate6::curve(t, -10.0)) <= lim);   // bounded
+        Saturate6 s; s.prepare(kSr); s.setBands(1, nullptr);
+        SatBand b; b.type = t; b.driveDb = 0;
+        s.setBand(0, b); s.reset();
+        // gentle: a quiet signal passes nearly unchanged
+        CHECK_NEAR(measure([&](float* L, float* R, int n) { s.process(L, R, n); }, 440, 0.01), 0.0, 0.1);
+        // hot: harmonics appear, level stays within a few dB thanks to auto gain
+        b.driveDb = 18; s.setBand(0, b); s.reset();
+        auto L = tones({ { 220, 0.5 } }, 96000), R = L;
+        run(s, L, R);
+        const double fund = component(L, 220, 48000, 48000);
+        const double h2 = component(L, 440, 48000, 48000), h3 = component(L, 660, 48000, 48000);
+        CHECK(std::max(h2, h3) > fund - 30);
+        CHECK(fund > gainToDb(0.5) - 12 && fund < gainToDb(0.5) + 3);
+        if (t == SatType::Tube) CHECK(h2 > fund - 40);    // the tube's asymmetry: even harmonics
+        if (t == SatType::Tape) CHECK(h2 < fund - 60);    // tape is symmetric: odd only
+    }
+    // anti-aliasing: a 7 kHz tone driven hard folds back far less than plain waveshaping
+    Saturate6 s; s.prepare(kSr); s.setBands(1, nullptr);
+    SatBand b; b.type = SatType::Clip; b.driveDb = 24; s.setBand(0, b); s.reset(); s.setAutoGain(false);
+    auto L = tones({ { 7000, 0.5 } }, 96000), R = L;
+    auto naive = L;
+    for (auto& v : naive) v = float(std::clamp(double(v) * dbToGain(24), -1.0, 1.0));
+    run(s, L, R);
+    // 7 kHz x 7 = 49 kHz folds to 1 kHz (48 kHz rate); x 9 = 63 kHz folds to 15 kHz; x 5 = 35 kHz folds to 13 kHz
+    double aliasNaive = -1e9, aliasOurs = -1e9;
+    for (double fa : { 1000.0, 13000.0, 15000.0 }) {
+        aliasNaive = std::max(aliasNaive, component(naive, fa, 48000, 48000));
+        aliasOurs = std::max(aliasOurs, component(L, fa, 48000, 48000));
+    }
+    std::printf("    aliasing at 7 kHz, +24 dB drive: plain %.1f dB, ours %.1f dB\n", aliasNaive, aliasOurs);
+    CHECK(aliasOurs < aliasNaive - 6);
+}
+
+void testImagerTransient() {
+    std::printf("imager, transient shaper\n");
+    Imager6 im; im.prepare(kSr);
+    const double f[1] = { 200 };
+    im.setBands(2, f);
+    ImageBand mono; mono.width = 0;
+    ImageBand wide; wide.width = 1;
+    im.setBand(0, mono); im.setBand(1, wide); im.reset();
+    auto L = tones({ { 80, 0.2 }, { 2000, 0.2 } }, 96000);
+    auto R = tones({ { 80, 0.1 }, { 2000, 0.05 } }, 96000);
+    for (size_t i = 0; i < R.size(); ++i) R[i] = -R[i];   // very wide (out of phase) on purpose
+    im.process(L.data(), R.data(), int(L.size()));
+    // low band mono: left and right get the same low content
+    CHECK_NEAR(component(L, 80, 48000, 48000), component(R, 80, 48000, 48000), 1.5);   // (the high band's -30 dB leak at 80 Hz keeps its width)
+    CHECK(im.correlation(0) > 0.99);
+    CHECK(im.correlation(1) < -0.9);   // the high band kept its (out-of-phase) width
+    // width 1, pan 0: untouched in level
+    Imager6 id; id.prepare(kSr); id.setBands(1, nullptr); id.setBand(0, ImageBand {}); id.reset();
+    CHECK_NEAR(measure([&](float* l, float* r, int n) { id.process(l, r, n); }, 1000), 0.0, 0.01);
+
+    // transient shaper: a drum-like hit every 0.25 s; +12 dB attack makes the start louder, -12 sustain the tail quieter
+    auto hits = [](std::vector<float>& x) {
+        for (size_t i = 0; i < x.size(); ++i) {
+            const double t = double(i % 12000) / kSr;
+            x[i] = float(0.3 * std::exp(-t * 30.0) * std::sin(2 * kPi * 180 * t));
+        }
+    };
+    std::vector<float> a(96000), ar(96000), base(96000);
+    hits(a); hits(base); ar = a;
+    Transient6 tr; tr.prepare(kSr); tr.setBands(1, nullptr);
+    TransientBand tb; tb.attackDb = 12; tb.sustainDb = -12; tb.speedMs = 20;
+    tr.setBand(0, tb); tr.reset();
+    run(tr, a, ar);
+    auto energy = [&](const std::vector<float>& x, int from, int to) {
+        double e = 0;
+        for (int k = 48000; k < 96000; k += 12000) for (int i = from; i < to; ++i) e += double(x[size_t(k + i)]) * x[size_t(k + i)];
+        return gainToDb(std::sqrt(e));
+    };
+    CHECK(energy(a, 0, 480) > energy(base, 0, 480) + 1.5);           // first 10 ms: punchier
+    CHECK(energy(a, 4800, 12000) < energy(base, 4800, 12000) - 3);   // the tail: shorter
+}
+
+void testLimiter() {
+    std::printf("limiter\n");
+    for (int bands : { 1, 3, 6 }) {
+        Limiter6 lim; lim.prepare(kSr, 1.5);
+        const double f[5] = { 100, 500, 2000, 6000, 12000 };
+        lim.setBands(bands, f);
+        for (int i = 0; i < bands; ++i) { LimitBand b; b.threshold = -3; lim.setBand(i, b); }
+        lim.setCeiling(-1.0);
+        lim.reset();
+        std::mt19937 rng(7);
+        std::normal_distribution<double> nd(0, 0.5);
+        std::vector<float> L(96000), R(96000);
+        for (size_t i = 0; i < L.size(); ++i) { L[i] = float(nd(rng)); R[i] = float(nd(rng)); if (i % 5000 == 0) L[i] = 4.0f; }   // + spikes of +12 dB
+        lim.process(L.data(), R.data(), int(L.size()));
+        double peak = 0;
+        for (size_t i = 0; i < L.size(); ++i) peak = std::max({ peak, double(std::abs(L[i])), double(std::abs(R[i])) });
+        CHECK(peak <= dbToGain(-1.0) * 1.0001);   // nothing past the ceiling, ever
+        double most = lim.reductionDb();
+        for (int i = 0; i < bands; ++i) most = std::min(most, lim.bandReductionDb(i));
+        CHECK(most < -1.0);
+        CHECK(lim.latency() == 2 * 72);
+    }
+    // quiet material passes at its level, only delayed by the latency
+    Limiter6 lim; lim.prepare(kSr, 1.5); lim.setBands(1, nullptr); lim.setCeiling(-1); lim.reset();
+    std::vector<float> L(4000, 0.f), R(4000, 0.f);
+    L[100] = R[100] = 0.25f;
+    lim.process(L.data(), R.data(), 4000);
+    CHECK_NEAR(L[size_t(100 + lim.latency())], 0.25, 1e-6);
+}
+
 void testSpeed() {
     std::printf("speed\n");
     Eq6 eq; eq.prepare(kSr);
@@ -223,6 +406,10 @@ int main() {
     testEq6();
     testCrossover();
     testMultiComp();
+    testGateAndDeEss();
+    testSaturation();
+    testImagerTransient();
+    testLimiter();
     testSpeed();
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
