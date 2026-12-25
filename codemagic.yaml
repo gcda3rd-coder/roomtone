@@ -1,0 +1,37 @@
+# Codemagic (codemagic.io) Mac builds, used because GitHub's Mac machines never started our jobs.
+# Start a build by hand in Codemagic: Roomtone app > Start new build > pick a workflow.
+workflows:
+  ipad:
+    name: Roomtone effects for iPad (compile check, unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: CMake
+        script: command -v cmake || brew install cmake
+      - name: Build the effects for iPad (arm64, iOS 15+)
+        script: |
+          set -o pipefail
+          cmake -S . -B build-ios -G Xcode -DROOMTONE_FX_ONLY=ON -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_OSX_ARCHITECTURES=arm64
+          xcodebuild -project build-ios/Roomtone.xcodeproj -target roomtone_fx -configuration Release \
+            -sdk iphoneos CODE_SIGNING_ALLOWED=NO build | tail -n 30
+
+  mac:
+    name: Roomtone for Mac (engine + effects tests)
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      xcode: latest
+    scripts:
+      - name: CMake
+        script: command -v cmake || brew install cmake
+      - name: Configure (downloads JUCE and Tracktion Engine)
+        script: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+      - name: Build
+        script: cmake --build build --config Release --parallel 4
+      - name: Engine check and effects tests
+        script: |
+          "$(find build -name roomtone_engine_check -type f -perm -u+x | head -1)"
+          "$(find build -name roomtone_fx_tests -type f -perm -u+x | head -1)"
