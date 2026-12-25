@@ -449,14 +449,92 @@ std::vector<Region> Studio::regions (int ti) const
     return out;
 }
 
+namespace {
+    // MIDI note beats are stored from the clip's content start (its start minus the offset); the API uses the
+    // region's start, so a trimmed region still lines up
+    double offsetBeats (te::Clip& c)
+    {
+        auto& ts = c.edit.tempoSequence;
+        auto pos = c.getPosition();
+        return ts.toBeats (pos.getStart()).inBeats() - ts.toBeats (pos.getStart() - pos.getOffset()).inBeats();
+    }
+
+    std::vector<te::MidiNote*> sortedNotes (te::MidiClip& m)
+    {
+        std::vector<te::MidiNote*> v (m.getSequence().getNotes().begin(), m.getSequence().getNotes().end());
+        std::stable_sort (v.begin(), v.end(), [] (auto* a, auto* b) {
+            return a->getStartBeat() < b->getStartBeat()
+                   || (a->getStartBeat() == b->getStartBeat() && a->getNoteNumber() < b->getNoteNumber()); });
+        return v;
+    }
+}
+
 std::vector<Note> Studio::regionNotes (uint64_t id) const
 {
     std::vector<Note> out;
     if (auto* m = dynamic_cast<te::MidiClip*> (impl->clip (id)))
-        for (auto* n : m->getSequence().getNotes())
-            out.push_back ({ n->getNoteNumber(), n->getStartBeat().inBeats(), n->getLengthBeats().inBeats(),
+    {
+        const double off = offsetBeats (*m);
+        for (auto* n : sortedNotes (*m))
+            out.push_back ({ n->getNoteNumber(), n->getStartBeat().inBeats() - off, n->getLengthBeats().inBeats(),
                              n->getVelocity() });
+    }
     return out;
+}
+
+int Studio::addNote (uint64_t id, const Note& n)
+{
+    auto* m = dynamic_cast<te::MidiClip*> (impl->clip (id));
+    if (! m || n.lengthBeats <= 0)
+        return -1;
+    beginEdit();
+    auto* added = m->getSequence().addNote (juce::jlimit (0, 127, n.pitch),
+                                            te::BeatPosition::fromBeats (juce::jmax (0.0, n.startBeat) + offsetBeats (*m)),
+                                            te::BeatDuration::fromBeats (n.lengthBeats), juce::jlimit (1, 127, n.velocity), 0,
+                                            &impl->undo());
+    auto v = sortedNotes (*m);
+    return (int) (std::find (v.begin(), v.end(), added) - v.begin());
+}
+
+bool Studio::setNote (uint64_t id, int index, const Note& n)
+{
+    auto* m = dynamic_cast<te::MidiClip*> (impl->clip (id));
+    if (! m) return false;
+    auto v = sortedNotes (*m);
+    if (! juce::isPositiveAndBelow (index, (int) v.size()) || n.lengthBeats <= 0) return false;
+    auto* note = v[(size_t) index];
+    auto* um = &impl->undo();
+    note->setStartAndLength (te::BeatPosition::fromBeats (juce::jmax (0.0, n.startBeat) + offsetBeats (*m)),
+                             te::BeatDuration::fromBeats (n.lengthBeats), um);
+    note->setNoteNumber (juce::jlimit (0, 127, n.pitch), um);
+    note->setVelocity (juce::jlimit (1, 127, n.velocity), um);
+    return true;
+}
+
+bool Studio::removeNote (uint64_t id, int index)
+{
+    auto* m = dynamic_cast<te::MidiClip*> (impl->clip (id));
+    if (! m) return false;
+    auto v = sortedNotes (*m);
+    if (! juce::isPositiveAndBelow (index, (int) v.size())) return false;
+    beginEdit();
+    m->getSequence().removeNote (*v[(size_t) index], &impl->undo());
+    return true;
+}
+
+bool Studio::quantizeNotes (uint64_t id, double grid)
+{
+    auto* m = dynamic_cast<te::MidiClip*> (impl->clip (id));
+    if (! m || grid <= 0) return false;
+    beginEdit();
+    const double off = offsetBeats (*m);
+    for (auto* n : sortedNotes (*m))
+    {
+        const double rel = n->getStartBeat().inBeats() - off;
+        const double q = std::round (rel / grid) * grid;
+        n->setStartAndLength (te::BeatPosition::fromBeats (juce::jmax (0.0, q) + off), n->getLengthBeats(), &impl->undo());
+    }
+    return true;
 }
 
 bool Studio::moveRegion (uint64_t id, double newStart, int newTrack)

@@ -19,6 +19,7 @@ struct View
     std::function<void()> changed;     // song changed: refresh everything
     std::function<void()> viewMoved;   // zoom / scroll changed: repaint
     std::function<void (int track)> openEq;
+    std::function<void (uint64_t region)> openPianoRoll;
 
     double xToTime (float x) const { return viewStart + x / pps; }
     float timeToX (double t) const { return (float) ((t - viewStart) * pps); }
@@ -170,6 +171,7 @@ private:
 };
 
 class EqPanel;
+class PianoRoll;
 
 class StudioView : public juce::Component, private juce::Timer, public juce::KeyListener
 {
@@ -206,7 +208,10 @@ private:
     Mixer mixer { view };
     bool showMixer = false;
     std::unique_ptr<EqPanel> eqPanel;
+    std::unique_ptr<PianoRoll> roll;
     void showEq (int track);
+    void showRoll (uint64_t region);
+    void closePanels();
     int lastTrackCount = -1;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Label status;

@@ -1,5 +1,6 @@
 #include "StudioView.h"
 #include "EqPanel.h"
+#include "PianoRoll.h"
 #include <cmath>
 
 namespace roomtone::ui {
@@ -433,8 +434,24 @@ void Lane::mouseUp (const juce::MouseEvent&)
 
 void Lane::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (auto* r = regionAt ((float) e.x))   // double-click a region: play from its start
-        view.st.setPosition (r->start);
+    if (auto* r = regionAt ((float) e.x))
+    {
+        if (r->midi && view.openPianoRoll) view.openPianoRoll (r->id);   // instrument region: its piano roll
+        else view.st.setPosition (r->start);                                // audio: play from its start
+        return;
+    }
+    if (view.st.trackInfo (track).instrument)   // double-click empty space on an instrument track: a new 1-bar region
+    {
+        const double beats = view.st.timeSigNumerator() * 4.0 / view.st.timeSigDenominator();
+        const double barSec = view.st.beatsToSeconds (beats);
+        const double at = std::floor (view.xToTime ((float) e.x) / barSec) * barSec;
+        if (view.st.addMidiRegion (track, view.st.secondsToBeats (at), beats, {}))
+        {
+            auto rs = view.st.regions (track);
+            for (auto& rr : rs) if (std::abs (rr.start - at) < 1e-6 && view.openPianoRoll) view.openPianoRoll (rr.id);
+        }
+        if (view.changed) view.changed();
+    }
 }
 
 void Lane::showRegionMenu (const Region& r)
@@ -446,6 +463,7 @@ void Lane::showRegionMenu (const Region& r)
     m.addItem (3, "Delete");
     m.addSeparator();
     m.addItem (4, "Play from here");
+    if (r.midi) m.addItem (5, "Edit notes (piano roll)");
     const auto id = r.id; const auto start = r.start;
     m.showMenuAsync ({}, [this, id, start, ph] (int res) {
         bool ch = false;
@@ -453,6 +471,7 @@ void Lane::showRegionMenu (const Region& r)
         if (res == 2) ch = view.st.duplicateRegion (id);
         if (res == 3) { ch = view.st.deleteRegion (id); view.selected = 0; }
         if (res == 4) view.st.setPosition (start);
+        if (res == 5 && view.openPianoRoll) view.openPianoRoll (id);
         if (ch && view.changed) view.changed();
     });
 }
@@ -847,8 +866,9 @@ StudioView::StudioView (Studio& s) : st (s)
     top.onAddTrack = [this] { showAddTrack(); };
     tracks.addTrackMenu = [this] { showAddTrack(); };
     view.openEq = [this] (int t) { showEq (t); };
+    view.openPianoRoll = [this] (uint64_t id) { showRoll (id); };
     top.onToggleMixer = [this] {
-        if (eqPanel) { removeChildComponent (eqPanel.get()); eqPanel.reset(); }
+        closePanels();
         showMixer = top.mixerButton.getToggleState();
         mixer.setVisible (showMixer);
         if (showMixer) mixer.rebuild();
@@ -891,7 +911,7 @@ void StudioView::refresh()
     if (st.numTracks() != lastTrackCount)
     {
         lastTrackCount = st.numTracks();
-        if (eqPanel && eqPanel->track >= lastTrackCount) { removeChildComponent (eqPanel.get()); eqPanel.reset(); }
+        if (eqPanel && eqPanel->track >= lastTrackCount) closePanels();
         if (view.selectedTrack >= lastTrackCount) view.selectedTrack = -1;
         tracks.rebuild();
         if (showMixer) mixer.rebuild();
@@ -900,6 +920,13 @@ void StudioView::refresh()
     tracks.update();
     mixer.update();
     if (eqPanel) eqPanel->refresh();
+    if (roll)
+    {
+        bool exists = false;
+        for (int t = 0; t < st.numTracks() && ! exists; ++t)
+            for (auto& r : st.regions (t)) exists |= r.id == roll->region;
+        if (exists) roll->refresh(); else { closePanels(); resized(); }
+    }
     top.update();
     ruler.repaint();
     updateScroll();
@@ -911,18 +938,39 @@ void StudioView::refresh()
         w->setName (name + (st.hasChanges() ? " *" : "") + " - Roomtone");
 }
 
+void StudioView::closePanels()
+{
+    if (eqPanel) { removeChildComponent (eqPanel.get()); eqPanel.reset(); }
+    if (roll) { removeChildComponent (roll.get()); roll.reset(); }
+}
+
 void StudioView::showEq (int t)
 {
-    if (eqPanel && eqPanel->track == t) { removeChildComponent (eqPanel.get()); eqPanel.reset(); resized(); return; }
-    eqPanel = std::make_unique<EqPanel> (view, t);
-    eqPanel->onClose = [this] {
-        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] {
-            if (sp && sp->eqPanel) { sp->removeChildComponent (sp->eqPanel.get()); sp->eqPanel.reset(); sp->resized(); } });
-    };
+    const bool same = eqPanel && eqPanel->track == t;
+    closePanels();
+    if (! same)
+    {
+        eqPanel = std::make_unique<EqPanel> (view, t);
+        eqPanel->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] {
+            if (sp) { sp->closePanels(); sp->resized(); } }); };
+        showMixer = false;
+        top.mixerButton.setToggleState (false, juce::dontSendNotification);
+        mixer.setVisible (false);
+        addAndMakeVisible (*eqPanel);
+    }
+    resized();
+}
+
+void StudioView::showRoll (uint64_t id)
+{
+    closePanels();
+    roll = std::make_unique<PianoRoll> (view, id);
+    roll->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] {
+        if (sp) { sp->closePanels(); sp->resized(); } }); };
     showMixer = false;
     top.mixerButton.setToggleState (false, juce::dontSendNotification);
     mixer.setVisible (false);
-    addAndMakeVisible (*eqPanel);
+    addAndMakeVisible (*roll);
     resized();
 }
 
@@ -969,6 +1017,8 @@ void StudioView::resized()
     status.setBounds (r.removeFromBottom (22).reduced (10, 0));
     if (eqPanel)
         eqPanel->setBounds (r.removeFromBottom (330));
+    else if (roll)
+        roll->setBounds (r.removeFromBottom (juce::jmin (420, r.getHeight() / 2 + 60)));
     else if (showMixer)
         mixer.setBounds (r.removeFromBottom (300));
     hbar.setBounds (r.removeFromBottom (12).withTrimmedLeft (TracksArea::headerW));
@@ -997,6 +1047,7 @@ void StudioView::timerCallback()
         }
     }
     if (showMixer) mixer.meters();
+    if (roll && st.isPlaying()) roll->tick();
     static int n = 0;
     if (st.isRecording() && ++n % 15 == 0) tracks.update();   // recorded regions grow
 }

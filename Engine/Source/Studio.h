@@ -91,7 +91,11 @@ public:
     bool addAudioRegion (int track, const std::string& audioPath, double startSeconds);   // wav/aiff/flac/ogg/mp3
     bool addMidiRegion (int track, double startBeat, double lengthBeats, const std::vector<Note>& notes);
     std::vector<Region> regions (int track) const;
-    std::vector<Note> regionNotes (uint64_t region) const;
+    std::vector<Note> regionNotes (uint64_t region) const;   // beats from the region's start, sorted by start
+    int addNote (uint64_t region, const Note&);              // returns its index, -1 if not a MIDI region
+    bool setNote (uint64_t region, int index, const Note&);
+    bool removeNote (uint64_t region, int index);
+    bool quantizeNotes (uint64_t region, double gridBeats);  // note starts to the nearest grid line
     bool moveRegion (uint64_t region, double newStartSeconds, int newTrack);
     bool trimRegion (uint64_t region, double newStartSeconds, double newLengthSeconds);   // changes its edges
     bool splitRegion (uint64_t region, double atSeconds);

@@ -152,6 +152,38 @@ int main()
         CHECK (again.numTracks() == 2);
         CHECK (std::abs (again.tempo() - 120) < 1e-6);
     }
+    // ---- piano-roll editing: add, change, remove, quantize; undo; a trimmed region keeps its notes in place
+    {
+        roomtone::Studio st;
+        st.newProject (dir.getChildFile ("notes.roomtone").getFullPathName().toStdString());
+        st.setTempo (120);
+        int t = st.addInstrumentTrack ("Synth");
+        CHECK (st.addMidiRegion (t, 0, 8, {}));
+        auto id = st.regions (t)[0].id;
+        CHECK (st.regionNotes (id).empty());
+        CHECK (st.addNote (id, { 60, 1.0, 1.0, 100 }) == 0);
+        CHECK (st.addNote (id, { 64, 0.0, 0.5, 90 }) == 0);      // sorted by start: the new one is first
+        CHECK (st.regionNotes (id).size() == 2 && st.regionNotes (id)[1].pitch == 60);
+        st.beginEdit();
+        CHECK (st.setNote (id, 1, { 62, 2.1, 1.5, 70 }));
+        auto n = st.regionNotes (id)[1];
+        CHECK (n.pitch == 62 && std::abs (n.startBeat - 2.1) < 1e-6 && std::abs (n.lengthBeats - 1.5) < 1e-6 && n.velocity == 70);
+        CHECK (st.quantizeNotes (id, 0.5));
+        CHECK (std::abs (st.regionNotes (id)[1].startBeat - 2.0) < 1e-6);
+        CHECK (st.undo());                                       // the quantize
+        CHECK (std::abs (st.regionNotes (id)[1].startBeat - 2.1) < 1e-6);
+        CHECK (st.removeNote (id, 0));
+        CHECK (st.regionNotes (id).size() == 1);
+        CHECK (st.undo());
+        CHECK (st.regionNotes (id).size() == 2);
+        CHECK (st.addNote (12345, { 60, 0, 1 }) == -1);          // not a region
+        // trim the first beat off the region: a note at beat 2.1 is now at 1.1 from the region's start
+        auto r = st.regions (t)[0];
+        CHECK (st.trimRegion (id, r.start + st.beatsToSeconds (1), r.length - st.beatsToSeconds (1)));
+        auto after = st.regionNotes (id);
+        CHECK (after.size() == 2 && std::abs (after[1].startBeat - 1.1) < 1e-6);
+    }
+
     // ---- the 6-band EQ on a track: changes the sound, is saved with the song, and undoes
     {
         roomtone::Studio st;
