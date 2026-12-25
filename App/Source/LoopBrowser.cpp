@@ -95,7 +95,7 @@ void LoopBrowser::filter()
     {
         const auto q = search.getText().trim();
         const auto& kinds = fxKinds();
-        for (auto* g : { "Vocal", "Mastering", "Dynamics", "Tone", "Character", "Space", "Modulation" })
+        for (auto* g : { "Vocal", "Mix", "Mastering", "Dynamics", "Tone", "Character", "Space", "Modulation" })
             for (int i = 0; i < (int) kinds.size(); ++i)
                 if (kinds[(size_t) i].group == g && (q.isEmpty() || juce::String (kinds[(size_t) i].name).containsIgnoreCase (q)
                                                      || juce::String (g).containsIgnoreCase (q)))

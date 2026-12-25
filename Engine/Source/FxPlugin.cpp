@@ -126,6 +126,22 @@ const std::vector<FxKind>& fxKinds()
             C ("style", "Style", { "Balanced", "Warm", "Bright", "Punchy", "Open" }, 0),
             P ("intensity", "Intensity", 0, 100, 50, " %"), P ("loudness", "Loudness", 0, 12, 4, " dB"),
             P ("ceiling", "Ceiling", -3, 0, -1, " dB"), P ("width", "Width", 50, 150, 100, " %") } });
+        k.push_back ({ "micmod", "Mic Mod (mic modelling)", "Vocal", false, {
+            C ("source", "Your mic", { "Flat / unknown", "SM7B-type dynamic (flat)", "SM7B-type dynamic (presence on)", "SM58-type stage dynamic",
+                                       "Budget condenser / USB mic", "Headset or laptop mic" }, 1),
+            C ("target", "Sound like", { "Large condenser - bright studio", "Large condenser - warm tube", "Vintage condenser - airy",
+                                         "Ribbon - smooth and dark", "Broadcast dynamic - radio voice", "Stage dynamic - tight",
+                                         "Small condenser - detailed", "Telephone / lo-fi" }, 0),
+            P ("amount", "Amount", 0, 100, 100, " %"), P ("proximity", "Proximity", -6, 6, 0, " dB"),
+            P ("tube", "Tube warmth", 0, 100, 0, " %"),
+            C ("lowcut", "Low cut", { "Off", "60 Hz", "80 Hz", "120 Hz" }, 1),
+            P ("out", "Output", -12, 12, 0, " dB") } });
+        k.push_back ({ "space", "Space maker (sidechain)", "Mix", false, {
+            C ("source", "Make room for", { "(choose a track)" }, 0),   // the sidechain source: set from the effect's track list
+            P ("amount", "Depth", 0, 18, 6, " dB"), P ("sense", "Sensitivity", 0, 100, 60, " %"),
+            P ("attack", "Attack", 1, 100, 5, " ms", 10), P ("release", "Release", 20, 600, 150, " ms", 120),
+            P ("low", "Lowest", 20, 1000, 80, " Hz", 200), P ("high", "Highest", 1000, 20000, 12000, " Hz", 5000),
+            C ("mode", "Mode", { "Only where they clash", "Whole band (ducking)" }, 0) } });
         k.push_back ({ "lofi", "Lo-fi", "Character", false, {
             P ("bits", "Bits", 2, 16, 8, ""), P ("rate", "Sample rate", 1000, 48000, 11025, " Hz", 8000),
             P ("drive", "Drive", 0, 24, 0, " dB"), P ("mix", "Mix", 0, 100, 100, " %") } });
@@ -186,6 +202,8 @@ struct FxPlugin::Processor
     virtual void prepare (double sr) = 0;
     virtual void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>& bv, double bpm) = 0;
     virtual void process (float* L, float* R, int n) = 0;
+    // effects that listen to another track (sidechain) get its audio too; the others just process
+    virtual void processWithSidechain (float* L, float* R, const float*, const float*, int n) { process (L, R, n); }
     virtual double meter (int) const { return 0; }
     virtual int latency() const { return 0; }
     virtual double tail() const { return 0; }
@@ -636,6 +654,180 @@ struct MasterP : FxPlugin::Processor
     int latency() const override { return lim.latency(); }
 };
 
+// Mic Mod: the tone of one kind of microphone made into another. The curves are Roomtone's own approximations of
+// how each kind of mic usually sounds (broad shelves and bells), not measurements of any particular model.
+struct MicModP : FxPlugin::Processor
+{
+    Eq6 undo, to, extra;
+    double drive = 0, outGain = 1;
+    void prepare (double sr) override { undo.prepare (sr); to.prepare (sr); extra.prepare (sr); }
+    struct B { Shape shape; double f, g, q; int slope; };
+    static const std::vector<B>& sourceCurve (int i)
+    {
+        static const std::vector<B> c[] = {
+            {},
+            { { Shape::Bell, 6000, 2, 0.8, 12 }, { Shape::HighShelf, 12000, -3, 0.7, 12 }, { Shape::LowShelf, 80, -1.5, 0.7, 12 } },
+            { { Shape::Bell, 5000, 5, 0.7, 12 }, { Shape::HighShelf, 12000, -3, 0.7, 12 }, { Shape::LowShelf, 80, -1.5, 0.7, 12 } },
+            { { Shape::LowShelf, 120, -4, 0.7, 12 }, { Shape::Bell, 5000, 5, 0.9, 12 }, { Shape::HighShelf, 11000, -6, 0.7, 12 } },
+            { { Shape::Bell, 8000, 3, 1.0, 12 }, { Shape::LowShelf, 100, -2, 0.7, 12 } },
+            { { Shape::LowShelf, 200, -8, 0.7, 12 }, { Shape::Bell, 3000, 4, 1.0, 12 }, { Shape::HighShelf, 8000, -6, 0.7, 12 } } };
+        return c[juce::jlimit (0, 5, i)];
+    }
+    static const std::vector<B>& targetCurve (int i)
+    {
+        static const std::vector<B> c[] = {
+            { { Shape::LowShelf, 100, -1, 0.7, 12 }, { Shape::Bell, 3000, 1.5, 0.7, 12 }, { Shape::HighShelf, 10000, 4, 0.7, 12 } },
+            { { Shape::LowShelf, 150, 2, 0.7, 12 }, { Shape::Bell, 400, 1, 0.7, 12 }, { Shape::Bell, 7000, 2.5, 0.6, 12 }, { Shape::HighShelf, 15000, 1, 0.7, 12 } },
+            { { Shape::Bell, 5000, 2, 0.8, 12 }, { Shape::HighShelf, 12000, 5, 0.7, 12 }, { Shape::LowShelf, 120, 0.5, 0.7, 12 } },
+            { { Shape::LowShelf, 150, 2.5, 0.7, 12 }, { Shape::HighShelf, 6000, -6, 0.6, 12 }, { Shape::Bell, 1000, 0.5, 0.7, 12 } },
+            { { Shape::LowShelf, 100, 2, 0.7, 12 }, { Shape::Bell, 2500, 1.5, 0.8, 12 }, { Shape::HighShelf, 12000, -2, 0.7, 12 } },
+            { { Shape::LowShelf, 120, -4, 0.7, 12 }, { Shape::Bell, 5000, 5, 0.9, 12 }, { Shape::HighShelf, 11000, -6, 0.7, 12 } },
+            { { Shape::LowShelf, 150, -2, 0.7, 12 }, { Shape::HighShelf, 9000, 3, 0.7, 12 }, { Shape::Bell, 12000, 2, 0.9, 12 } },
+            { { Shape::LowCut, 400, 0, 0.7, 24 }, { Shape::HighCut, 3400, 0, 0.7, 24 }, { Shape::Bell, 1500, 4, 1.0, 12 } } };
+        return c[juce::jlimit (0, 7, i)];
+    }
+    static void load (Eq6& eq, const std::vector<B>& curve, double scale)
+    {
+        for (int i = 0; i < 6; ++i)
+        {
+            EqBand b;
+            if (i < (int) curve.size())
+            {
+                const auto& c = curve[(size_t) i];
+                const bool cut = c.shape == Shape::LowCut || c.shape == Shape::HighCut;
+                b.on = cut ? scale > 0.5 : std::abs (c.g * scale) > 0.01;
+                b.shape = c.shape; b.freq = c.f; b.gainDb = c.g * scale; b.q = c.q; b.slope = c.slope;
+            }
+            eq.setBand (i, b);
+        }
+    }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double) override
+    {
+        const double k = v ("amount") / 100;
+        load (undo, sourceCurve ((int) v ("source")), -k);   // take the mic's own colour out
+        load (to, targetCurve ((int) v ("target")), k);       // and put the other mic's in
+        EqBand prox; prox.on = std::abs (v ("proximity")) > 0.01; prox.shape = Shape::LowShelf; prox.freq = 180; prox.gainDb = v ("proximity");
+        static const double cuts[] = { 0, 60, 80, 120 };
+        const int lc = juce::jlimit (0, 3, (int) v ("lowcut"));
+        EqBand low; low.on = lc > 0; low.shape = Shape::LowCut; low.freq = cuts[lc]; low.slope = 18;
+        extra.setBand (0, prox);
+        extra.setBand (1, low);
+        drive = v ("tube") / 100;
+        outGain = juce::Decibels::decibelsToGain (v ("out"));
+    }
+    void process (float* L, float* R, int n) override
+    {
+        undo.process (L, R, n);
+        to.process (L, R, n);
+        extra.process (L, R, n);
+        if (drive > 0.001)
+        {   // a tube stage: soft, asymmetric (even harmonics), level kept about the same
+            const float d = (float) (1 + 6 * drive), comp = 1.0f / std::tanh (d * 0.5f) * 0.5f;
+            for (float* ch : { L, R })
+            {
+                if (ch == R && R == L) break;
+                for (int i = 0; i < n; ++i)
+                {
+                    const float x = ch[i];
+                    const float y = std::tanh (d * (x + 0.15f * x * x)) * comp;
+                    ch[i] = (float) (x + drive * (y - x));
+                }
+            }
+        }
+        if (std::abs (outGain - 1) > 1e-6)
+            for (int i = 0; i < n; ++i) { L[i] *= (float) outGain; if (R != L) R[i] *= (float) outGain; }
+    }
+};
+
+// Space maker: makes room in this track for another (the sidechain source), only in the frequencies where the other
+// track is playing right now - a vocal cuts a hole in the guitars around its own notes, a kick in the bass's lows.
+struct SpaceP : FxPlugin::Processor
+{
+    static constexpr int kBands = 16;
+    struct Bq
+    {
+        double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1[2] {}, z2[2] {};
+        void peaking (double sr, double f, double q, double db)
+        {
+            const double A = std::pow (10.0, db / 40), w = 2 * juce::MathConstants<double>::pi * f / sr, al = std::sin (w) / (2 * q), c = std::cos (w);
+            const double a0 = 1 + al / A;
+            b0 = (1 + al * A) / a0; b1 = -2 * c / a0; b2 = (1 - al * A) / a0; a1 = -2 * c / a0; a2 = (1 - al / A) / a0;
+        }
+        void bandpass (double sr, double f, double q)
+        {
+            const double w = 2 * juce::MathConstants<double>::pi * f / sr, al = std::sin (w) / (2 * q), c = std::cos (w), a0 = 1 + al;
+            b0 = al / a0; b1 = 0; b2 = -al / a0; a1 = -2 * c / a0; a2 = (1 - al) / a0;
+        }
+        inline float run (int ch, float x)
+        {
+            const double y = b0 * x + z1[ch];
+            z1[ch] = b1 * x - a1 * y + z2[ch];
+            z2[ch] = b2 * x - a2 * y;
+            return (float) y;
+        }
+    };
+    double sr = 48000, depth = 6, thr = -36, att = 0.005, rel = 0.15, lo = 80, hi = 12000;
+    bool whole = false;
+    Bq det[kBands], cut[kBands];
+    double env[kBands] {}, gain[kBands] {}, freq[kBands] {};
+    double deepest = 0;
+    int counter = 0;
+    void prepare (double s) override { sr = s; for (auto& e : env) e = 0; for (auto& g : gain) g = 0; layout(); }
+    void layout()
+    {
+        for (int b = 0; b < kBands; ++b)
+        {
+            freq[b] = lo * std::pow (hi / lo, (b + 0.5) / kBands);
+            det[b].bandpass (sr, freq[b], 2.5);
+            cut[b].peaking (sr, freq[b], 2.0, gain[b]);
+        }
+    }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double) override
+    {
+        depth = v ("amount");
+        thr = -60 + 50 * (1 - v ("sense") / 100);   // more sensitive = reacts to quieter sounds
+        att = v ("attack") / 1000; rel = v ("release") / 1000;
+        const double nlo = v ("low"), nhi = juce::jmax (nlo * 2, v ("high"));
+        whole = v ("mode") > 0.5;
+        if (nlo != lo || nhi != hi) { lo = nlo; hi = juce::jmin (nhi, sr * 0.45); layout(); }
+    }
+    void process (float*, float*, int) override {}   // without a source there is nothing to make room for
+    void processWithSidechain (float* L, float* R, const float* sL, const float* sR, int n) override
+    {
+        const double ka = std::exp (-1.0 / (att * sr)), kr = std::exp (-1.0 / (rel * sr));
+        for (int i = 0; i < n; ++i)
+        {
+            const float s = 0.5f * (sL[i] + (sR ? sR[i] : sL[i]));
+            double total = 0;
+            for (int b = 0; b < kBands; ++b)
+            {
+                const double x = std::abs (det[b].run (0, s));
+                env[b] = x > env[b] ? ka * env[b] + (1 - ka) * x : kr * env[b] + (1 - kr) * x;
+                total = juce::jmax (total, env[b]);
+            }
+            if (++counter >= 32)
+            {   // per band: how far the source is above the threshold sets the cut there (up to Depth)
+                counter = 0;
+                deepest = 0;
+                const double totalDb = 20 * std::log10 (total + 1e-9);
+                for (int b = 0; b < kBands; ++b)
+                {
+                    const double db = whole ? totalDb : 20 * std::log10 (env[b] + 1e-9);
+                    const double g = -depth * juce::jlimit (0.0, 1.0, (db - thr) / 12);
+                    if (std::abs (g - gain[b]) > 0.05) { gain[b] = g; cut[b].peaking (sr, freq[b], 2.0, g * 0.55); }   // neighbouring bands overlap: together they reach about Depth
+                    deepest = juce::jmin (deepest, gain[b]);
+                }
+            }
+            float l = L[i], r = R != L ? R[i] : l;
+            for (int b = 0; b < kBands; ++b)
+                if (gain[b] < -0.05) { l = cut[b].run (0, l); r = cut[b].run (1, r); }
+            L[i] = l;
+            if (R != L) R[i] = r;
+        }
+    }
+    double meter (int) const override { return deepest; }
+};
+
 static void lyricoreDefaults (lyricore::engine::ParamCache& c, double sr)
 {
     for (int i = 0; i < lyricore::params::kNumParams; ++i) c.v[i] = lyricore::params::kParams[i].defaultValue;
@@ -784,6 +976,8 @@ struct AutoPitchP : FxPlugin::Processor
 std::unique_ptr<FxPlugin::Processor> makeProcessor (const std::string& id)
 {
     if (id == "autopitch") return std::make_unique<AutoPitchP>();
+    if (id == "micmod") return std::make_unique<MicModP>();
+    if (id == "space") return std::make_unique<SpaceP>();
     if (id == "master") return std::make_unique<MasterP>();
     if (id == "voiceclean") return std::make_unique<VoiceCleanP>();
     if (id == "rider") return std::make_unique<RiderP>();
@@ -872,6 +1066,16 @@ void FxPlugin::reset()
     ++gVersion;
 }
 
+void FxPlugin::getChannelNames (juce::StringArray* ins, juce::StringArray* outs)
+{
+    Plugin::getChannelNames (ins, outs);
+    if (ins && kindPtr && kindPtr->id == "space")
+    {
+        ins->add ("Sidechain L");
+        ins->add ("Sidechain R");
+    }
+}
+
 double FxPlugin::getLatencySeconds() { return proc ? proc->latency() / sr : 0.0; }
 double FxPlugin::getTailLength() const { return proc ? proc->tail() : 0.0; }
 
@@ -892,7 +1096,11 @@ void FxPlugin::applyToBuffer (const te::PluginRenderContext& fc)
     auto& buf = *fc.destBuffer;
     float* L = buf.getWritePointer (0, fc.bufferStartSample);
     float* R = buf.getNumChannels() > 1 ? buf.getWritePointer (1, fc.bufferStartSample) : L;
-    proc->process (L, R, fc.bufferNumSamples);
+    if (kindPtr->id == "space" && buf.getNumChannels() > 2)
+        proc->processWithSidechain (L, R, buf.getReadPointer (2, fc.bufferStartSample),
+                                    buf.getNumChannels() > 3 ? buf.getReadPointer (3, fc.bufferStartSample) : nullptr, fc.bufferNumSamples);
+    else
+        proc->process (L, R, fc.bufferNumSamples);
 }
 
 } // namespace roomtone

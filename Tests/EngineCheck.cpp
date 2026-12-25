@@ -625,6 +625,90 @@ int main()
         CHECK (std::abs (st.trackInfo (v).volumeDb + 20) < 0.05f && std::abs (st.trackInfo (a).volumeDb - 4) < 0.05f);
     }
 
+    // ---- Space maker (sidechain) and Mic Mod
+    {
+        auto writeTones = [&] (const char* name, std::vector<std::pair<double, double>> tones, double from, double to, double len) {
+            const double sr = 48000;
+            juce::AudioBuffer<float> b (1, (int) (len * sr));
+            b.clear();
+            for (int i = (int) (from * sr); i < (int) (to * sr); ++i)
+                for (auto& [f, a] : tones) b.addSample (0, i, (float) (a * std::sin (2 * juce::MathConstants<double>::pi * f * i / sr)));
+            auto f = dir.getChildFile (name);
+            f.deleteFile();
+            juce::WavAudioFormat wavf;
+            std::unique_ptr<juce::AudioFormatWriter> w (wavf.createWriterFor (new juce::FileOutputStream (f), sr, 1, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            return f.getFullPathName().toStdString();
+        };
+        const auto bed = writeTones ("bed.wav", { { 200, 0.2 }, { 3000, 0.2 } }, 0, 2.5, 2.5);
+        const auto voice = writeTones ("voice.wav", { { 3100, 0.3 } }, 1.0, 2.0, 2.5);
+        auto mag = [] (const juce::AudioBuffer<float>& b, double sr, double f, double a, double len) {
+            const int s0 = (int) (a * sr), n = (int) (len * sr);
+            double re = 0, im = 0;
+            for (int i = 0; i < n; ++i) { const double w = 2 * juce::MathConstants<double>::pi * f * (s0 + i) / sr; re += b.getSample (0, s0 + i) * std::cos (w); im += b.getSample (0, s0 + i) * std::sin (w); }
+            return 20 * std::log10 (2 * std::sqrt (re * re + im * im) / n + 1e-12);
+        };
+        auto mixOf = [&] (bool spacer, juce::AudioBuffer<float>& b, double& sr, int& source) {
+            roomtone::Studio st;
+            st.newProject (dir.getChildFile ("space.roomtone").getFullPathName().toStdString());
+            int a = st.addAudioTrack ("Guitars"), v = st.addAudioTrack ("Vocal");
+            st.addAudioRegion (a, bed, 0);
+            st.addAudioRegion (v, voice, 0);
+            if (spacer)
+            {
+                int e = st.addTrackEffect (a, "space");
+                st.setEffectParam (a, e, "amount", 9);
+                CHECK (st.setEffectSidechain (a, e, v));
+                source = st.effectSidechain (a, e);
+            }
+            auto out = dir.getChildFile ("space.wav");
+            if (! st.renderTo (out.getFullPathName().toStdString())) return false;
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            sr = r->sampleRate;
+            b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            return true;
+        };
+        juce::AudioBuffer<float> off, on; double sr = 48000; int src = -1;
+        CHECK (mixOf (false, off, sr, src));
+        CHECK (mixOf (true, on, sr, src));
+        CHECK (src == 1);
+        const double clashCut = mag (off, sr, 3000, 1.3, 0.5) - mag (on, sr, 3000, 1.3, 0.5);
+        const double lowCut = mag (off, sr, 200, 1.3, 0.5) - mag (on, sr, 200, 1.3, 0.5);
+        const double beforeCut = mag (off, sr, 3000, 0.3, 0.5) - mag (on, sr, 3000, 0.3, 0.5);
+        std::printf ("  space maker: guitars at 3 kHz -%.1f dB while the vocal sings there, at 200 Hz -%.1f dB, before the vocal -%.1f dB\n",
+                     clashCut, lowCut, beforeCut);
+        CHECK (clashCut > 4);
+        CHECK (std::abs (lowCut) < 1 && std::abs (beforeCut) < 1);
+
+        // Mic Mod: no amount = no change; telephone takes the lows away
+        const auto low = writeTones ("low.wav", { { 100, 0.3 }, { 1500, 0.1 } }, 0, 1.5, 1.5);
+        auto micOf = [&] (int target, double amount, juce::AudioBuffer<float>& b) {
+            roomtone::Studio st;
+            st.newProject (dir.getChildFile ("mic.roomtone").getFullPathName().toStdString());
+            int t = st.addAudioTrack ("Vocal");
+            st.addAudioRegion (t, low, 0);
+            int e = st.addTrackEffect (t, "micmod");
+            st.setEffectParam (t, e, "target", target);
+            st.setEffectParam (t, e, "amount", amount);
+            st.setEffectParam (t, e, "lowcut", 0);
+            auto out = dir.getChildFile ("mic.wav");
+            st.renderTo (out.getFullPathName().toStdString());
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+        };
+        juce::AudioBuffer<float> flat, phone;
+        micOf (7, 0, flat);
+        micOf (7, 100, phone);
+        const double lows = mag (flat, sr, 100, 0.5, 0.5) - mag (phone, sr, 100, 0.5, 0.5);
+        const double mids = mag (flat, sr, 1500, 0.5, 0.5) - mag (phone, sr, 1500, 0.5, 0.5);
+        std::printf ("  mic mod: telephone takes 100 Hz down %.1f dB, 1.5 kHz changes %+.1f dB\n", lows, -mids);
+        CHECK (lows > 20 && mids < 0);
+    }
+
     // ---- Blenda instruments: sounds list, a synth sound and a sampled piano play in tune, saved with the song
     {
         CHECK (roomtone::Studio::setSoundsFolder (ROOMTONE_BLENDA_PRESETS));

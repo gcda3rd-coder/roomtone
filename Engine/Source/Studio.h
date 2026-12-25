@@ -144,6 +144,9 @@ public:
     bool setTrackEffectBypassed (int track, int index, bool);
     double effectParam (int track, int index, const std::string& id) const;
     void setEffectParam (int track, int index, const std::string& id, double value);
+    // sidechain (Space maker): the track an effect listens to; -1 = none
+    bool setEffectSidechain (int track, int index, int sourceTrack);
+    int effectSidechain (int track, int index) const;
     double effectMeterDb (int track, int index, int band) const;
 
     // regions

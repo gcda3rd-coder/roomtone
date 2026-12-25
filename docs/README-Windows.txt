@@ -131,3 +131,20 @@ DRAG AND DROP EFFECTS
 Loops > Effects tab lists every effect. Drag one onto a track (its name or its lane) to add it,
 or drop it into a track's effects chain at the place you want. Double-click puts it on the
 selected track. In the chain, drag an effect up or down to change the order.
+
+MIC MOD
+-------
+FX > Vocal > Mic Mod. Set "Your mic" (for example SM7B-type dynamic) and "Sound like" (a bright
+studio condenser, a warm tube condenser, a ribbon, a radio voice...). It takes your mic's usual
+colour out and puts the other kind's in. Proximity adds or removes the close-up bass, Tube warmth
+adds a gentle tube stage, Low cut removes rumble. The curves are Roomtone's own approximations of
+how each kind of mic usually sounds, not measurements of any particular microphone.
+
+SPACE MAKER (sidechain, for frequency clashes)
+---------------------------------------------
+Put it on the track that should step aside (guitars, keys, a pad, the beat) and set
+"Make room for" to the track that should come through (usually the vocal). Whenever the vocal
+plays, the other track dips only in the frequencies the vocal is using right then, so both stay
+clear without turning the backing down. Depth = how far it dips; Sensitivity = how quiet a sound
+still makes room; Lowest/Highest limit it to a range (e.g. 40-200 Hz for kick vs bass).
+"Whole band (ducking)" dips all frequencies instead, like classic sidechain ducking.

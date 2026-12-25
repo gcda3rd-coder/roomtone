@@ -27,6 +27,8 @@ public:
     void reset() override;
     int getNumOutputChannelsGivenInputs (int n) override { return juce::jmin (n, 2); }
     BusLayout getBusses() const override { return BusLayout::singleStereoInOut(); }
+    void getChannelNames (juce::StringArray* ins, juce::StringArray* outs) override;   // Space maker: + the sidechain
+    bool canSidechain() override { return kindPtr && kindPtr->id == "space"; }
     void applyToBuffer (const tracktion::PluginRenderContext&) override;
     double getLatencySeconds() override;
     double getTailLength() const override;

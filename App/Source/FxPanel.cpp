@@ -152,6 +152,19 @@ void EffectEditor::build()
             };
             addAndMakeVisible (*c->button);
         }
+        else if (kind->id == "space" && p.id == "source")
+        {   // the sidechain: which track to make room for (id = track + 2; 1 = none)
+            c->combo = std::make_unique<juce::ComboBox>();
+            c->combo->setTooltip ("The track this one makes room for (usually the vocal)");
+            c->combo->addItem ("(choose a track)", 1);
+            for (int t = 0; t < view.st.numTracks(); ++t)
+                if (t != track) c->combo->addItem (view.st.trackInfo (t).name, t + 2);
+            c->combo->onChange = [this, raw] {
+                if (updating) return;
+                view.st.setEffectSidechain (track, effect, raw->combo->getSelectedId() - 2);
+            };
+            addAndMakeVisible (*c->combo);
+        }
         else if (! p.choices.empty())
         {
             c->combo = std::make_unique<juce::ComboBox>();
@@ -204,7 +217,9 @@ void EffectEditor::refresh()
             const double v = view.st.effectParam (track, effect, idFor (c->spec));
             if (c->slider && ! c->slider->isMouseButtonDown()) c->slider->setValue (v, juce::dontSendNotification);
             if (c->button) c->button->setToggleState (v > 0.5, juce::dontSendNotification);
-            if (c->combo) c->combo->setSelectedId ((int) std::round (v) + 1, juce::dontSendNotification);
+            if (c->combo && kind->id == "space" && c->spec.id == "source")
+                c->combo->setSelectedId (view.st.effectSidechain (track, effect) + 2, juce::dontSendNotification);
+            else if (c->combo) c->combo->setSelectedId ((int) std::round (v) + 1, juce::dontSendNotification);
         }
     updating = false;
     if (strip) strip->repaint();
@@ -438,7 +453,7 @@ void FxPanel::showAddMenu()
     const auto& kinds = fxKinds();
     for (size_t i = 0; i < kinds.size(); ++i)
         groups[kinds[i].group].addItem ((int) i + 1, kinds[i].name);
-    for (auto* g : { "Vocal", "Dynamics", "Tone", "Character", "Space", "Modulation" })
+    for (auto* g : { "Vocal", "Mix", "Mastering", "Dynamics", "Tone", "Character", "Space", "Modulation" })
         if (groups.count (g)) m.addSubMenu (g, groups[g]);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (add), [this] (int r) {
         if (r <= 0) return;

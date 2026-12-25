@@ -936,6 +936,32 @@ void Studio::setEffectParam (int ti, int index, const std::string& id, double v)
         f->setParam (id, v, &impl->undo());
 }
 
+bool Studio::setEffectSidechain (int ti, int index, int src)
+{
+    auto* f = impl->effect (ti, index);
+    if (! f || ! f->canSidechain() || src == ti) return false;
+    beginEdit();
+    if (auto* t = impl->track (src))
+    {
+        f->setSidechainSourceID (t->itemID);
+        if (f->getNumWires() == 0) f->guessSidechainRouting();
+    }
+    else
+        f->setSidechainSourceID ({});
+    impl->edit->restartPlayback();
+    return true;
+}
+
+int Studio::effectSidechain (int ti, int index) const
+{
+    auto* f = impl->effect (ti, index);
+    if (! f || ! f->getSidechainSourceID().isValid()) return -1;
+    auto tracks = te::getAudioTracks (*impl->edit);
+    for (int i = 0; i < tracks.size(); ++i)
+        if (tracks[i]->itemID == f->getSidechainSourceID()) return i;
+    return -1;
+}
+
 double Studio::effectMeterDb (int ti, int index, int band) const
 {
     auto* f = impl->effect (ti, index);
