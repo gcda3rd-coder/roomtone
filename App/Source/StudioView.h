@@ -18,6 +18,7 @@ struct View
     bool snap = true;
     std::function<void()> changed;     // song changed: refresh everything
     std::function<void()> viewMoved;   // zoom / scroll changed: repaint
+    std::function<void (int track)> openEq;
 
     double xToTime (float x) const { return viewStart + x / pps; }
     float timeToX (double t) const { return (float) ((t - viewStart) * pps); }
@@ -50,7 +51,7 @@ public:
 private:
     View& view;
     juce::Label name;
-    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" };
+    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, eq { "EQ" };
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox },
                  pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     TrackInfo info;
@@ -168,6 +169,8 @@ private:
     juce::ComboBox key, sig;
 };
 
+class EqPanel;
+
 class StudioView : public juce::Component, private juce::Timer, public juce::KeyListener
 {
 public:
@@ -202,6 +205,8 @@ private:
     juce::ScrollBar hbar { false };
     Mixer mixer { view };
     bool showMixer = false;
+    std::unique_ptr<EqPanel> eqPanel;
+    void showEq (int track);
     int lastTrackCount = -1;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Label status;

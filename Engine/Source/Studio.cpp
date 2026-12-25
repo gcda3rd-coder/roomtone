@@ -1,4 +1,5 @@
 #include "Studio.h"
+#include "EqPlugin.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include <map>
 
@@ -36,7 +37,27 @@ struct Studio::Impl : private juce::ChangeListener
     std::map<std::string, std::vector<float>> peakCache;
     juce::AudioFormatManager formats;
 
-    explicit Impl (Studio& o) : owner (o) { formats.registerBasicFormats(); }
+    explicit Impl (Studio& o) : owner (o)
+    {
+        formats.registerBasicFormats();
+        engine.getPluginManager().createBuiltInType<EqPlugin>();
+    }
+
+    EqPlugin* eq (te::AudioTrack* t, bool create) const
+    {
+        if (! t) return nullptr;
+        for (auto* p : t->pluginList)
+            if (auto* e = dynamic_cast<EqPlugin*> (p))
+                return e;
+        if (! create) return nullptr;
+        auto p = edit->getPluginCache().createNewPlugin (EqPlugin::xmlTypeName, {});
+        int at = 0;   // after an instrument, before volume/pan
+        for (int i = 0; i < t->pluginList.size(); ++i)
+            if (dynamic_cast<te::VolumeAndPanPlugin*> (t->pluginList[i])) { at = i; break; }
+            else at = i + 1;
+        t->pluginList.insertPlugin (p, at, nullptr);
+        return dynamic_cast<EqPlugin*> (p.get());
+    }
     ~Impl() override { close(); }
 
     void close()
@@ -56,6 +77,8 @@ struct Studio::Impl : private juce::ChangeListener
     {
         edit->getUndoManager().addChangeListener (this);
         edit->editFileRetriever = [this] { return file; };
+        for (auto* t : te::getAudioTracks (*edit))   // songs made before the EQ get one
+            eq (t, true);
         edit->getUndoManager().clearUndoHistory();
         edit->resetChangedStatus();
     }
@@ -185,6 +208,7 @@ int Studio::addAudioTrack (const std::string& name)
     auto* t = impl->track (n);
     t->setName (name);
     t->setColour (juce::Colour (kPalette[n % (int) std::size (kPalette)]));
+    impl->eq (t, true);
     return n;
 }
 
@@ -194,7 +218,7 @@ int Studio::addInstrumentTrack (const std::string& name)
     auto* t = impl->track (i);
     if (auto synth = dynamic_cast<te::FourOscPlugin*> (impl->edit->getPluginCache()
                          .createNewPlugin (te::FourOscPlugin::xmlTypeName, {}).get()))
-        t->pluginList.insertPlugin (*synth, 0, nullptr);
+        t->pluginList.insertPlugin (*synth, 0, nullptr);   // before the EQ
     return i;
 }
 
@@ -329,6 +353,40 @@ float Studio::masterVolumeDb() const
 {
     auto vp = impl->edit->getMasterVolumePlugin();
     return vp ? vp->getVolumeDb() : 0.0f;
+}
+
+// ---------------------------------------------------------------- EQ
+
+fx::EqBand Studio::trackEqBand (int ti, int b) const
+{
+    auto* e = impl->eq (impl->track (ti), false);
+    return e ? e->band (b) : fx::EqBand {};
+}
+
+void Studio::setTrackEqBand (int ti, int b, const fx::EqBand& band)
+{
+    if (auto* e = impl->eq (impl->track (ti), true))
+        e->setBand (b, band, &impl->undo());
+}
+
+double Studio::trackEqResponseDb (int ti, double f) const
+{
+    auto* e = impl->eq (impl->track (ti), false);
+    return e ? e->responseDb (f) : 0.0;
+}
+
+double Studio::trackEqBandResponseDb (int ti, int b, double f) const
+{
+    auto* e = impl->eq (impl->track (ti), false);
+    return e ? e->bandResponseDb (b, f) : 0.0;
+}
+
+double Studio::trackEqRecentAudio (int ti, float* out, int n) const
+{
+    if (auto* e = impl->eq (impl->track (ti), false))
+        return e->recentAudio (out, n);
+    std::fill (out, out + n, 0.0f);
+    return 48000;
 }
 
 // ---------------------------------------------------------------- regions

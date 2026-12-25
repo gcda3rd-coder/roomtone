@@ -1,4 +1,5 @@
 #include "StudioView.h"
+#include "EqPanel.h"
 #include <cmath>
 
 namespace roomtone::ui {
@@ -126,6 +127,10 @@ TrackHeader::TrackHeader (View& v, int t) : track (t), view (v)
                 "No audio input was found. Choose one in Menu > Audio settings, then arm the track again.");
         }
     };
+    eq.setTooltip ("Open this track's 6-band EQ");
+    eq.setColour (juce::TextButton::buttonColourId, col::line);
+    eq.onClick = [this] { if (view.openEq) view.openEq (track); };
+    addAndMakeVisible (eq);
     volume.setRange (-60, 6, 0.1);
     volume.setSkewFactorFromMidPoint (-12);
     volume.setDoubleClickReturnValue (true, 0);
@@ -177,6 +182,7 @@ void TrackHeader::resized()
     solo.setBounds (bx + 30, 8, 26, 22);
     arm.setBounds (bx + 60, 8, 26, 22);
     volume.setBounds (14, 36, getWidth() - 70, 22);
+    eq.setBounds (getWidth() - 94, getHeight() - 26, 40, 20);
     pan.setBounds (getWidth() - 50, 32, 34, 34);
 }
 
@@ -840,7 +846,9 @@ StudioView::StudioView (Studio& s) : st (s)
     top.onMenu = [this] { showMenu(); };
     top.onAddTrack = [this] { showAddTrack(); };
     tracks.addTrackMenu = [this] { showAddTrack(); };
+    view.openEq = [this] (int t) { showEq (t); };
     top.onToggleMixer = [this] {
+        if (eqPanel) { removeChildComponent (eqPanel.get()); eqPanel.reset(); }
         showMixer = top.mixerButton.getToggleState();
         mixer.setVisible (showMixer);
         if (showMixer) mixer.rebuild();
@@ -883,6 +891,7 @@ void StudioView::refresh()
     if (st.numTracks() != lastTrackCount)
     {
         lastTrackCount = st.numTracks();
+        if (eqPanel && eqPanel->track >= lastTrackCount) { removeChildComponent (eqPanel.get()); eqPanel.reset(); }
         if (view.selectedTrack >= lastTrackCount) view.selectedTrack = -1;
         tracks.rebuild();
         if (showMixer) mixer.rebuild();
@@ -890,6 +899,7 @@ void StudioView::refresh()
     }
     tracks.update();
     mixer.update();
+    if (eqPanel) eqPanel->refresh();
     top.update();
     ruler.repaint();
     updateScroll();
@@ -899,6 +909,21 @@ void StudioView::refresh()
                     juce::dontSendNotification);
     if (auto* w = findParentComponentOfClass<juce::DocumentWindow>())
         w->setName (name + (st.hasChanges() ? " *" : "") + " - Roomtone");
+}
+
+void StudioView::showEq (int t)
+{
+    if (eqPanel && eqPanel->track == t) { removeChildComponent (eqPanel.get()); eqPanel.reset(); resized(); return; }
+    eqPanel = std::make_unique<EqPanel> (view, t);
+    eqPanel->onClose = [this] {
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] {
+            if (sp && sp->eqPanel) { sp->removeChildComponent (sp->eqPanel.get()); sp->eqPanel.reset(); sp->resized(); } });
+    };
+    showMixer = false;
+    top.mixerButton.setToggleState (false, juce::dontSendNotification);
+    mixer.setVisible (false);
+    addAndMakeVisible (*eqPanel);
+    resized();
 }
 
 void StudioView::updateScroll()
@@ -942,7 +967,9 @@ void StudioView::resized()
     auto r = getLocalBounds();
     top.setBounds (r.removeFromTop (54));
     status.setBounds (r.removeFromBottom (22).reduced (10, 0));
-    if (showMixer)
+    if (eqPanel)
+        eqPanel->setBounds (r.removeFromBottom (330));
+    else if (showMixer)
         mixer.setBounds (r.removeFromBottom (300));
     hbar.setBounds (r.removeFromBottom (12).withTrimmedLeft (TracksArea::headerW));
     auto rul = r.removeFromTop (30);

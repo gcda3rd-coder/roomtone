@@ -152,6 +152,50 @@ int main()
         CHECK (again.numTracks() == 2);
         CHECK (std::abs (again.tempo() - 120) < 1e-6);
     }
+    // ---- the 6-band EQ on a track: changes the sound, is saved with the song, and undoes
+    {
+        roomtone::Studio st;
+        auto songFile = dir.getChildFile ("eq.roomtone");
+        st.newProject (songFile.getFullPathName().toStdString());
+        int t = st.addAudioTrack ("Tone");
+        auto wav = writeSine (dir.getChildFile ("tone440.wav"), 440, 2.0);
+        CHECK (st.addAudioRegion (t, wav.getFullPathName().toStdString(), 0.0));
+        auto rmsOf = [&] (const char* name) {
+            auto out = dir.getChildFile (name);
+            if (! st.renderTo (out.getFullPathName().toStdString())) return -1.0f;
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            if (! r) return -1.0f;
+            juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            return b.getRMSLevel (0, (int) (0.5 * r->sampleRate), (int) (1.0 * r->sampleRate));
+        };
+        CHECK (! st.trackEqBand (t, 2).on);                   // a new EQ starts flat
+        CHECK (std::abs (st.trackEqResponseDb (t, 1000)) < 0.01);
+        const float flat = rmsOf ("eq_flat.wav");
+        auto b = st.trackEqBand (t, 2);
+        b.on = true; b.shape = roomtone::fx::Shape::Bell; b.freq = 440; b.gainDb = -12; b.q = 2;
+        st.beginEdit();
+        st.setTrackEqBand (t, 2, b);
+        CHECK (std::abs (st.trackEqResponseDb (t, 440) + 12) < 0.2);
+        const float cut = rmsOf ("eq_cut.wav");
+        const double changeDb = 20 * std::log10 (cut / flat);
+        std::printf ("  EQ: -12 dB bell at 440 Hz on a 440 Hz tone: %.2f dB\n", changeDb);
+        CHECK (flat > 0.01f && std::abs (changeDb + 12) < 0.6);
+        CHECK (st.save());
+        {
+            roomtone::Studio again;
+            CHECK (again.openProject (songFile.getFullPathName().toStdString()));
+            auto rb = again.trackEqBand (0, 2);
+            CHECK (rb.on && std::abs (rb.freq - 440) < 0.01 && std::abs (rb.gainDb + 12) < 0.01 && std::abs (rb.q - 2) < 1e-3);
+        }
+        CHECK (st.undo());
+        CHECK (! st.trackEqBand (t, 2).on);
+        float buf[1024];
+        CHECK (st.trackEqRecentAudio (t, buf, 1024) > 0);
+    }
+
     std::printf ("%d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }

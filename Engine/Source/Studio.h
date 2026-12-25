@@ -1,6 +1,7 @@
 // Roomtone Studio engine: a thin, testable layer over Tracktion Engine. The app, the iPad build and tests use it.
 // Tracks are addressed by index (top to bottom); regions by a stable id within the song.
 #pragma once
+#include "roomtone/fx/Eq6.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -78,6 +79,13 @@ public:
     Level masterLevel();
     void setMasterVolumeDb (float db);
     float masterVolumeDb() const;
+
+    // the 6-band EQ every track has
+    fx::EqBand trackEqBand (int track, int band) const;
+    void setTrackEqBand (int track, int band, const fx::EqBand&);   // one undo step per call (see beginEdit)
+    double trackEqResponseDb (int track, double hz) const;
+    double trackEqBandResponseDb (int track, int band, double hz) const;
+    double trackEqRecentAudio (int track, float* out, int n) const;   // latest n mono samples after the EQ; returns rate
 
     // regions
     bool addAudioRegion (int track, const std::string& audioPath, double startSeconds);   // wav/aiff/flac/ogg/mp3
