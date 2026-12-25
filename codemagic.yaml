@@ -10,6 +10,11 @@ workflows:
     scripts:
       - name: CMake
         script: command -v cmake || brew install cmake
+      - name: Check - iOS SDK installed
+        script: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep -q iphoneos || xcodebuild -downloadPlatform iOS
+          xcodebuild -showsdks | grep -q iphoneos
       - name: Build the effects for iPad (arm64, iOS 15+)
         script: |
           set -o pipefail
