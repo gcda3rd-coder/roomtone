@@ -9,10 +9,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, macos-15-intel, ubuntu-latest]   # Intel Macs: the Apple-chip pool was at capacity
     runs-on: ${{ matrix.os }}
     # GitHub's Mac machines are often all busy; a Mac build that never starts shouldn't mark the run failed
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    continue-on-error: ${{ matrix.os == 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
       - name: Linux packages for JUCE
@@ -36,7 +36,7 @@ jobs:
   # iPad: the effects (and later the whole app) must always build for iOS too. Compile-only for now (no iPad to
   # run tests on GitHub); the downloadable iPad app comes in phase 6.
   ipad:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     continue-on-error: true   # GitHub's Mac machines are often all busy
     steps:
       - uses: actions/checkout@v4
