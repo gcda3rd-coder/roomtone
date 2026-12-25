@@ -20,6 +20,9 @@ const LoopEntry* LoopBrowser::loopFor (const juce::var& d)
 
 LoopBrowser::LoopBrowser (View& v) : view (v), all (cache())
 {
+    looper.setTooltip ("Mix drums, bass, chords and melodies live and swap them as the song loops");
+    looper.onClick = [this] { if (openLooper) openLooper(); };
+    addAndMakeVisible (looper);
     formats.registerBasicFormats();
     player.setSource (&transport);
     view.st.audioDevices().addAudioCallback (&player);
@@ -136,7 +139,8 @@ void LoopBrowser::paint (juce::Graphics& g)
 void LoopBrowser::resized()
 {
     auto r = getLocalBounds().reduced (10, 8);
-    r.removeFromTop (28);
+    looper.setBounds (r.removeFromTop (24).removeFromRight (80));
+    r.removeFromTop (4);
     category.setBounds (r.removeFromTop (28));
     r.removeFromTop (6);
     search.setBounds (r.removeFromTop (28));

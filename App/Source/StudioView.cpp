@@ -5,6 +5,7 @@
 #include "DrumGrid.h"
 #include "LoopBrowser.h"
 #include "SamplerPanel.h"
+#include "LooperPanel.h"
 #include <cmath>
 #include <map>
 #include <set>
@@ -1015,6 +1016,7 @@ StudioView::StudioView (Studio& s) : st (s)
         {
             loopBrowser = std::make_unique<LoopBrowser> (view);
             loopBrowser->addAtPlayhead = [this] (const LoopEntry& l) { addLoopAt (l, -1, st.position()); };
+            loopBrowser->openLooper = [this] { showLooper(); };
             addAndMakeVisible (*loopBrowser);
         }
         resized();
@@ -1093,6 +1095,7 @@ void StudioView::refresh()
         st.setLiveTrack (view.selectedTrack);
     if (st.liveTrack() >= st.numTracks()) st.setLiveTrack (-1);
     if (keysPanel) keysPanel->refresh();
+    if (looperPanel) looperPanel->refresh();
     if (samplerPanel)
     {
         if (samplerPanel->track < st.numTracks() && st.samplerInfo (samplerPanel->track).mode >= 0) samplerPanel->refresh();
@@ -1169,6 +1172,20 @@ void StudioView::chooseSample (std::function<void (juce::File)> picked)
                           [picked] (const juce::FileChooser& fc) { if (fc.getResult() != juce::File()) picked (fc.getResult()); });
 }
 
+void StudioView::showLooper()
+{
+    closePanels();
+    looperPanel = std::make_unique<LooperPanel> (view);
+    looperPanel->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] {
+        if (sp) { sp->closePanels(); sp->resized(); } }); };
+    showMixer = false;
+    top.mixerButton.setToggleState (false, juce::dontSendNotification);
+    mixer.setVisible (false);
+    addAndMakeVisible (*looperPanel);
+    refresh();
+    resized();
+}
+
 void StudioView::showSampler (int t)
 {
     closePanels();
@@ -1188,6 +1205,7 @@ void StudioView::showSampler (int t)
 
 void StudioView::closePanels()
 {
+    if (looperPanel) { removeChildComponent (looperPanel.get()); looperPanel.reset(); }
     if (samplerPanel) { removeChildComponent (samplerPanel.get()); samplerPanel.reset(); }
     if (eqPanel) { removeChildComponent (eqPanel.get()); eqPanel.reset(); }
     if (roll) { removeChildComponent (roll.get()); roll.reset(); }
@@ -1288,6 +1306,8 @@ void StudioView::resized()
         eqPanel->setBounds (r.removeFromBottom (juce::jmin (400, r.getHeight() - 160)));
     else if (roll)
         roll->setBounds (r.removeFromBottom (juce::jmin (420, r.getHeight() / 2 + 60)));
+    else if (looperPanel)
+        looperPanel->setBounds (r.removeFromBottom (juce::jmin (340, r.getHeight() - 160)));
     else if (samplerPanel)
         samplerPanel->setBounds (r.removeFromBottom (juce::jmin (330, r.getHeight() - 160)));
     else if (drumPanel)

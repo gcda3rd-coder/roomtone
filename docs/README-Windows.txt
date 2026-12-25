@@ -56,3 +56,12 @@ Longer sounds (a drum loop, a phrase) are cut at their hits, up to 16 slices, on
   Play across the keys / Slices at the hits / 16 equal slices.
 Click the pads to hear them (higher on a pad = louder), play them from the computer keys or a
 MIDI keyboard, record, or draw notes in the piano roll. The track's sound button reopens the panel.
+
+LOOPER
+------
+Loops > "Looper" opens it at the bottom. Four columns: Drums, Bass, Chords, Arps & Melodies.
+Click a loop to swap it in (click it again, or "Off", to stop that column). Loops play in time
+round the loop range (1, 2, 4 or 8 bars) and follow the song's tempo and key. Each column is a
+track ("Looper: Drums" ...), so what you build stays in your song: extend it, record over it,
+or edit it on the timeline. A minor loop in a major song plays in the relative minor
+(A minor in C major), and a major loop in a minor song in the relative major.

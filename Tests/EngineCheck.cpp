@@ -584,11 +584,11 @@ int main()
             std::printf ("  drum loop: first pass %.3f, repeat %.3f\n", first, second);
             CHECK (first > 0.01f && std::abs (second / first - 1) < 0.15f);
         }
-        auto bassAt = [&] (int key) -> double {
+        auto bassAt = [&] (int key, bool minor = true) -> double {
             roomtone::Studio st;
             st.newProject (dir.getChildFile ("loopkey.roomtone").getFullPathName().toStdString());
             st.setTempo (120);
-            st.setKey (key, true);
+            st.setKey (key, minor);
             int t = st.addAudioTrack ("Bass");
             st.addLoop (t, find ("Root Pulse Bass - Analog Fat Bass"), 0);   // A minor, 120 bpm
             juce::AudioBuffer<float> b; double sr = 44100;
@@ -614,6 +614,11 @@ int main()
         std::printf ("  bass loop: A minor %.1f Hz; in B minor %+.0f cents (want +200), in F minor %+.0f cents (want -400)\n", inA, up, down);
         CHECK (inA > 40);
         CHECK (std::abs (up - 200) < 25 && std::abs (down + 400) < 25);
+        // a minor loop in a major song plays in the relative minor: A minor in C major stays put, in D major goes to B minor
+        const double inC = bassAt (0, false), inD = bassAt (2, false);
+        const double c0 = 1200 * std::log2 (inC / inA), d0 = 1200 * std::log2 (inD / inA);
+        std::printf ("  bass loop: in C major %+.0f cents (want 0), in D major %+.0f cents (want +200)\n", c0, d0);
+        CHECK (std::abs (c0) < 25 && std::abs (d0 - 200) < 25);
     }
 
     std::printf ("%d checks, %d failed\n", checks, failed);

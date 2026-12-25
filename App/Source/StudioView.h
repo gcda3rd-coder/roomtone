@@ -186,6 +186,7 @@ class DrumPanel;
 
 class LoopBrowser;
 class SamplerPanel;
+class LooperPanel;
 
 class StudioView : public juce::Component, private juce::Timer, public juce::KeyListener, public juce::DragAndDropContainer
 {
@@ -230,6 +231,8 @@ private:
     std::unique_ptr<DrumPanel> drumPanel;
     std::unique_ptr<LoopBrowser> loopBrowser;
     std::unique_ptr<SamplerPanel> samplerPanel;
+    std::unique_ptr<LooperPanel> looperPanel;
+    void showLooper();
     void showSampler (int track);
     void chooseSample (std::function<void (juce::File)> picked);
     void addLoopAt (const LoopEntry&, int track, double at);

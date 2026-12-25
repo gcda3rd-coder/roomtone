@@ -13,6 +13,7 @@ public:
     void resized() override;
     static const LoopEntry* loopFor (const juce::var& dragDescription);   // "loop:<n>" -> the loop
     std::function<void (const LoopEntry&)> addAtPlayhead;
+    std::function<void()> openLooper;
 private:
     int getNumRows() override { return (int) shown.size(); }
     void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;
@@ -28,6 +29,7 @@ private:
     juce::TextEditor search;
     juce::ListBox list { "loops", this };
     juce::Label hint;
+    juce::TextButton looper { "Looper" };
     // preview player, beside Roomtone's own playback
     juce::AudioFormatManager formats;
     juce::AudioSourcePlayer player;

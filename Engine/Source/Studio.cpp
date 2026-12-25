@@ -97,12 +97,17 @@ struct Studio::Impl : private juce::ChangeListener
     void retuneLoops()
     {
         const int key = edit->pitchSequence.getPitch (0)->getPitch() % 12;
+        const bool songMinor = edit->pitchSequence.getPitch (0)->getScale() == te::Scale::minor;
         for (auto* t : te::getAudioTracks (*edit))
             for (auto* c : t->getClips())
                 if (auto* w = dynamic_cast<te::WaveAudioClip*> (c))
                     if (w->state.hasProperty ("roomtoneLoopRoot"))
                     {
-                        int d = ((key - (int) w->state["roomtoneLoopRoot"]) % 12 + 12) % 12;
+                        // a minor loop in a major song goes to the relative minor (A minor in C major), and the other way round
+                        int target = key;
+                        if (w->state.hasProperty ("roomtoneLoopMinor") && (bool) w->state["roomtoneLoopMinor"] != songMinor)
+                            target = songMinor ? key + 3 : key + 9;
+                        int d = ((target - (int) w->state["roomtoneLoopRoot"]) % 12 + 12) % 12;
                         if (d > 6) d -= 12;
                         w->setPitchChange ((float) d);
                     }
@@ -369,6 +374,7 @@ bool Studio::addLoop (int ti, const LoopEntry& l, double start)
     if (l.root >= 0)   // follows the song's key: Roomtone sets the shift itself (nearest way, at most 6 semitones)
     {
         clip->state.setProperty ("roomtoneLoopRoot", l.root, nullptr);
+        clip->state.setProperty ("roomtoneLoopMinor", l.minor, nullptr);
         impl->retuneLoops();
     }
     return true;
