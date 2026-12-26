@@ -1,6 +1,7 @@
 // Roomtone Studio engine: a thin, testable layer over Tracktion Engine. The app, the iPad build and tests use it.
 // Tracks are addressed by index (top to bottom); regions by a stable id within the song.
 #pragma once
+#include <utility>
 #include "roomtone/fx/Eq6.h"
 #include "FxKinds.h"
 #include "PadSettings.h"
@@ -117,6 +118,20 @@ public:
     static std::vector<LoopEntry> loops();
     bool addLoop (int track, const LoopEntry&, double startSeconds);   // one region; drag its end to repeat it
     bool setTrackSound (int track, const std::string& soundPath);   // one undo step
+    // editing an instrument track's sound (Blenda sounds; not the sampler or full-Blenda tracks)
+    bool canEditSound (int track) const;
+    float soundParam (int track, const std::string& id) const;          // e.g. "l1.f.cutoff"
+    float soundParamPlaying (int track, const std::string& id) const;   // with the morph wheel
+    bool setSoundParam (int track, const std::string& id, float value);  // plays at once; undoable
+    std::string soundLayerSource (int track, int layer) const;
+    bool setSoundLayerSource (int track, int layer, const std::string& source);
+    std::string soundMacroName (int track, int macro) const;
+    bool soundMacroUsed (int track, int macro) const;
+    std::pair<float, float> soundMorph (int track) const;
+    bool setSoundMorph (int track, float x, float y);
+    bool soundEdited (int track) const;
+    bool resetSoundEdits (int track);
+    static std::vector<std::string> sampleInstruments();   // names, for a layer's source
     // Blenda's full synth (its own screen) as an instrument track; and an instrument's sound opened in it
     int addFullBlendaTrack (const std::string& name);
     bool isFullBlendaTrack (int track) const;

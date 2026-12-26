@@ -65,7 +65,163 @@ void BlendaPlugin::applyFromState()
             Preset().apply (synth, &BlendaLibrary::get().bank, nullptr, true);   // the default sound
     }
     appliedJson = json;
+    cur = json.isNotEmpty() ? p : Preset();
+    for (int i = 0; i < blenda::params::kNumParams; ++i) base[(size_t) i] = synth.params().get (i);
+    morphed.clear();
     swapping = false;
+    applyMorph();
+}
+
+// ------------------------------------------------------------------ editing
+float BlendaPlugin::param (const std::string& id) const
+{
+    const int i = blenda::params::indexOfId (id.c_str());
+    return i < 0 ? 0.f : base[(size_t) i];
+}
+
+float BlendaPlugin::playedParam (const std::string& id) const
+{
+    const int i = blenda::params::indexOfId (id.c_str());
+    return i < 0 ? 0.f : synth.params().get (i);
+}
+
+bool BlendaPlugin::setParam (const std::string& id, float v, juce::UndoManager* um)
+{
+    if (isSampler()) return false;
+    const int i = blenda::params::indexOfId (id.c_str());
+    if (i < 0) return false;
+    v = blenda::params::clampPlain (blenda::params::defOf (i), v);
+    if (blenda::params::defOf (i).discrete()) v = std::round (v);
+    base[(size_t) i] = v;
+    bool found = false;
+    for (auto& [k, val] : cur.params) if (k == id) { val = v; found = true; }
+    if (! found) cur.params.push_back ({ id, v });
+    synth.params().set (i, v);
+    applyMorph();   // the wheel's character stays on top of the edit
+    const juce::String json (cur.toJson());
+    appliedJson = json;   // already playing: no need to load the sound again
+    state.setProperty (jsonId, json, um);
+    return true;
+}
+
+std::string BlendaPlugin::layerSource (int l) const
+{
+    return l >= 0 && l < blenda::params::kNumLayers ? cur.sources[l] : std::string();
+}
+
+bool BlendaPlugin::setLayerSource (int l, const std::string& src, juce::UndoManager* um)
+{
+    if (isSampler() || l < 0 || l >= blenda::params::kNumLayers) return false;
+    Preset p = cur;
+    p.sources[l] = src;
+    state.setProperty (jsonId, juce::String (p.toJson()), um);   // loads the instrument (the listener applies it)
+    return true;
+}
+
+std::string BlendaPlugin::macroName (int m) const
+{
+    if (m < 0 || m >= Synth::kMacros) return {};
+    return cur.macroNames[m].empty() ? std::string (defaultMacroName (m + 1)) : cur.macroNames[m];
+}
+
+bool BlendaPlugin::macroUsed (int m) const
+{
+    for (auto& x : cur.macros) if (x.macro == m + 1 && std::abs (x.depth) > 0) return true;
+    return false;
+}
+
+const char* BlendaPlugin::morphDirectionName (int i)
+{
+    static const char* n[kMorphDirections] = { "Bright", "Wide", "Space", "Warm", "Grit", "Motion" };
+    return i >= 0 && i < kMorphDirections ? n[i] : "";
+}
+
+void BlendaPlugin::setMorph (float x, float y, juce::UndoManager* um)
+{
+    const float r = std::sqrt (x * x + y * y);
+    if (r > 1.f) { x /= r; y /= r; }
+    state.setProperty (morphXId, x, um);
+    state.setProperty (morphYId, y, um);
+}
+
+bool BlendaPlugin::resetEdits (juce::UndoManager* um)
+{
+    if (isSampler()) return false;
+    state.removeProperty (morphXId, um);
+    state.removeProperty (morphYId, um);
+    if (state[originalId].toString().isNotEmpty()) state.setProperty (jsonId, state[originalId], um);
+    applyMorph();
+    return true;
+}
+
+// The wheel: six directions 60 degrees apart (Bright at the right, going round anticlockwise). Each one's
+// amount is the distance from the centre, shared between the two nearest directions. The changes are made on
+// top of the sound's own values, so the centre is always the sound as it is.
+void BlendaPlugin::applyMorph()
+{
+    if (isSampler()) return;
+    using namespace blenda::params;
+    auto& st = synth.params();
+    for (int i : morphed) st.set (i, base[(size_t) i]);   // undo last time's changes
+    morphed.clear();
+    const auto m = morph();
+    const float r = juce::jlimit (0.f, 1.f, std::sqrt (m.x * m.x + m.y * m.y));
+    if (r < 0.002f) return;
+    float w[kMorphDirections] = {};
+    const float ang = std::atan2 (m.y, m.x) * 180.f / juce::MathConstants<float>::pi;   // y up
+    for (int k = 0; k < kMorphDirections; ++k)
+    {
+        float d = std::abs (std::remainder (ang - 60.f * (float) k, 360.f));
+        w[k] = r * std::max (0.f, 1.f - d / 60.f);
+    }
+    const float bright = w[0], wide = w[1], space = w[2], warm = w[3], grit = w[4], motion = w[5];
+    auto add = [&] (int i, float delta) {
+        st.set (i, base[(size_t) i] + delta);
+        morphed.push_back (i);
+    };
+    auto setTo = [&] (int i, float v) { st.set (i, v); morphed.push_back (i); };
+    for (int l = 0; l < kNumLayers; ++l)
+    {
+        if (base[(size_t) layerIndex (l, On)] < 0.5f) continue;
+        const int eng = (int) base[(size_t) layerIndex (l, LayerParam::Engine)];
+        // Bright / Warm: the layer's EQ (every engine has it), the filter if it is on
+        add (layerIndex (l, EqHigh), 9.f * bright - 9.f * warm);
+        add (layerIndex (l, EqLow), -2.f * bright + 4.f * warm);
+        const int ft = (int) base[(size_t) layerIndex (l, FiltType)];
+        const float cut = base[(size_t) layerIndex (l, Cutoff)];
+        if (ft != 0) setTo (layerIndex (l, Cutoff), cut * std::exp2 (1.5f * bright - 3.f * warm));
+        else if (warm > 0.f) { setTo (layerIndex (l, FiltType), 2.f); setTo (layerIndex (l, Cutoff), 20000.f * std::exp2 (-4.3f * warm)); }
+        if (eng == 1) add (layerIndex (l, E2), 30.f * bright - 30.f * warm);   // the sample engine's own tone
+        if (std::abs (base[(size_t) layerIndex (l, EqMid)]) < 0.01f && bright > 0.f)   // presence, if the mid band is free
+        {
+            setTo (layerIndex (l, EqMidFreq), 3500.f);
+            add (layerIndex (l, EqMid), 6.f * bright);
+        }
+        // Wide: the stereo width of the sound itself, unison spread
+        if (eng == 1) add (layerIndex (l, E3), 45.f * wide);
+        add (layerIndex (l, UniSpread), 40.f * wide);
+        // Space: more reverb; Motion: vibrato, tremolo and a touch of echo
+        add (layerIndex (l, Send1), 50.f * space);
+        add (layerIndex (l, L1Pitch), 14.f * motion);
+        add (layerIndex (l, L1Amp), 22.f * motion);
+        add (layerIndex (l, Send2), 30.f * motion);
+        // Grit and the wide ensemble use the layer's free effect slots (not the ones the sound uses)
+        int freeSlots[3], nFree = 0;
+        for (int fx = 2; fx >= 0; --fx)
+            if ((int) base[(size_t) layerIndex (l, LayerParam (Fx1Type + fx * 5))] == 0) freeSlots[nFree++] = fx;
+        int used = 0;
+        auto useSlot = [&] (int type, float p1, float p2, float p3, float mix) {
+            if (used >= nFree) return false;
+            const int fx = freeSlots[used++];
+            const int t0 = layerIndex (l, LayerParam (Fx1Type + fx * 5));
+            setTo (t0, (float) type); setTo (t0 + 1, p1); setTo (t0 + 2, p2); setTo (t0 + 3, p3); setTo (t0 + 4, mix);
+            return true;
+        };
+        if (grit > 0.f && ! useSlot (5, 25.f + 50.f * grit, 20.f, 45.f, 90.f * grit) && ft != 0)
+            add (layerIndex (l, FiltDrive), 60.f * grit);
+        if (wide > 0.f) useSlot (2, 40.f, 30.f, 0.f, 55.f * wide);
+    }
+    add (globalIndex (RevSize), 25.f * space);
 }
 
 bool BlendaPlugin::setSampler (const std::string& path, int mode, juce::UndoManager* um)
@@ -206,6 +362,9 @@ bool BlendaPlugin::loadPresetFile (const std::string& path, juce::UndoManager* u
         return false;
     // store the full sound in the song; the listener applies it
     state.setProperty (nameId, juce::String (p.name.empty() ? juce::File (path).getFileNameWithoutExtension().toStdString() : p.name), um);
+    state.removeProperty (morphXId, um);
+    state.removeProperty (morphYId, um);
+    state.setProperty (originalId, juce::String (p.toJson()), um);
     state.setProperty (jsonId, juce::String (p.toJson()), um);
     return true;
 }

@@ -1,5 +1,5 @@
 # Roomtone Studio app (desktop). JUCE and Tracktion are compiled once into roomtone_engine; the app only adds its UI.
-set(ROOMTONE_APP_SOURCES Source/Main.cpp Source/StudioView.cpp Source/EqPanel.cpp Source/PianoRoll.cpp Source/KeysPanel.cpp Source/FxPanel.cpp Source/DrumGrid.cpp Source/LoopBrowser.cpp Source/SamplerPanel.cpp Source/LooperPanel.cpp Source/PadsPanel.cpp Source/Theme.cpp Source/Cloud.cpp Source/CommunityView.cpp)
+set(ROOMTONE_APP_SOURCES Source/Main.cpp Source/StudioView.cpp Source/EqPanel.cpp Source/PianoRoll.cpp Source/KeysPanel.cpp Source/FxPanel.cpp Source/DrumGrid.cpp Source/LoopBrowser.cpp Source/SamplerPanel.cpp Source/SoundPanel.cpp Source/LooperPanel.cpp Source/PadsPanel.cpp Source/Theme.cpp Source/Cloud.cpp Source/CommunityView.cpp)
 if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # the iPad app: Roomtone's sounds and loops inside it; its songs in Files > On My iPad > Roomtone
     juce_add_gui_app(roomtone_app

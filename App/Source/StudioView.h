@@ -26,6 +26,7 @@ struct View
     std::function<bool (int track)> isDrums;   // a drum-kit sound: its regions open in the step grid
     std::function<void (const LoopEntry&, int track, double at)> dropLoop;
     std::function<void (int track)> openSampler;
+    std::function<void (int track)> openSound;   // the sound editor (layers, macros, morph wheel)
     std::function<void (int track)> openPads;
     std::function<void (int track, int fx)> openEdition;   // fx < 0: the track's full Blenda
     std::function<void (const std::string& file, const std::string& name)> makeSampler;
@@ -224,6 +225,7 @@ class DrumPanel;
 
 class LoopBrowser;
 class SamplerPanel;
+class SoundPanel;
 class LooperPanel;
 class PadsPanel;
 class CommunityView;
@@ -271,6 +273,8 @@ private:
     std::unique_ptr<DrumPanel> drumPanel;
     std::unique_ptr<LoopBrowser> loopBrowser;
     std::unique_ptr<SamplerPanel> samplerPanel;
+    std::unique_ptr<SoundPanel> soundPanel;
+    void showSound (int track);
     std::unique_ptr<LooperPanel> looperPanel;
     std::unique_ptr<PadsPanel> padsPanel;
     std::unique_ptr<CommunityView> community;

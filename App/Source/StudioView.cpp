@@ -6,6 +6,7 @@
 #include "DrumGrid.h"
 #include "LoopBrowser.h"
 #include "SamplerPanel.h"
+#include "SoundPanel.h"
 #include "CommunityView.h"
 #include "LooperPanel.h"
 #include "PadsPanel.h"
@@ -140,11 +141,12 @@ TrackHeader::TrackHeader (View& v, int t) : track (t), view (v)
         }
     };
     sound.setColour (juce::TextButton::buttonColourId, col::line);
-    sound.setTooltip ("This instrument's sound: click to choose another");
+    sound.setTooltip ("This instrument's sound: click to edit it (layers, macros, morph wheel) or choose another");
     sound.onClick = [this] {
         if (view.st.isPadTrack (track)) { if (view.openPads) view.openPads (track); return; }
         if (view.st.isFullBlendaTrack (track)) { if (view.openEdition) view.openEdition (track, -1); return; }
         if (view.st.samplerInfo (track).mode >= 0) { if (view.openSampler) view.openSampler (track); return; }
+        if (view.st.canEditSound (track) && view.openSound) { view.openSound (track); return; }
         if (view.chooseSound)
             view.chooseSound ([this] (std::string path) {
                 if (view.st.setTrackSound (track, path) && view.changed) view.changed();
@@ -1272,6 +1274,7 @@ StudioView::StudioView (Studio& s) : st (s)
     };
     view.dropLoop = [this] (const LoopEntry& l, int t, double at) { addLoopAt (l, t, at); };
     view.openSampler = [this] (int t) { showSampler (t); };
+    view.openSound = [this] (int t) { showSound (t); };
     view.openPads = [this] (int t) { showPads (t); };
     view.openEdition = [this] (int t, int fx) {
         const auto fxs = st.trackEffects (t);
@@ -1363,6 +1366,11 @@ void StudioView::refresh()
     if (padsPanel)
     {
         if (padsPanel->track < st.numTracks() && st.isPadTrack (padsPanel->track)) padsPanel->refresh();
+        else { closePanels(); resized(); }
+    }
+    if (soundPanel)
+    {
+        if (soundPanel->track < st.numTracks() && st.canEditSound (soundPanel->track)) soundPanel->refresh();
         else { closePanels(); resized(); }
     }
     if (samplerPanel)
@@ -1540,11 +1548,26 @@ void StudioView::showSampler (int t)
     resized();
 }
 
+void StudioView::showSound (int t)
+{
+    closePanels();
+    view.selectedTrack = t;
+    soundPanel = std::make_unique<SoundPanel> (view, t);
+    soundPanel->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] {
+        if (sp) { sp->closePanels(); sp->resized(); } }); };
+    showMixer = false;
+    top.mixerButton.setToggleState (false, juce::dontSendNotification);
+    mixer.setVisible (false);
+    addAndMakeVisible (*soundPanel);
+    resized();
+}
+
 void StudioView::closePanels()
 {
     if (looperPanel) { removeChildComponent (looperPanel.get()); looperPanel.reset(); }
     if (padsPanel) { removeChildComponent (padsPanel.get()); padsPanel.reset(); }
     if (samplerPanel) { removeChildComponent (samplerPanel.get()); samplerPanel.reset(); }
+    if (soundPanel) { removeChildComponent (soundPanel.get()); soundPanel.reset(); }
     if (eqPanel) { removeChildComponent (eqPanel.get()); eqPanel.reset(); }
     if (roll) { removeChildComponent (roll.get()); roll.reset(); }
     if (drumPanel) { removeChildComponent (drumPanel.get()); drumPanel.reset(); }
@@ -1675,6 +1698,8 @@ void StudioView::resized()
         padsPanel->setBounds (r.removeFromBottom (juce::jmin (420, r.getHeight() - 150)));
     else if (looperPanel)
         looperPanel->setBounds (r.removeFromBottom (juce::jmin (340, r.getHeight() - 160)));
+    else if (soundPanel)
+        soundPanel->setBounds (r.removeFromBottom (juce::jmin (getWidth() < 1500 ? 470 : 380, r.getHeight() - 140)));
     else if (samplerPanel)
         samplerPanel->setBounds (r.removeFromBottom (juce::jmin (330, r.getHeight() - 160)));
     else if (drumPanel)

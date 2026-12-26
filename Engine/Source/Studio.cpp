@@ -598,6 +598,81 @@ bool Studio::setTrackSound (int ti, const std::string& path)
     return b->loadPresetFile (path, &impl->undo());
 }
 
+namespace {
+    BlendaPlugin* editable (BlendaPlugin* b) { return b && ! b->isSampler() ? b : nullptr; }
+}
+bool Studio::canEditSound (int t) const { return editable (impl->blenda (impl->track (t))) != nullptr; }
+float Studio::soundParam (int t, const std::string& id) const
+{
+    auto* b = editable (impl->blenda (impl->track (t)));
+    return b ? b->param (id) : 0.f;
+}
+float Studio::soundParamPlaying (int t, const std::string& id) const
+{
+    auto* b = editable (impl->blenda (impl->track (t)));
+    return b ? b->playedParam (id) : 0.f;
+}
+bool Studio::setSoundParam (int t, const std::string& id, float v)
+{
+    auto* b = editable (impl->blenda (impl->track (t)));
+    return b && b->setParam (id, v, &impl->undo());
+}
+std::string Studio::soundLayerSource (int t, int l) const
+{
+    auto* b = editable (impl->blenda (impl->track (t)));
+    return b ? b->layerSource (l) : std::string();
+}
+bool Studio::setSoundLayerSource (int t, int l, const std::string& src)
+{
+    auto* b = editable (impl->blenda (impl->track (t)));
+    if (! b) return false;
+    beginEdit();
+    return b->setLayerSource (l, src, &impl->undo());
+}
+std::string Studio::soundMacroName (int t, int m) const
+{
+    auto* b = editable (impl->blenda (impl->track (t)));
+    return b ? b->macroName (m) : std::string();
+}
+bool Studio::soundMacroUsed (int t, int m) const
+{
+    auto* b = editable (impl->blenda (impl->track (t)));
+    return b && b->macroUsed (m);
+}
+std::pair<float, float> Studio::soundMorph (int t) const
+{
+    auto* b = editable (impl->blenda (impl->track (t)));
+    if (! b) return { 0.f, 0.f };
+    auto m = b->morph();
+    return { m.x, m.y };
+}
+bool Studio::setSoundMorph (int t, float x, float y)
+{
+    auto* b = editable (impl->blenda (impl->track (t)));
+    if (! b) return false;
+    b->setMorph (x, y, &impl->undo());
+    return true;
+}
+bool Studio::soundEdited (int t) const
+{
+    auto* b = editable (impl->blenda (impl->track (t)));
+    return b && b->edited();
+}
+bool Studio::resetSoundEdits (int t)
+{
+    auto* b = editable (impl->blenda (impl->track (t)));
+    if (! b) return false;
+    beginEdit();
+    return b->resetEdits (&impl->undo());
+}
+std::vector<std::string> Studio::sampleInstruments()
+{
+    std::vector<std::string> out;
+    auto& bank = BlendaLibrary::get().bank;
+    for (int i = 0; i < bank.numInstruments(); ++i) out.push_back (bank.instrument (i).name);
+    return out;
+}
+
 int Studio::addSamplerTrack (const std::string& name, const std::string& path, int mode)
 {
     if (! juce::File (path).existsAsFile()) return -1;

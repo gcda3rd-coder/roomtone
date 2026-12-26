@@ -2,6 +2,7 @@
 // renders it offline and checks the result is real audio of the right length and level. Exit code 0 = pass.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Studio.h"
+#include "BlendaPlugin.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
@@ -1220,6 +1221,64 @@ int main()
         const float snare = sr > 0 ? b.getMagnitude (0, (int) (0.5 * sr), (int) (0.4 * sr)) : 0.f;
         std::printf ("  Rock Kit: kick peak %.2f, snare peak %.2f\n", kick, snare);
         CHECK (kick > 0.05f && snare > 0.05f);
+
+        // editing the sound and the morph wheel: saved with the song, undoable, the centre = the sound itself
+        {
+            auto song = dir.getChildFile ("edit.roomtone");
+            roomtone::Studio st;
+            st.newProject (song.getFullPathName().toStdString());
+            st.setTempo (120);
+            const int t = st.addInstrumentTrack ("Keys", piano);
+            CHECK (st.canEditSound (t) && ! st.soundEdited (t));
+            CHECK (st.addMidiRegion (t, 0, 4, { { 60, 0, 1, 100 }, { 64, 0, 1, 100 }, { 67, 0, 1, 100 } }));
+            auto bright = [&] (roomtone::Studio& s) {   // share of the level above 2.5 kHz
+                auto out = dir.getChildFile ("edit.wav");
+                s.renderTo (out.getFullPathName().toStdString());
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+                juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+                r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+                double hi = 0, all = 0, lp = 0;
+                const double a = std::exp (-2 * juce::MathConstants<double>::pi * 2500 / r->sampleRate);
+                for (int i = 0; i < (int) (0.5 * r->sampleRate); ++i)
+                {
+                    const double x = b.getSample (0, i);
+                    lp = lp * a + x * (1 - a);
+                    hi += (x - lp) * (x - lp); all += x * x;
+                }
+                return all > 0 ? hi / all : 0.0;
+            };
+            const double plain = bright (st);
+            st.beginEdit();   // a dark filter, then undo it (one step)
+            CHECK (st.setSoundParam (t, "l1.f.type", 2) && st.setSoundParam (t, "l1.f.cutoff", 400));
+            const double dark = bright (st);
+            CHECK (st.undo() && st.soundParam (t, "l1.f.cutoff") > 1000 && std::abs (bright (st) - plain) < plain * 0.05);
+            CHECK (dark < plain * 0.6);
+            st.beginEdit();
+            CHECK (st.setSoundParam (t, "l1.a.rel", 2.5f) && std::abs (st.soundParam (t, "l1.a.rel") - 2.5f) < 1e-4f);
+            CHECK (st.soundEdited (t));
+            st.beginEdit();
+            CHECK (st.setSoundMorph (t, -1.f, 0.f));   // all the way to Warm
+            const double warm = bright (st);
+            st.beginEdit();
+            CHECK (st.setSoundMorph (t, 1.f, 0.f));    // all the way to Bright
+            const double brighter = bright (st);
+            std::printf ("  morph wheel: highs %.4f plain, %.4f warm, %.4f bright; Warm = \"%s\"\n", plain, warm, brighter,
+                         roomtone::BlendaPlugin::morphDirectionName (3));
+            CHECK (warm < plain * 0.7 && brighter > plain * 1.15);
+            CHECK (std::abs (st.soundParam (t, "l1.eq.high")) < 1e-4f);              // the edit value is untouched
+            CHECK (st.soundParamPlaying (t, "l1.eq.high") > 8.f);                     // the wheel plays on top
+            CHECK (st.undo() && st.soundMorph (t).first < -0.99f);                   // back to Warm
+            CHECK (st.redo() && st.soundMorph (t).first > 0.99f);
+            CHECK (st.save());
+            roomtone::Studio again;
+            CHECK (again.openProject (song.getFullPathName().toStdString()));
+            CHECK (std::abs (again.soundParam (0, "l1.a.rel") - 2.5f) < 1e-3f && again.soundMorph (0).first > 0.99f);
+            CHECK (again.soundParamPlaying (0, "l1.eq.high") > 8.f);
+            CHECK (again.resetSoundEdits (0) && ! again.soundEdited (0) && std::abs (again.soundParam (0, "l1.a.rel") - 2.5f) > 0.1f);
+            CHECK (again.soundMacroName (0, 0) == "Tone" && again.soundMacroUsed (0, 0));
+            CHECK (! again.sampleInstruments().empty());
+        }
     }
 
     // ---- the sampler: slices at the hits, chromatic playing, saved with the song
