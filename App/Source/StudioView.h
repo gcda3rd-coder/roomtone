@@ -169,6 +169,23 @@ private:
     juce::OwnedArray<MixerStrip> strips;
 };
 
+// a button that shows a drawn icon (and its words, if any)
+struct IconButton : juce::TextButton
+{
+    IconButton (Icon i, const juce::String& words = {}) : juce::TextButton (words), icon (i) {}
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    Icon icon;
+    juce::Colour iconColour { col::text };
+};
+
+// the transport display: bars.beats big, the clock under it
+struct TimeDisplay : juce::Component
+{
+    void paint (juce::Graphics&) override;
+    juce::String bars { "1.1" }, clock { "0:00.0" };
+    bool playing = false, recording = false;
+};
+
 class TopBar : public juce::Component
 {
 public:
@@ -178,13 +195,13 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord, onToggleKeys, onToggleLoops;
-    juce::TextButton mixerButton { "Mixer" }, keysButton { "Keys" }, loopsButton { "Loops" };
+    IconButton mixerButton { Icon::mixer, "Mixer" }, keysButton { Icon::keys, "Keys" }, loopsButton { Icon::loops, "Browse" };
 private:
     View& view;
-    juce::TextButton menu { juce::String::fromUTF8 ("\xe2\x98\xb0") }, undo { "Undo" }, redo { "Redo" },
-                     toStart { "|<" }, play { "Play" }, rec { "Rec" }, loop { "Loop" }, click { "Click" },
-                     snap { "Snap" }, add { "+ Track" };
-    juce::Label time, tempo;
+    IconButton menu { Icon::menu }, undo { Icon::undo }, redo { Icon::redo }, toStart { Icon::toStart }, play { Icon::play },
+               rec { Icon::record }, loop { Icon::loop }, click { Icon::metronome }, snap { Icon::snap, "Snap" }, add { Icon::plus, "Track" };
+    TimeDisplay time;
+    juce::Label tempo;
     juce::ComboBox key, sig;
 };
 

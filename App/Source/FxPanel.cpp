@@ -200,6 +200,13 @@ void EffectEditor::build()
             addAndMakeVisible (*c->label);
             addAndMakeVisible (*c->slider);
         }
+        if (c->combo && ! c->label)
+        {   // lists get their name above them too
+            c->label = std::make_unique<juce::Label> ("", p.label);
+            c->label->setFont (font (11.5f));
+            c->label->setColour (juce::Label::textColourId, col::dim);
+            addAndMakeVisible (*c->label);
+        }
         (p.perBand ? bandControls : globalControls).push_back (std::move (c));
     }
 }
@@ -241,7 +248,7 @@ void EffectEditor::resized()
         strip->setBounds (r.removeFromTop (juce::jmin (92, r.getHeight() / 3)).reduced (0, 2));
     r.removeFromTop (4);
     auto layout = [] (std::vector<std::unique_ptr<Control>>& list, juce::Rectangle<int> area) {
-        const int knobW = 84, rowH = area.getHeight();
+        const int knobW = 88, rowH = area.getHeight();
         int x = area.getX();
         for (auto& c : list)
         {
@@ -255,9 +262,14 @@ void EffectEditor::resized()
         int y = area.getY() + 4;
         for (auto& c : list)   // buttons and lists stacked after the knobs
         {
-            if (c->button) { c->button->setBounds (x, y, 120, 24); y += 28; }
-            if (c->combo) { c->combo->setBounds (x, y, 120, 24); y += 28; }
-            if (y + 24 > area.getBottom()) { y = area.getY() + 4; x += 126; }
+            if (c->button) { c->button->setBounds (x, y + 15, 150, 26); y += 46; }
+            if (c->combo)
+            {
+                if (c->label) c->label->setBounds (x, y - 2, 220, 16);
+                c->combo->setBounds (x, y + 15, 220, 26);
+                y += 48;
+            }
+            if (y + 40 > area.getBottom()) { y = area.getY() + 4; x += 232; }
         }
     };
     if (strip)
@@ -270,7 +282,7 @@ void EffectEditor::resized()
         layout (globalControls, r);
     }
     else
-        layout (globalControls, r.withHeight (juce::jmin (r.getHeight(), 130)));
+        layout (globalControls, r.withHeight (juce::jmin (r.getHeight(), 150)));
 }
 
 // ============================================================================ FxPanel

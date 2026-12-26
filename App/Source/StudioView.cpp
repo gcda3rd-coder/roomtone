@@ -37,7 +37,8 @@ double View::snapTime (double t) const
 
 void Ruler::paint (juce::Graphics& g)
 {
-    g.fillAll (col::panel);
+    g.setGradientFill (juce::ColourGradient (col::panel.brighter (0.03f), 0, 0, col::panel.darker (0.12f), 0, (float) getHeight(), false));
+    g.fillAll();
     auto& st = view.st;
     const double beat = st.beatsToSeconds (1);
     const int perBar = juce::jmax (1, st.timeSigNumerator());
@@ -58,8 +59,8 @@ void Ruler::paint (juce::Graphics& g)
         if (x > w) break;
         if (b % barStep == 0)
         {
-            g.setColour (col::text.withAlpha (0.8f));
-            g.setFont (font (12));
+            g.setColour (col::text.withAlpha (0.75f));
+            g.setFont (font (11.5f, true));
             g.drawText (juce::String (b + 1), (int) x + 4, (int) (h * 0.45f), 40, (int) (h * 0.5f), juce::Justification::centredLeft);
             g.setColour (col::dim);
             g.drawLine (x, h * 0.45f, x, h);
@@ -188,10 +189,14 @@ void TrackHeader::update()
 void TrackHeader::paint (juce::Graphics& g)
 {
     const bool sel = view.selectedTrack == track;
-    g.setColour (sel ? col::panel2 : col::panel);
-    g.fillRect (getLocalBounds());
+    auto card = getLocalBounds().toFloat().reduced (4, 3);
+    g.fillAll (col::panel.darker (0.15f));
+    g.setGradientFill (juce::ColourGradient (sel ? col::panel3 : col::panel2, 0, card.getY(), sel ? col::panel2 : col::panel, 0, card.getBottom(), false));
+    g.fillRoundedRectangle (card, 7);
+    g.setColour (sel ? juce::Colour (info.colour).withAlpha (0.55f) : juce::Colours::white.withAlpha (0.04f));
+    g.drawRoundedRectangle (card.reduced (0.5f), 7, 1.0f);
     g.setColour (juce::Colour (info.colour));
-    g.fillRoundedRectangle (6, 8, 5, (float) getHeight() - 16, 2.5f);
+    g.fillRoundedRectangle (card.getX() + 3, card.getY() + 6, 4, card.getHeight() - 12, 2);
     if (dropHover)
     {
         g.setColour (col::accent.withAlpha (0.25f));
@@ -200,11 +205,9 @@ void TrackHeader::paint (juce::Graphics& g)
         g.drawRect (getLocalBounds(), 2);
     }
     g.setColour (col::dim);
-    g.setFont (font (11));
+    g.setFont (font (10.5f, true));
     if (! info.instrument)
         g.drawText ("AUDIO", 18, getHeight() - 22, 90, 16, juce::Justification::centredLeft);
-    g.setColour (col::line);
-    g.drawLine (0, (float) getHeight() - 0.5f, (float) getWidth(), (float) getHeight() - 0.5f);
 }
 
 void TrackHeader::resized()
@@ -315,14 +318,19 @@ void Lane::paint (juce::Graphics& g)
         if (x > w || x + rw < 0) return;
         auto box = juce::Rectangle<float> (x, 4, juce::jmax (3.0f, rw), h - 8);
         const bool sel = r.id == view.selected;
-        g.setColour (tc.withAlpha (0.28f * alpha));
-        g.fillRoundedRectangle (box, 5);
-        g.setColour (tc.withAlpha (alpha));
-        g.fillRoundedRectangle (box.withHeight (16), 5);
+        g.setGradientFill (juce::ColourGradient (tc.withAlpha (0.34f * alpha), 0, box.getY(), tc.withAlpha (0.16f * alpha), 0, box.getBottom(), false));
+        g.fillRoundedRectangle (box, 6);
+        g.setGradientFill (juce::ColourGradient (tc.brighter (0.12f).withAlpha (alpha), 0, box.getY(), tc.withAlpha (alpha), 0, box.getY() + 16, false));
+        g.fillRoundedRectangle (box.withHeight (16), 6);
         g.fillRect (box.withHeight (8).withY (box.getY() + 8));
-        g.setColour (sel ? juce::Colours::white : tc.brighter (0.3f).withAlpha (alpha));
-        g.drawRoundedRectangle (box, 5, sel ? 2.0f : 1.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.8f * alpha));
+        if (sel)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.18f));
+            g.drawRoundedRectangle (box.expanded (1.5f), 7, 3.0f);
+        }
+        g.setColour (sel ? juce::Colours::white : tc.brighter (0.35f).withAlpha (0.8f * alpha));
+        g.drawRoundedRectangle (box, 6, sel ? 1.6f : 1.0f);
+        g.setColour ((tc.getPerceivedBrightness() > 0.55f ? juce::Colours::black : juce::Colours::white).withAlpha (0.85f * alpha));
         g.setFont (font (11.5f, true));
         juce::String label (r.name);
         if (std::abs (r.transpose) > 0.001f) label << "  " << (r.transpose > 0 ? "+" : "") << juce::String (r.transpose, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") << " st";
@@ -345,7 +353,7 @@ void Lane::paint (juce::Graphics& g)
             const int pps = 200;
             auto& pk = view.st.peaks (r.file, pps);
             const float mid = body.getCentreY(), half = body.getHeight() * 0.5f;
-            g.setColour (tc.brighter (0.5f).withAlpha (alpha));
+            g.setColour (tc.brighter (0.55f).withAlpha (0.95f * alpha));
             const int x0 = juce::jmax ((int) body.getX(), 0), x1 = juce::jmin ((int) body.getRight(), (int) w);
             const double offsetHere = r.offset + (start - r.start) * 0.0;   // same source offset while dragging
             for (int px = x0; px < x1; ++px)
@@ -375,8 +383,8 @@ void Lane::paint (juce::Graphics& g)
                     const double ns = view.st.beatsToSeconds (startBeat + n.startBeat) - r.start + start;
                     const double ne = view.st.beatsToSeconds (startBeat + n.startBeat + n.lengthBeats) - r.start + start;
                     const float ny = body.getBottom() - (n.pitch - lo + 1) * body.getHeight() / rows;
-                    g.fillRect (juce::Rectangle<float> (view.timeToX (ns), ny, juce::jmax (2.0f, (float) ((ne - ns) * view.pps) - 1),
-                                                        juce::jmax (2.0f, body.getHeight() / rows - 1)));
+                    g.fillRoundedRectangle (juce::Rectangle<float> (view.timeToX (ns), ny, juce::jmax (2.0f, (float) ((ne - ns) * view.pps) - 1),
+                                                                    juce::jmax (2.0f, body.getHeight() / rows - 1)), 1.5f);
                 }
             }
         }
@@ -829,8 +837,11 @@ void MixerStrip::update()
 
 void MixerStrip::paint (juce::Graphics& g)
 {
-    g.setColour (track < 0 ? col::panel2.brighter (0.04f) : col::panel2);
-    g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (3), 6);
+    auto card = getLocalBounds().toFloat().reduced (3);
+    g.setGradientFill (juce::ColourGradient (track < 0 ? col::panel3 : col::panel2.brighter (0.03f), 0, card.getY(), col::panel.darker (0.05f), 0, card.getBottom(), false));
+    g.fillRoundedRectangle (card, 8);
+    g.setColour (juce::Colours::white.withAlpha (0.05f));
+    g.drawRoundedRectangle (card.reduced (0.5f), 8, 1);
     auto m = meterArea.toFloat();
     g.setColour (col::bg);
     g.fillRoundedRectangle (m, 2);
@@ -842,6 +853,11 @@ void MixerStrip::paint (juce::Graphics& g)
     };
     bar (level.leftDb, m.withWidth (m.getWidth() / 2 - 1));
     bar (level.rightDb, m.withTrimmedLeft (m.getWidth() / 2 + 1));
+    g.setColour (col::bg.withAlpha (0.55f));   // LED segments
+    for (float y = m.getY() + 3; y < m.getBottom(); y += 3) g.drawHorizontalLine ((int) y, m.getX(), m.getRight());
+    g.setColour (col::dim.withAlpha (0.7f));   // 0 dB mark
+    const float zero = m.getBottom() - m.getHeight() * (60.0f / 66.0f);
+    g.drawHorizontalLine ((int) zero, m.getX() - 3, m.getRight());
 }
 
 void MixerStrip::resized()
@@ -932,10 +948,11 @@ TopBar::TopBar (View& v) : view (v)
     click.setTooltip ("Metronome");
     snap.setTooltip ("Snap regions to the beat grid");
 
-    time.setFont (font (22, true));
-    time.setJustificationType (juce::Justification::centred);
-    time.setColour (juce::Label::backgroundColourId, col::bg);
     addAndMakeVisible (time);
+    rec.iconColour = col::record;
+    menu.setTooltip ("Menu: songs, export, sharing, mixing tools, audio settings");
+    toStart.setTooltip ("Back to the start");
+    add.setTooltip ("Add a track: voice/audio, instrument, drums, pads, sampler");
     tempo.setEditable (false, true);
     tempo.setFont (font (15, true));
     tempo.setJustificationType (juce::Justification::centred);
@@ -993,20 +1010,71 @@ void TopBar::tick()
     const int bar = (int) std::floor (beats / (per * beatUnit)) + 1;
     const int beat = (int) std::floor (std::fmod (beats / beatUnit, per)) + 1;
     const int mins = (int) (t / 60), secs = (int) std::fmod (t, 60.0), tenths = (int) (std::fmod (t, 1.0) * 10);
-    time.setText (juce::String (bar) + "." + juce::String (beat) + "   " + juce::String (mins) + ":"
-                  + juce::String (secs).paddedLeft ('0', 2) + "." + juce::String (tenths), juce::dontSendNotification);
-    play.setButtonText (view.st.isPlaying() ? "Stop" : "Play");
+    time.bars = juce::String (bar) + "." + juce::String (beat);
+    time.clock = juce::String (mins) + ":" + juce::String (secs).paddedLeft ('0', 2) + "." + juce::String (tenths);
+    time.playing = view.st.isPlaying();
+    time.recording = view.st.isRecording();
+    time.repaint();
+    play.icon = view.st.isPlaying() ? Icon::stop : Icon::play;
     play.setToggleState (view.st.isPlaying(), juce::dontSendNotification);
     rec.setToggleState (view.st.isRecording(), juce::dontSendNotification);
 }
 
+void IconButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    auto& laf = getLookAndFeel();
+    laf.drawButtonBackground (g, *this, findColour (getToggleState() ? buttonOnColourId : buttonColourId), over, down);
+    auto r = getLocalBounds().toFloat().reduced (6, 5);
+    const auto c = (getToggleState() && icon != Icon::record ? juce::Colours::white : iconColour).withMultipliedAlpha (isEnabled() ? 1.0f : 0.35f);
+    if (getButtonText().isEmpty())
+    {
+        drawIcon (g, icon, r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 18.0f), juce::jmin (r.getHeight(), 18.0f)), c);
+        return;
+    }
+    auto f = font (13.5f, true);
+    const float tw = juce::GlyphArrangement::getStringWidth (f, getButtonText());
+    const float total = 16 + 6 + tw, x0 = r.getCentreX() - total / 2;
+    drawIcon (g, icon, { x0, r.getCentreY() - 8, 16, 16 }, c);
+    g.setFont (f);
+    g.setColour ((getToggleState() ? juce::Colours::white : col::text).withMultipliedAlpha (isEnabled() ? 1.0f : 0.45f));
+    g.drawText (getButtonText(), juce::Rectangle<float> (x0 + 22, r.getY(), tw + 4, r.getHeight()), juce::Justification::centredLeft);
+}
+
+void TimeDisplay::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (col::bg);
+    g.fillRoundedRectangle (r, 8);
+    g.setColour (recording ? col::record.withAlpha (0.7f) : playing ? col::play.withAlpha (0.55f) : juce::Colours::white.withAlpha (0.06f));
+    g.drawRoundedRectangle (r.reduced (0.5f), 8, 1.2f);
+    auto t = r.reduced (12, 4);
+    g.setColour (col::text);
+    g.setFont (font (21, true));
+    g.drawText (bars, t.removeFromLeft (t.getWidth() * 0.46f), juce::Justification::centredLeft);
+    g.setColour (col::dim);
+    g.setFont (font (15));
+    g.drawText (clock, t, juce::Justification::centredRight);
+}
+
 void TopBar::paint (juce::Graphics& g)
 {
-    g.fillAll (col::panel);
-    g.setColour (col::accent);
+    g.setGradientFill (juce::ColourGradient (col::panel.brighter (0.04f), 0, 0, col::panel.darker (0.1f), 0, (float) getHeight(), false));
+    g.fillAll();
+    // the mark: a rounded tile with a sound wave, then the name
+    auto mark = juce::Rectangle<float> (52, (float) getHeight() / 2 - 12, 24, 24);
+    g.setGradientFill (juce::ColourGradient (col::accent.brighter (0.2f), mark.getX(), mark.getY(), col::accent2, mark.getRight(), mark.getBottom(), false));
+    g.fillRoundedRectangle (mark, 6);
+    g.setColour (juce::Colours::white);
+    const float hs[] = { 0.3f, 0.6f, 0.9f, 0.55f, 0.35f };
+    for (int i = 0; i < 5; ++i)
+    {
+        const float h = 14 * hs[i];
+        g.fillRoundedRectangle (mark.getX() + 4.5f + i * 3.4f, mark.getCentreY() - h / 2, 2, h, 1);
+    }
+    g.setColour (col::text);
     g.setFont (font (17, true));
-    g.drawText ("Roomtone", 52, 0, 100, getHeight(), juce::Justification::centredLeft);
-    g.setColour (col::line);
+    g.drawText ("Roomtone", 84, 0, 100, getHeight(), juce::Justification::centredLeft);
+    g.setColour (juce::Colours::black.withAlpha (0.5f));
     g.drawLine (0, (float) getHeight() - 0.5f, (float) getWidth(), (float) getHeight() - 0.5f);
 }
 
@@ -1014,23 +1082,23 @@ void TopBar::resized()
 {
     auto r = getLocalBounds().reduced (8, 9);
     menu.setBounds (r.removeFromLeft (36));
-    r.removeFromLeft (108);   // name
-    undo.setBounds (r.removeFromLeft (56)); r.removeFromLeft (4);
-    redo.setBounds (r.removeFromLeft (56)); r.removeFromLeft (12);
-    toStart.setBounds (r.removeFromLeft (34)); r.removeFromLeft (4);
-    play.setBounds (r.removeFromLeft (64)); r.removeFromLeft (4);
-    rec.setBounds (r.removeFromLeft (54)); r.removeFromLeft (4);
-    loop.setBounds (r.removeFromLeft (54)); r.removeFromLeft (4);
-    click.setBounds (r.removeFromLeft (54)); r.removeFromLeft (10);
-    time.setBounds (r.removeFromLeft (158)); r.removeFromLeft (10);
+    r.removeFromLeft (144);   // the mark and name
+    undo.setBounds (r.removeFromLeft (36)); r.removeFromLeft (4);
+    redo.setBounds (r.removeFromLeft (36)); r.removeFromLeft (16);
+    toStart.setBounds (r.removeFromLeft (38)); r.removeFromLeft (4);
+    play.setBounds (r.removeFromLeft (46)); r.removeFromLeft (4);
+    rec.setBounds (r.removeFromLeft (46)); r.removeFromLeft (4);
+    loop.setBounds (r.removeFromLeft (38)); r.removeFromLeft (4);
+    click.setBounds (r.removeFromLeft (38)); r.removeFromLeft (12);
+    time.setBounds (r.removeFromLeft (176)); r.removeFromLeft (12);
     tempo.setBounds (r.removeFromLeft (86)); r.removeFromLeft (6);
     key.setBounds (r.removeFromLeft (104)); r.removeFromLeft (6);
     sig.setBounds (r.removeFromLeft (68));
-    mixerButton.setBounds (r.removeFromRight (70)); r.removeFromRight (6);
-    keysButton.setBounds (r.removeFromRight (58)); r.removeFromRight (6);
-    loopsButton.setBounds (r.removeFromRight (62)); r.removeFromRight (6);
-    add.setBounds (r.removeFromRight (84)); r.removeFromRight (6);
-    snap.setBounds (r.removeFromRight (58));
+    mixerButton.setBounds (r.removeFromRight (80)); r.removeFromRight (6);
+    keysButton.setBounds (r.removeFromRight (70)); r.removeFromRight (6);
+    loopsButton.setBounds (r.removeFromRight (84)); r.removeFromRight (6);
+    add.setBounds (r.removeFromRight (80)); r.removeFromRight (6);
+    snap.setBounds (r.removeFromRight (70));
 }
 
 // ============================================================================ StudioView
