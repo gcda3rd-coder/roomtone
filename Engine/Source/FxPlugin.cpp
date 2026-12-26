@@ -1,4 +1,5 @@
 #include "FxPlugin.h"
+#include "HostedPlugin.h"
 #include "roomtone/fx/Eq6.h"
 #include "roomtone/fx/Gate6.h"
 #include "roomtone/fx/Limiter6.h"
@@ -6,6 +7,8 @@
 #include "roomtone/fx/Shape6.h"
 #include "lyricore/modules/PitchModule.h"
 #include "lyricore/modules/IntelligentModules.h"
+#include "lyricore/engine/Engine.h"
+#include "lyricore/presets/Presets.h"
 #include "lyricore/params/ParamDefs.h"
 #include <cmath>
 #include <map>
@@ -113,6 +116,19 @@ const std::vector<FxKind>& fxKinds()
             P ("strength", "Strength", 0, 100, 100, " %"), P ("transpose", "Transpose", -12, 12, 0, " st"),
             P ("formant", "Formant", -12, 12, 0, " st"),
             C ("voice", "Voice range", { "Low (50-500 Hz)", "Mid (70-1000 Hz)", "High (150-1600 Hz)" }, 1) } });
+        {   // Lyricore's whole vocal chain, with its factory presets
+            std::vector<std::string> names;
+            for (int i = 0; i < lyricore::presets::count(); ++i)
+                names.push_back (std::string (lyricore::presets::get (i).category) + " - " + lyricore::presets::get (i).name);
+            int clean = lyricore::presets::find ("Clean Start");
+            k.push_back ({ "lyricore", "Lyricore vocal chain", "Vocal", false, {
+                C ("preset", "Vocal preset", names, clean < 0 ? 0 : clean),
+                P ("amount", "Amount", 0, 100, 100, " %"), P ("mix", "Dry / wet", 0, 100, 100, " %"),
+                P ("input", "Input", -24, 24, 0, " dB"), P ("output", "Output", -24, 24, 0, " dB"),
+                P ("morphAngle", "Morph angle", 0, 360, 0, " deg"), P ("morphDepth", "Morph depth", 0, 100, 0, " %"),
+                T ("songKey", "Tune to the song's key", 1), T ("autoInput", "Auto input level", 0) } });
+        }
+        k.push_back ({ "lyricoreFull", "Lyricore (full suite)", "Vocal", false, {} });
         k.push_back ({ "voiceclean", "Voice cleaner", "Vocal", false, {
             P ("noise", "Noise reduction", 0, 100, 40, " %"), P ("sense", "Noise sensitivity", 0, 100, 50, " %"),
             P ("smooth", "Smoothness", 0, 100, 50, " %"),
@@ -207,6 +223,7 @@ struct FxPlugin::Processor
     virtual double meter (int) const { return 0; }
     virtual int latency() const { return 0; }
     virtual double tail() const { return 0; }
+    virtual juce::AudioProcessor* hosted() { return nullptr; }   // a whole hosted edition (its own screen)
 };
 
 namespace {
@@ -828,6 +845,132 @@ struct SpaceP : FxPlugin::Processor
     double meter (int) const override { return deepest; }
 };
 
+// Lyricore's full vocal chain (EQs, de-esser, compressors, saturation, pitch, cleanup, delay, reverb, morph wheel),
+// set by one of its presets. Its delay changes with the preset, so it's padded to the most any preset needs:
+// the delay Roomtone compensates stays the same.
+struct LyricoreP : FxPlugin::Processor
+{
+    lyricore::engine::Engine eng;
+    double sr = 48000;
+    int applied = -1, maxLatency = 0;
+    std::vector<float> pad[2];
+    int padW = 0, padLen = 1;
+    void prepare (double rate) override
+    {
+        sr = rate;
+        eng.prepare (sr, 4096);
+        // the most any preset delays the sound
+        std::vector<float> l (256, 0.0f), r (256, 0.0f);
+        float* io[2] = { l.data(), r.data() };
+        maxLatency = 0;
+        for (int i = 0; i < lyricore::presets::count(); ++i)
+        {
+            lyricore::presets::apply (eng.params(), i);
+            eng.params().set (lyricore::params::Mode, 1);
+            eng.process (io, 2, 256);
+            eng.process (io, 2, 256);
+            maxLatency = juce::jmax (maxLatency, eng.latencySamples());
+        }
+        maxLatency += 64;
+        eng.reset();
+        applied = -1;
+        padLen = maxLatency + 4096 + 8;
+        for (auto& b : pad) b.assign ((size_t) padLen, 0.0f);
+        padW = 0;
+    }
+    void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double bpm) override
+    {
+        using namespace lyricore::params;
+        auto& ps = eng.params();
+        const int pr = juce::jlimit (0, lyricore::presets::count() - 1, (int) v ("preset"));
+        if (pr != applied) { lyricore::presets::apply (ps, pr); applied = pr; }
+        ps.set (Mode, 1);   // full quality
+        ps.set (Amount, (float) v ("amount"));
+        ps.set (Mix, (float) v ("mix"));
+        ps.set (InputGain, (float) v ("input"));
+        ps.set (OutputGain, (float) v ("output"));
+        ps.set (AutoInput, v ("autoInput") > 0.5 ? 1.0f : 0.0f);
+        const double depth = v ("morphDepth");
+        if (depth > 0.01)
+        {
+            ps.set (MorphEnable, 1);
+            ps.set (MorphAngle, (float) v ("morphAngle"));
+            ps.set (MorphDepth, (float) depth);
+        }
+        if (v ("songKey") > 0.5)
+        {
+            ps.set (PitchKey, (float) gSongKey.load());
+            ps.set (PitchScale, gSongMinor.load() ? 2.0f : 1.0f);
+        }
+        eng.setTempo (bpm);
+    }
+    void process (float* L, float* R, int n) override
+    {
+        float mono[4096];
+        for (int i = 0; i < n; i += 4096)
+        {
+            const int m = juce::jmin (4096, n - i);
+            if (L == R) std::copy (L + i, L + i + m, mono);
+            float* io[2] = { L + i, L == R ? mono : R + i };
+            eng.process (io, 2, m);
+            // pad the delay up to the fixed one
+            const int extra = juce::jlimit (0, padLen - 4097, maxLatency - eng.latencySamples());
+            for (int k = 0; k < m; ++k)
+            {
+                pad[0][(size_t) padW] = io[0][k];
+                pad[1][(size_t) padW] = io[1][k];
+                const int rd = (padW - extra + padLen) % padLen;
+                io[0][k] = pad[0][(size_t) rd];
+                io[1][k] = pad[1][(size_t) rd];
+                padW = (padW + 1) % padLen;
+            }
+        }
+    }
+    int latency() const override { return maxLatency; }
+    double tail() const override { return 6.0; }
+    double meter (int) const override { return eng.pitchCorrectionCents(); }
+};
+
+// Lyricore's whole desktop edition on the track: its own screen (every module, presets, the Morph Wheel)
+struct HostedP : FxPlugin::Processor
+{
+    std::unique_ptr<juce::AudioProcessor> p;
+    HostedPlayHead head;
+    juce::MidiBuffer midi;
+    double sr = 48000;
+    int block = 4096;
+    bool ready = false;
+    std::vector<float> mono;
+    HostedP() : p (makeFullLyricore()) { p->setPlayHead (&head); }
+    void prepare (double rate) override
+    {
+        sr = rate;
+        if (ready) p->releaseResources();
+        p->setPlayConfigDetails (2, 2, sr, block);
+        p->prepareToPlay (sr, block);
+        mono.assign ((size_t) block, 0.0f);
+        ready = true;
+    }
+    void update (const std::function<double (const char*)>&, const std::function<double (int, const char*)>&, double bpm) override { head.bpm = bpm; }
+    void process (float* L, float* R, int n) override
+    {
+        if (! ready) return;
+        for (int i = 0; i < n; i += block)
+        {
+            const int m = juce::jmin (block, n - i);
+            float* chans[2] = { L + i, R != L ? R + i : nullptr };
+            if (! chans[1]) { std::copy (L + i, L + i + m, mono.begin()); chans[1] = mono.data(); }
+            juce::AudioBuffer<float> view (chans, 2, m);
+            midi.clear();
+            p->processBlock (view, midi);
+            if (R == L) for (int k = 0; k < m; ++k) L[i + k] = 0.5f * (L[i + k] + chans[1][k]);
+        }
+    }
+    int latency() const override { return p->getLatencySamples(); }
+    double tail() const override { return p->getTailLengthSeconds(); }
+    juce::AudioProcessor* hosted() override { return p.get(); }
+};
+
 static void lyricoreDefaults (lyricore::engine::ParamCache& c, double sr)
 {
     for (int i = 0; i < lyricore::params::kNumParams; ++i) c.v[i] = lyricore::params::kParams[i].defaultValue;
@@ -976,6 +1119,8 @@ struct AutoPitchP : FxPlugin::Processor
 std::unique_ptr<FxPlugin::Processor> makeProcessor (const std::string& id)
 {
     if (id == "autopitch") return std::make_unique<AutoPitchP>();
+    if (id == "lyricore") return std::make_unique<LyricoreP>();
+    if (id == "lyricoreFull") return std::make_unique<HostedP>();
     if (id == "micmod") return std::make_unique<MicModP>();
     if (id == "space") return std::make_unique<SpaceP>();
     if (id == "master") return std::make_unique<MasterP>();
@@ -1012,6 +1157,12 @@ FxPlugin::FxPlugin (te::PluginCreationInfo info) : Plugin (info)
     auto& lay = layoutOf (*kindPtr);
     values = std::vector<std::atomic<double>> (lay.ids.size());
     proc = makeProcessor (kindPtr->id);
+    if (auto* h = proc->hosted())
+    {
+        juce::MemoryBlock mb;
+        if (mb.fromBase64Encoding (state["hostedState"].toString()) && mb.getSize() > 0)
+            h->setStateInformation (mb.getData(), (int) mb.getSize());
+    }
     readState();
     state.addListener (&watch);
 }
@@ -1055,7 +1206,8 @@ double FxPlugin::meterDb (int band) const { return proc ? proc->meter (band) : 0
 void FxPlugin::initialise (const te::PluginInitialisationInfo& info)
 {
     sr = info.sampleRate;
-    proc = makeProcessor (kindPtr->id);
+    if (! (proc && proc->hosted()))   // a hosted edition keeps its sound (and its open screen) across restarts
+        proc = makeProcessor (kindPtr->id);
     proc->prepare (sr);
     ++gVersion;
 }
@@ -1064,6 +1216,19 @@ void FxPlugin::reset()
 {
     if (proc) proc->prepare (sr);
     ++gVersion;
+}
+
+juce::AudioProcessor* FxPlugin::hostedProcessor() { return proc ? proc->hosted() : nullptr; }
+
+void FxPlugin::flushPluginStateToValueTree()
+{
+    Plugin::flushPluginStateToValueTree();
+    if (auto* h = hostedProcessor())
+    {
+        juce::MemoryBlock mb;
+        h->getStateInformation (mb);
+        state.setProperty ("hostedState", mb.toBase64Encoding(), nullptr);
+    }
 }
 
 void FxPlugin::getChannelNames (juce::StringArray* ins, juce::StringArray* outs)

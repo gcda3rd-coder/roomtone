@@ -12,6 +12,8 @@
 
 namespace juce { class AudioDeviceManager; }
 
+namespace juce { class AudioProcessor; }
+
 namespace roomtone {
 
 struct Note { int pitch; double startBeat; double lengthBeats; int velocity = 100; };
@@ -99,6 +101,12 @@ public:
     static std::vector<LoopEntry> loops();
     bool addLoop (int track, const LoopEntry&, double startSeconds);   // one region; drag its end to repeat it
     bool setTrackSound (int track, const std::string& soundPath);   // one undo step
+    // Blenda's full synth (its own screen) as an instrument track; and an instrument's sound opened in it
+    int addFullBlendaTrack (const std::string& name);
+    bool isFullBlendaTrack (int track) const;
+    bool openInFullBlenda (int track);   // the same sound, now with all of Blenda's controls (one undo step)
+    // a hosted edition, to show its own screen: fx < 0 = the track's full Blenda; else a "Lyricore (full suite)" effect
+    juce::AudioProcessor* hostedEdition (int track, int fx);
     std::string trackSound (int track) const;                        // the sound's name ("" = not a Blenda track)
     // the sampler: an instrument track that plays one audio file across the keys, or chopped into slices on the
     // keys from C2 (36) up. mode 0 = across the keys, 1 = slices at the hits, 2 = 16 equal slices

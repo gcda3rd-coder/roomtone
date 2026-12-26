@@ -27,6 +27,7 @@ struct View
     std::function<void (const LoopEntry&, int track, double at)> dropLoop;
     std::function<void (int track)> openSampler;
     std::function<void (int track)> openPads;
+    std::function<void (int track, int fx)> openEdition;   // fx < 0: the track's full Blenda
     std::function<void (const std::string& file, const std::string& name)> makeSampler;
 
     double xToTime (float x) const { return viewStart + x / pps; }
@@ -274,6 +275,12 @@ private:
     void closePanels();
     int lastTrackCount = -1;
     std::unique_ptr<juce::FileChooser> chooser;
+    // Blenda's and Lyricore's own screens, in their own windows
+    struct EditionWindow;
+    juce::OwnedArray<EditionWindow> editions;
+    void showEdition (int track, int fx, const juce::String& title);
+    void checkEditions();
+    int editionTicks = 0;
     juce::Label status;
 };
 

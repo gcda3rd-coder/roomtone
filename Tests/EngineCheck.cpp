@@ -1,5 +1,6 @@
 // Headless check of the studio engine: builds a short song (drums-free synth track + an audio track), mixes it,
 // renders it offline and checks the result is real audio of the right length and level. Exit code 0 = pass.
+#include <juce_audio_processors/juce_audio_processors.h>
 #include "Studio.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -812,6 +813,96 @@ int main()
         juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
         r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
         CHECK (b.getRMSLevel (0, 0, juce::jmin (b.getNumSamples(), (int) r->sampleRate)) > 0.01f);   // the vocal plays from the pack
+    }
+
+    // ---- Lyricore's whole vocal chain: presets play, in time with the other tracks
+    {
+        auto clickFile = dir.getChildFile ("clicks.wav");
+        {
+            const double sr = 48000;
+            juce::AudioBuffer<float> b (1, (int) (3 * sr));
+            b.clear();
+            for (double at : { 0.5, 1.5 })
+                for (int i = 0; i < 2400; ++i)
+                    b.setSample (0, (int) (at * sr) + i, (float) (0.5 * std::sin (2 * juce::MathConstants<double>::pi * 220 * i / sr) * std::exp (-i / 600.0)));
+            clickFile.deleteFile();
+            juce::WavAudioFormat wavf;
+            std::unique_ptr<juce::AudioFormatWriter> w (wavf.createWriterFor (new juce::FileOutputStream (clickFile), sr, 1, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        auto onsetOf = [&] (int preset) -> double {
+            roomtone::Studio st;
+            st.newProject (dir.getChildFile ("lyr.roomtone").getFullPathName().toStdString());
+            int t = st.addAudioTrack ("Vocal");
+            st.addAudioRegion (t, clickFile.getFullPathName().toStdString(), 0);
+            if (preset >= 0) { int e = st.addTrackEffect (t, "lyricore"); st.setEffectParam (t, e, "preset", preset); }
+            auto out = dir.getChildFile ("lyr.wav");
+            st.renderTo (out.getFullPathName().toStdString());
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            const float pk = b.getMagnitude (0, (int) (1.3 * r->sampleRate), (int) (0.6 * r->sampleRate));
+            for (int i = (int) (1.3 * r->sampleRate); i < b.getNumSamples(); ++i)
+                if (std::abs (b.getSample (0, i)) > pk * 0.3f) return i / r->sampleRate;
+            return -1;
+        };
+        const double dry = onsetOf (-1);
+        double worst = 0;
+        for (const char* name : { "Modern Rap Lead", "Silky R&B", "Hard Tune Trap", "Podcast Clean" })
+        {
+            const int idx = [&] { auto& ks = roomtone::fxKind ("lyricore")->params[0].choices;
+                                  for (int i = 0; i < (int) ks.size(); ++i) if (juce::String (ks[(size_t) i]).endsWith (name)) return i; return -1; }();
+            CHECK (idx >= 0);
+            const double on = onsetOf (idx);
+            CHECK (on > 0);
+            worst = juce::jmax (worst, std::abs (on - dry));
+        }
+        std::printf ("  Lyricore chain: 4 presets play; furthest from the dry timing %.2f ms\n", worst * 1000);
+        CHECK (worst < 0.003);
+    }
+
+    // ---- Blenda's and Lyricore's full editions on tracks
+    {
+        auto file = dir.getChildFile ("full.roomtone");
+        juce::String program;
+        {
+            roomtone::Studio st;
+            st.newProject (file.getFullPathName().toStdString());
+            st.setTempo (120);
+            const int t = st.addFullBlendaTrack ("Blenda");
+            CHECK (t >= 0 && st.isFullBlendaTrack (t) && st.trackInfo (t).instrument);
+            auto* proc = st.hostedEdition (t, -1);
+            CHECK (proc != nullptr && proc->getNumPrograms() >= 400);
+            if (proc)
+            {
+                for (int k = 0; k < proc->getNumPrograms(); ++k)
+                    if (proc->getProgramName (k).containsIgnoreCase ("lead")) { proc->setCurrentProgram (k); program = proc->getProgramName (k); break; }
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            }
+            st.addMidiRegion (t, 0, 4, { { 69, 0, 2, 100 } });
+            const int v = st.addAudioTrack ("Vocal");
+            st.addAudioRegion (v, dir.getChildFile ("melody.wav").getFullPathName().toStdString(), 0);
+            const int e = st.addTrackEffect (v, "lyricoreFull");
+            CHECK (e == 0 && st.hostedEdition (v, e) != nullptr);
+            auto out = dir.getChildFile ("full.wav");
+            CHECK (st.renderTo (out.getFullPathName().toStdString()));
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            bool finite = true;
+            for (int i = 0; i < b.getNumSamples(); ++i) finite &= std::isfinite (b.getSample (0, i));
+            const float level = b.getRMSLevel (0, (int) (0.2 * r->sampleRate), (int) (0.6 * r->sampleRate));
+            std::printf ("  full Blenda (%s) + full Lyricore: mix level %.3f\n", program.toRawUTF8(), level);
+            CHECK (finite && level > 0.01f);
+            CHECK (st.save());
+        }
+        roomtone::Studio again;
+        CHECK (again.openProject (file.getFullPathName().toStdString()));
+        auto* p2 = again.hostedEdition (0, -1);
+        CHECK (p2 && p2->getProgramName (p2->getCurrentProgram()) == program);
+        CHECK (again.hostedEdition (1, 0) != nullptr);
     }
 
     // ---- Blenda instruments: sounds list, a synth sound and a sampled piano play in tune, saved with the song

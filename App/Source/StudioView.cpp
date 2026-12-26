@@ -141,6 +141,7 @@ TrackHeader::TrackHeader (View& v, int t) : track (t), view (v)
     sound.setTooltip ("This instrument's sound: click to choose another");
     sound.onClick = [this] {
         if (view.st.isPadTrack (track)) { if (view.openPads) view.openPads (track); return; }
+        if (view.st.isFullBlendaTrack (track)) { if (view.openEdition) view.openEdition (track, -1); return; }
         if (view.st.samplerInfo (track).mode >= 0) { if (view.openSampler) view.openSampler (track); return; }
         if (view.chooseSound)
             view.chooseSound ([this] (std::string path) {
@@ -182,7 +183,8 @@ void TrackHeader::update()
     if (! pan.isMouseButtonDown()) pan.setValue (info.pan, juce::dontSendNotification);
     const auto snd = view.st.trackSound (track);
     sound.setVisible (info.instrument);
-    sound.setButtonText (view.st.isPadTrack (track) ? juce::String ("Open the pads") : snd.empty() ? juce::String ("Choose sound") : juce::String (snd));
+    sound.setButtonText (view.st.isPadTrack (track) ? juce::String ("Open the pads") :
+                         view.st.isFullBlendaTrack (track) ? juce::String ("Blenda: ") + juce::String (snd) : snd.empty() ? juce::String ("Choose sound") : juce::String (snd));
     repaint();
 }
 
@@ -241,6 +243,8 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
         juce::PopupMenu m;
         m.addItem (1, "Rename");
         m.addItem (2, "Delete track");
+        if (! view.st.trackSound (track).empty() && ! view.st.isFullBlendaTrack (track) && view.st.samplerInfo (track).mode < 0)
+            m.addItem (3, "Edit this sound in Blenda (all its controls)...");
         if (! view.st.trackInfo (track).instrument)
         {
             juce::PopupMenu ins;
@@ -257,6 +261,7 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
         m.addSubMenu ("Colour", colours);
         m.showMenuAsync ({}, [this, pal = std::vector<uint32_t> (pal, pal + 8)] (int r) {
             if (r == 1) name.showEditor();
+            else if (r == 3) { if (view.st.openInFullBlenda (track) && view.openEdition) view.openEdition (track, -1); }
             else if (r == 2) { view.st.deleteTrack (track); view.selectedTrack = -1; }
             else if (r >= 100) view.st.setTrackInput (track, r - 100);
             else if (r >= 10) view.st.setTrackColour (track, pal[(size_t) (r - 10)]);
@@ -1180,6 +1185,9 @@ StudioView::StudioView (Studio& s) : st (s)
     view.dropLoop = [this] (const LoopEntry& l, int t, double at) { addLoopAt (l, t, at); };
     view.openSampler = [this] (int t) { showSampler (t); };
     view.openPads = [this] (int t) { showPads (t); };
+    view.openEdition = [this] (int t, int fx) {
+        showEdition (t, fx, (fx < 0 ? juce::String ("Blenda - ") : juce::String ("Lyricore - ")) + juce::String (st.trackInfo (t).name));
+    };
     view.makeSampler = [this] (const std::string& file, const std::string& name) {
         // short sounds play across the keys; longer ones (a loop, a phrase) are sliced at their hits
         juce::AudioFormatManager fm; fm.registerBasicFormats();
@@ -1348,6 +1356,59 @@ void StudioView::showLooper()
     resized();
 }
 
+struct StudioView::EditionWindow : juce::DocumentWindow
+{
+    EditionWindow (const juce::String& title, juce::AudioProcessor* p)
+        : DocumentWindow (title, col::bg, DocumentWindow::closeButton | DocumentWindow::minimiseButton), proc (p)
+    {
+        setUsingNativeTitleBar (true);
+        if (auto* ed = p->createEditorIfNeeded())
+        {
+            setContentOwned (ed, true);
+            setResizable (ed->isResizable(), false);
+        }
+        centreWithSize (getWidth(), getHeight());
+        setVisible (true);
+        toFront (true);
+    }
+    ~EditionWindow() override
+    {
+        if (auto* ed = dynamic_cast<juce::AudioProcessorEditor*> (getContentComponent()))
+            proc->editorBeingDeleted (ed);
+        clearContentComponent();
+    }
+    void closeButtonPressed() override { if (onClose) onClose (this); }
+    juce::AudioProcessor* proc;
+    std::function<void (EditionWindow*)> onClose;
+};
+
+void StudioView::showEdition (int t, int fx, const juce::String& title)
+{
+    auto* p = st.hostedEdition (t, fx);
+    if (! p) return;
+    for (auto* w : editions) if (w->proc == p) { w->setVisible (true); w->toFront (true); return; }
+    auto* w = editions.add (new EditionWindow (title, p));
+    w->onClose = [this] (EditionWindow* win) {
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this), win] { if (sp) sp->editions.removeObject (win); });
+    };
+}
+
+void StudioView::checkEditions()
+{
+    // a window whose instrument or effect is gone (deleted, undone, another song) closes
+    for (int i = editions.size(); --i >= 0;)
+    {
+        bool alive = false;
+        for (int t = 0; t < st.numTracks() && ! alive; ++t)
+        {
+            if (st.hostedEdition (t, -1) == editions[i]->proc) alive = true;
+            for (int f = 0; f < (int) st.trackEffects (t).size() && ! alive; ++f)
+                if (st.hostedEdition (t, f) == editions[i]->proc) alive = true;
+        }
+        if (! alive) editions.remove (i);
+    }
+}
+
 void StudioView::showPads (int t)
 {
     closePanels();
@@ -1508,6 +1569,7 @@ void StudioView::resized()
 void StudioView::timerCallback()
 {
     top.tick();
+    if (! editions.isEmpty() && ++editionTicks % 15 == 0) checkEditions();
     playhead.repaint();
     if (st.isPlaying())   // keep the playhead in view
     {
@@ -1573,6 +1635,7 @@ void StudioView::showAddTrack()
     m.addItem (2, "Instrument  (choose a Blenda sound)");
     m.addItem (20, "Instrument with a starter chord part");
     m.addItem (4, "Drums  (drum kit + step sequencer)");
+    m.addItem (7, "Blenda synth  (the full synth, with its own screen)");
     m.addItem (6, "Pads  (sample, chop and play - 64 pads)");
     m.addItem (5, "Sampler  (one sound across the keys)");
     m.addItem (3, "Import audio file...");
@@ -1603,6 +1666,19 @@ void StudioView::showAddTrack()
             view.selectedTrack = t;
             for (auto& rg : st.regions (t)) showDrums (rg.id);
             refresh();
+        }
+        if (r == 7)
+        {
+            const int t = st.addFullBlendaTrack ("Blenda " + std::to_string (st.numTracks() + 1));
+            if (t >= 0)
+            {
+                const int per = st.timeSigNumerator();
+                st.addMidiRegion (t, std::floor (st.secondsToBeats (st.position()) / per) * per, per * 4.0, {});
+                view.selectedTrack = t;
+                st.setLiveTrack (t);
+                refresh();
+                if (view.openEdition) view.openEdition (t, -1);
+            }
         }
         if (r == 6)
         {

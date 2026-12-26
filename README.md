@@ -20,3 +20,5 @@ anything: every feature stays free for everyone.
 Roomtone (GPLv3) uses JUCE and Tracktion Engine (GPLv3 or commercial) Blenda's engine and sounds, and Lyricore's pitch corrector (both AGPLv3, same author). As a combined work Roomtone's builds are distributed under AGPLv3.
 
 Windows builds include ASIO support using Steinberg's ASIO SDK under its GPLv3 licence. ASIO is a trademark of Steinberg Media Technologies GmbH.
+
+The interface font is Inter (SIL Open Font License 1.1, App/Resources/Fonts/Inter-LICENSE.txt). Blenda's and Lyricore's desktop editions are built in from their repositories (AGPLv3).

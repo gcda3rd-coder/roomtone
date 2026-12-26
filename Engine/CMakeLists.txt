@@ -1,6 +1,6 @@
 # Studio engine library (wraps Tracktion Engine). JUCE "shared code" pattern: the JUCE and Tracktion modules are
 # compiled once into this static library; apps and plug-ins link it and inherit its include paths and definitions.
-add_library(roomtone_engine STATIC Source/Studio.cpp Source/Studio.h Source/EqPlugin.cpp Source/EqPlugin.h Source/FxPlugin.cpp Source/FxPlugin.h Source/FxKinds.h Source/BlendaPlugin.cpp Source/BlendaPlugin.h Source/PadPlugin.cpp Source/PadPlugin.h Source/PadSettings.h)
+add_library(roomtone_engine STATIC Source/Studio.cpp Source/Studio.h Source/EqPlugin.cpp Source/EqPlugin.h Source/FxPlugin.cpp Source/FxPlugin.h Source/FxKinds.h Source/BlendaPlugin.cpp Source/BlendaPlugin.h Source/PadPlugin.cpp Source/PadPlugin.h Source/PadSettings.h Source/HostedPlugin.cpp Source/HostedPlugin.h)
 target_compile_features(roomtone_engine PUBLIC cxx_std_20)
 target_include_directories(roomtone_engine PUBLIC Source)
 target_compile_definitions(roomtone_engine PUBLIC
@@ -19,6 +19,8 @@ if (WIN32 AND ROOMTONE_ASIO_SDK)
     target_include_directories(roomtone_engine PUBLIC ${ROOMTONE_ASIO_SDK})
     message(STATUS "Roomtone: ASIO on (${ROOMTONE_ASIO_SDK})")
 endif()
+# Blenda's and Lyricore's full desktop editions (Hosted/), which also build on this library
+target_link_libraries(roomtone_engine PUBLIC roomtone_blenda_full roomtone_lyricore_full)
 target_compile_definitions(roomtone_engine INTERFACE $<TARGET_PROPERTY:roomtone_engine,COMPILE_DEFINITIONS>)
 target_include_directories(roomtone_engine INTERFACE $<TARGET_PROPERTY:roomtone_engine,INCLUDE_DIRECTORIES>)
 set_target_properties(roomtone_engine PROPERTIES POSITION_INDEPENDENT_CODE TRUE VISIBILITY_INLINES_HIDDEN TRUE

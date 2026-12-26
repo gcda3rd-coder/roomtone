@@ -173,3 +173,16 @@ Move that file however is easiest - iCloud Drive (iCloud for Windows), OneDrive,
 AirDrop to a Mac, email, or a USB cable - then on the other device: Menu > Open... and pick it.
 It's unpacked into its own folder in Documents/Roomtone and opens ready to play.
 Blenda instrument sounds come from each device's own Blenda sound library.
+
+BLENDA AND LYRICORE, BUILT IN
+-----------------------------
+Both apps are inside Roomtone - nothing to install:
+  - + Track > "Blenda synth": the full Blenda synth with its own screen (4 layers, all its sounds,
+    sound controls, sequencer, effects). The track's "Blenda: ..." button reopens it.
+  - Any instrument track: right-click its name > "Edit this sound in Blenda" opens that sound in
+    the full Blenda with all its controls.
+  - Effects > Vocal > "Lyricore (full suite)": Lyricore's whole vocal suite with its own screen
+    (every module, its presets and the Morph Wheel). Its effect row has "Open Lyricore".
+  - Effects > Vocal > "Lyricore vocal chain": Lyricore's presets as a simple effect (preset,
+    amount, morph, and tuning to the song's key), right in the effects panel.
+Their settings are saved in the song.

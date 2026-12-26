@@ -451,6 +451,29 @@ void FxPanel::select (int item)
         eq->setEmbedded();
         editor = std::move (eq);
     }
+    else if (view.st.trackEffects (track)[(size_t) selectedItem - 1].kind == "lyricoreFull")
+    {   // Lyricore's own screen opens in its window; here, a way back to it
+        struct Open : juce::Component
+        {
+            Open (View& v, int t, int fx) : view (v)
+            {
+                button.onClick = [this, t, fx] { if (view.openEdition) view.openEdition (t, fx); };
+                addAndMakeVisible (button);
+                text.setText ("Lyricore's full vocal suite: every module (EQ, de-esser, compressors, saturation, AutoPitch, cleanup, "
+                              "delay, reverb), its presets and the Morph Wheel, on its own screen.", juce::dontSendNotification);
+                text.setColour (juce::Label::textColourId, col::dim);
+                text.setFont (font (13));
+                text.setJustificationType (juce::Justification::topLeft);
+                addAndMakeVisible (text);
+            }
+            void resized() override { button.setBounds (0, 8, 220, 40); text.setBounds (236, 6, getWidth() - 240, 60); }
+            View& view;
+            juce::TextButton button { "Open Lyricore" };
+            juce::Label text;
+        };
+        editor = std::make_unique<Open> (view, track, selectedItem - 1);
+        if (view.openEdition) view.openEdition (track, selectedItem - 1);
+    }
     else
         editor = std::make_unique<EffectEditor> (view, track, selectedItem - 1);
     addAndMakeVisible (*editor);

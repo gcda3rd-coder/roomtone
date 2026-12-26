@@ -64,4 +64,5 @@ add_subdirectory(${ROOMTONE_LYRICORE_DIR} lyricore EXCLUDE_FROM_ALL)
 set(ROOMTONE_BLENDA_PRESETS "${ROOMTONE_BLENDA_DIR}/Presets")
 
 add_subdirectory(Engine)
+add_subdirectory(Hosted)
 add_subdirectory(App)

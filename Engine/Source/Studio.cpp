@@ -2,6 +2,7 @@
 #include "EqPlugin.h"
 #include "FxPlugin.h"
 #include "PadPlugin.h"
+#include "HostedPlugin.h"
 #include "lyricore/modules/PitchModule.h"
 #include "BlendaPlugin.h"
 #include <tracktion_engine/tracktion_engine.h>
@@ -73,6 +74,7 @@ struct Studio::Impl : private juce::ChangeListener
         engine.getPluginManager().createBuiltInType<FxPlugin>();
         engine.getPluginManager().createBuiltInType<BlendaPlugin>();
         engine.getPluginManager().createBuiltInType<PadPlugin>();
+        engine.getPluginManager().createBuiltInType<BlendaFullPlugin>();
         auto& dm = engine.getDeviceManager();
         (void) dm.createVirtualMidiDevice (kKeyboardName);   // fails harmlessly once it exists (it is remembered)
         dm.rescanMidiDeviceList();                            // the list is rebuilt on the next message-loop tick
@@ -176,7 +178,13 @@ struct Studio::Impl : private juce::ChangeListener
 
     bool isInstrument (te::AudioTrack* t) const
     {
-        return t && (t->pluginList.getPluginsOfType<te::FourOscPlugin>().size() > 0 || blenda (t) != nullptr || pads (t) != nullptr);
+        return t && (t->pluginList.getPluginsOfType<te::FourOscPlugin>().size() > 0 || blenda (t) != nullptr || pads (t) != nullptr || fullBlenda (t) != nullptr);
+    }
+
+    BlendaFullPlugin* fullBlenda (te::AudioTrack* t) const
+    {
+        if (t) for (auto* p : t->pluginList) if (auto* b = dynamic_cast<BlendaFullPlugin*> (p)) return b;
+        return nullptr;
     }
 
     PadPlugin* pads (te::AudioTrack* t) const
@@ -597,7 +605,56 @@ Studio::SamplerInfo Studio::samplerInfo (int ti) const
 std::string Studio::trackSound (int ti) const
 {
     auto* b = impl->blenda (impl->track (ti));
+    if (! b)
+        if (auto* f = impl->fullBlenda (impl->track (ti))) return f->soundName().toStdString();
     return b ? b->soundName().toStdString() : std::string();
+}
+
+int Studio::addFullBlendaTrack (const std::string& name)
+{
+    const int i = addAudioTrack (name);
+    auto* t = impl->track (i);
+    if (! t) return -1;
+    juce::ValueTree v (te::IDs::PLUGIN);
+    v.setProperty (te::IDs::type, BlendaFullPlugin::xmlTypeName, nullptr);
+    auto p = impl->edit->getPluginCache().createNewPlugin (v);
+    if (! p) return -1;
+    t->pluginList.insertPlugin (p, 0, nullptr);
+    return i;
+}
+
+bool Studio::isFullBlendaTrack (int ti) const { return impl->fullBlenda (impl->track (ti)) != nullptr; }
+
+bool Studio::openInFullBlenda (int ti)
+{
+    auto* t = impl->track (ti);
+    auto* b = impl->blenda (t);
+    if (! t || ! b || b->isSampler()) return false;
+    const auto name = b->soundName();
+    beginEdit();
+    juce::ValueTree v (te::IDs::PLUGIN);
+    v.setProperty (te::IDs::type, BlendaFullPlugin::xmlTypeName, nullptr);
+    auto p = impl->edit->getPluginCache().createNewPlugin (v);
+    auto* f = dynamic_cast<BlendaFullPlugin*> (p.get());
+    if (! f) return false;
+    if (auto* proc = f->processor())   // the same sound, by name
+        for (int k = 0; k < proc->getNumPrograms(); ++k)
+            if (proc->getProgramName (k).equalsIgnoreCase (name)) { proc->setCurrentProgram (k); break; }
+    const int at = t->pluginList.indexOf (b);
+    t->pluginList.insertPlugin (p, juce::jmax (0, at), nullptr);
+    b->deleteFromParent();
+    return true;
+}
+
+juce::AudioProcessor* Studio::hostedEdition (int ti, int fx)
+{
+    if (fx < 0)
+    {
+        auto* f = impl->fullBlenda (impl->track (ti));
+        return f ? f->processor() : nullptr;
+    }
+    auto* e = impl->effect (ti, fx);
+    return e ? e->hostedProcessor() : nullptr;
 }
 
 void Studio::deleteTrack (int ti)

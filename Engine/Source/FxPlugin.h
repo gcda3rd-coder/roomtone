@@ -36,7 +36,9 @@ public:
     const FxKind& kind() const { return *kindPtr; }
     double param (const std::string& id) const;
     void setParam (const std::string& id, double v, juce::UndoManager*);
-    double meterDb (int band) const;   // gain reduction (or level change) per band, for the display
+    double meterDb (int band) const;
+    juce::AudioProcessor* hostedProcessor();   // Lyricore (full suite): its whole edition, for its screen
+    void flushPluginStateToValueTree() override;   // gain reduction (or level change) per band, for the display
 
     struct Processor;   // the DSP, per kind
 private:
