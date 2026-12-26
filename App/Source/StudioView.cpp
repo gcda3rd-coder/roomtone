@@ -1,4 +1,5 @@
 #include "StudioView.h"
+#include "RoomtoneFonts.h"
 #include "FxPanel.h"
 #include "PianoRoll.h"
 #include "KeysPanel.h"
@@ -926,8 +927,10 @@ void Mixer::resized()
 
 TopBar::TopBar (View& v) : view (v)
 {
-    for (auto* b : { &menu, &undo, &redo, &toStart, &play, &rec, &loop, &click, &snap, &add, &mixerButton, &keysButton, &loopsButton })
+    for (auto* b : { &menu, &undo, &redo, &toStart, &play, &rec, &loop, &click, &snap, &add, &mixerButton, &keysButton, &loopsButton, &samplerButton })
         addAndMakeVisible (*b);
+    samplerButton.onClick = [this] { if (onOpenSampler) onOpenSampler(); };
+    samplerButton.setTooltip ("Sampler: sample, chop and play on 64 pads (opens your Pads track, or makes one)");
     for (auto* b : { &loop, &click, &snap, &mixerButton, &keysButton, &loopsButton })
         b->setClickingTogglesState (true);
     rec.setColour (juce::TextButton::buttonOnColourId, col::record);
@@ -966,7 +969,7 @@ TopBar::TopBar (View& v) : view (v)
     menu.setTooltip ("Menu: songs, export, sharing, mixing tools, audio settings");
     toStart.setTooltip ("Back to the start");
     add.setTooltip ("Add a track: voice/audio, instrument, drums, pads, sampler");
-    mixerButton.setTooltip ("Mixer");
+    mixerButton.setTooltip ("Mixer: levels, pan and effects for every track");
     tempo.setEditable (false, true);
     tempo.setFont (font (15, true));
     tempo.setJustificationType (juce::Justification::centred);
@@ -1047,6 +1050,15 @@ void IconButton::paintButton (juce::Graphics& g, bool over, bool down)
     }
     auto f = font (13.5f, true);
     const float tw = juce::GlyphArrangement::getStringWidth (f, getButtonText());
+    if (16 + 6 + tw > r.getWidth())   // narrow (an iPad): the icon over a small name
+    {
+        auto sf = font (10.5f, true);
+        drawIcon (g, icon, { r.getCentreX() - 7, r.getY() + 1, 14, 14 }, c);
+        g.setFont (sf);
+        g.setColour ((getToggleState() ? juce::Colours::white : col::text).withMultipliedAlpha (isEnabled() ? 1.0f : 0.45f));
+        g.drawFittedText (getButtonText(), getLocalBounds().withTrimmedTop (getHeight() / 2 + 2).reduced (1, 0), juce::Justification::centredTop, 1, 0.8f);
+        return;
+    }
     const float total = 16 + 6 + tw, x0 = r.getCentreX() - total / 2;
     drawIcon (g, icon, { x0, r.getCentreY() - 8, 16, 16 }, c);
     g.setFont (f);
@@ -1074,18 +1086,10 @@ void TopBar::paint (juce::Graphics& g)
 {
     g.setGradientFill (juce::ColourGradient (col::panel.brighter (0.04f), 0, 0, col::panel.darker (0.1f), 0, (float) getHeight(), false));
     g.fillAll();
-    // the mark: a rounded tile with a sound wave, then the name
-    auto mark = juce::Rectangle<float> (52, (float) getHeight() / 2 - 12, 24, 24);
-    g.setGradientFill (juce::ColourGradient (col::accent.brighter (0.2f), mark.getX(), mark.getY(), col::accent2, mark.getRight(), mark.getBottom(), false));
-    g.fillRoundedRectangle (mark, 6);
-    g.setColour (juce::Colours::white);
-    const float hs[] = { 0.3f, 0.6f, 0.9f, 0.55f, 0.35f };
-    for (int i = 0; i < 5; ++i)
-    {
-        const float h = 14 * hs[i];
-        g.fillRoundedRectangle (mark.getX() + 4.5f + i * 3.4f, mark.getCentreY() - h / 2, 2, h, 1);
-    }
-    if (getWidth() >= 1420)
+    // the logo, then the name
+    static const auto logo = juce::ImageCache::getFromMemory (RoomtoneFonts::RoomtoneIcon256_png, RoomtoneFonts::RoomtoneIcon256_pngSize);
+    g.drawImage (logo, juce::Rectangle<float> (50, (float) getHeight() / 2 - 14, 28, 28), juce::RectanglePlacement::centred);
+    if (getWidth() >= 1600)
     {
         g.setColour (col::text);
         g.setFont (font (17, true));
@@ -1098,10 +1102,8 @@ void TopBar::paint (juce::Graphics& g)
 void TopBar::resized()
 {
     // narrow screens (an iPad, a small window): the tool buttons show just their icons
-    const bool compact = getWidth() < 1420;
-    const char* words[] = { "Snap", "Track", "Browse", "Keys", "Mixer" };
-    IconButton* tools[] = { &snap, &add, &loopsButton, &keysButton, &mixerButton };
-    for (int i = 0; i < 5; ++i) tools[i]->setButtonText (compact ? juce::String() : juce::String (words[i]));
+    const bool compact = getWidth() < 1600;
+    // every tool button keeps its name: beside the icon, or under it when space is short
     auto r = getLocalBounds().reduced (8, 9);
     menu.setBounds (r.removeFromLeft (36));
     r.removeFromLeft (compact ? 40 : 144);   // the mark (and name)
@@ -1116,12 +1118,14 @@ void TopBar::resized()
     tempo.setBounds (r.removeFromLeft (compact ? 80 : 86)); r.removeFromLeft (6);
     key.setBounds (r.removeFromLeft (compact ? 98 : 104)); r.removeFromLeft (6);
     sig.setBounds (r.removeFromLeft (compact ? 62 : 68));
-    const int tw = compact ? 42 : 0;
-    mixerButton.setBounds (r.removeFromRight (compact ? tw : 80)); r.removeFromRight (6);
-    keysButton.setBounds (r.removeFromRight (compact ? tw : 70)); r.removeFromRight (6);
-    loopsButton.setBounds (r.removeFromRight (compact ? tw : 84)); r.removeFromRight (6);
-    add.setBounds (r.removeFromRight (compact ? tw : 80)); r.removeFromRight (6);
-    snap.setBounds (r.removeFromRight (compact ? tw : 70));
+    const int gap = compact ? 4 : 6;
+    const int tw = compact ? juce::jlimit (44, 60, (r.getWidth() - 12 - 5 * gap) / 6) : 0;
+    mixerButton.setBounds (r.removeFromRight (compact ? tw : 84)); r.removeFromRight (gap);
+    samplerButton.setBounds (r.removeFromRight (compact ? tw : 98)); r.removeFromRight (gap);
+    keysButton.setBounds (r.removeFromRight (compact ? tw : 72)); r.removeFromRight (gap);
+    loopsButton.setBounds (r.removeFromRight (compact ? tw : 88)); r.removeFromRight (gap);
+    add.setBounds (r.removeFromRight (compact ? tw : 112)); r.removeFromRight (gap);
+    snap.setBounds (r.removeFromRight (compact ? tw : 72));
 }
 
 // ============================================================================ StudioView
@@ -1186,6 +1190,22 @@ StudioView::StudioView (Studio& s) : st (s)
     };
     view.chooseSound = [this] (std::function<void (std::string)> f) { showSounds (std::move (f)); };
     top.onToggleKeys = [this] { toggleKeys (top.keysButton.getToggleState()); };
+    top.onOpenSampler = [this] {   // the selected Pads track, else the first one, else a new one
+        int t = st.isPadTrack (view.selectedTrack) ? view.selectedTrack : -1;
+        for (int i = 0; i < st.numTracks() && t < 0; ++i)
+            if (st.isPadTrack (i)) t = i;
+        if (t < 0)
+        {
+            t = st.addPadTrack ("Pads " + std::to_string (st.numTracks() + 1));
+            if (t < 0) return;
+            st.setTrackColour (t, 0xfff2a65a);
+            const int per = st.timeSigNumerator();
+            st.addMidiRegion (t, std::floor (st.secondsToBeats (st.position()) / per) * per, per * 4.0, {});
+            refresh();
+        }
+        view.selectedTrack = t;
+        showPads (t);
+    };
     top.onToggleLoops = [this] {
         if (loopBrowser) { removeChildComponent (loopBrowser.get()); loopBrowser.reset(); }
         if (top.loopsButton.getToggleState())

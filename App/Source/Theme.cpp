@@ -82,6 +82,14 @@ void drawIcon (juce::Graphics& g, Icon i, juce::Rectangle<float> r, juce::Colour
                 g.fillRoundedRectangle (cx - s * 0.08f, y + s * (k == 1 ? 0.3f : 0.55f), s * 0.16f, s * 0.1f, s * 0.03f);
             }
             break;
+        case Icon::sampler:   // a 3x3 pad grid, one lit
+            for (int k = 0; k < 9; ++k)
+            {
+                const float px = x + s * (0.16f + 0.25f * (k % 3)), py = y + s * (0.16f + 0.25f * (k / 3));
+                if (k == 4) g.fillRoundedRectangle (px, py, s * 0.19f, s * 0.19f, s * 0.04f);
+                else g.drawRoundedRectangle (px + s * 0.02f, py + s * 0.02f, s * 0.15f, s * 0.15f, s * 0.03f, s * 0.04f);
+            }
+            break;
         case Icon::loops:
             for (int k = 0; k < 4; ++k) g.fillRoundedRectangle (x + s * (0.18f + 0.17f * k), y + s * (0.5f - 0.08f * (k % 2 ? 2 : 1)), s * 0.1f, s * (0.16f * (k % 2 ? 2 : 1)), s * 0.03f);
             break;

@@ -196,12 +196,13 @@ public:
     void tick();   // transport display
     void paint (juce::Graphics&) override;
     void resized() override;
-    std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord, onToggleKeys, onToggleLoops;
-    IconButton mixerButton { Icon::mixer, "Mixer" }, keysButton { Icon::keys, "Keys" }, loopsButton { Icon::loops, "Browse" };
+    std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord, onToggleKeys, onToggleLoops, onOpenSampler;
+    IconButton mixerButton { Icon::mixer, "Mixer" }, keysButton { Icon::keys, "Keys" }, loopsButton { Icon::loops, "Browse" },
+               samplerButton { Icon::sampler, "Sampler" };
 private:
     View& view;
     IconButton menu { Icon::menu }, undo { Icon::undo }, redo { Icon::redo }, toStart { Icon::toStart }, play { Icon::play },
-               rec { Icon::record }, loop { Icon::loop }, click { Icon::metronome }, snap { Icon::snap, "Snap" }, add { Icon::plus, "Track" };
+               rec { Icon::record }, loop { Icon::loop }, click { Icon::metronome }, snap { Icon::snap, "Snap" }, add { Icon::plus, "Add track" };
     TimeDisplay time;
     juce::Label tempo;
     juce::ComboBox key, sig;

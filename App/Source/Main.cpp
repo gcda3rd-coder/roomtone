@@ -1,5 +1,6 @@
 // Roomtone Studio app.
 #include "StudioView.h"
+#include "RoomtoneFonts.h"
 
 namespace roomtone::ui {
 
@@ -16,6 +17,7 @@ public:
         setFullScreen (true);   // the whole screen, like any iPad app
        #else
         setUsingNativeTitleBar (true);
+        setIcon (juce::ImageCache::getFromMemory (RoomtoneFonts::RoomtoneIcon256_png, RoomtoneFonts::RoomtoneIcon256_pngSize));   // the window's / taskbar's icon
         setResizable (true, true);
         setResizeLimits (980, 600, 10000, 10000);
         centreWithSize (getWidth(), getHeight());
