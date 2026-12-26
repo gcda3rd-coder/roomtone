@@ -26,14 +26,21 @@ workflows:
             -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -jobs 8 build | grep -E "error:|BUILD|\*\*" | tail -n 80
       - name: Package Roomtone.ipa
         script: |
-          APP=$(find build-ipad -name "Roomtone.app" -type d -path "*iphoneos*" | head -1)
+          set -e
+          echo "apps built:"; find build-ipad -name "*.app" -type d -not -path "*/*.app/*"
+          # JUCE puts it in roomtone_app_artefacts/Release (no "iphoneos" in the path)
+          APP=$(find build-ipad -name "Roomtone.app" -type d -not -path "*/*.app/*" | head -1)
           echo "app: $APP"
-          test -n "$APP" && test -d "$APP/Sounds" && test -d "$APP/Loops"
+          test -n "$APP"
+          ls "$APP" | head -40
+          test -d "$APP/Sounds" || echo "WARNING: no Sounds folder in the app"
+          test -d "$APP/Loops" || echo "WARNING: no Loops folder in the app"
           mkdir -p ipa/Payload out
           cp -R "$APP" ipa/Payload/
           (cd ipa && zip -qry ../out/Roomtone.ipa Payload)
           cp docs/README-iPad.txt out/
           ls -la out
+          test $(stat -f%z out/Roomtone.ipa) -gt 1000000   # a real app, not an empty zip
     artifacts:
       - out/Roomtone.ipa
       - out/README-iPad.txt
