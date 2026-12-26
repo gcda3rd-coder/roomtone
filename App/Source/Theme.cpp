@@ -82,6 +82,12 @@ void drawIcon (juce::Graphics& g, Icon i, juce::Rectangle<float> r, juce::Colour
                 g.fillRoundedRectangle (cx - s * 0.08f, y + s * (k == 1 ? 0.3f : 0.55f), s * 0.16f, s * 0.1f, s * 0.03f);
             }
             break;
+        case Icon::community:   // two people
+            g.fillEllipse (x + s * 0.2f, y + s * 0.2f, s * 0.24f, s * 0.24f);
+            g.fillEllipse (x + s * 0.56f, y + s * 0.2f, s * 0.24f, s * 0.24f);
+            g.fillRoundedRectangle (x + s * 0.1f, y + s * 0.5f, s * 0.42f, s * 0.3f, s * 0.12f);
+            g.fillRoundedRectangle (x + s * 0.48f, y + s * 0.5f, s * 0.42f, s * 0.3f, s * 0.12f);
+            break;
         case Icon::sampler:   // a 3x3 pad grid, one lit
             for (int k = 0; k < 9; ++k)
             {

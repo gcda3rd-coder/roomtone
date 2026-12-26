@@ -1,5 +1,5 @@
 # Roomtone Studio app (desktop). JUCE and Tracktion are compiled once into roomtone_engine; the app only adds its UI.
-set(ROOMTONE_APP_SOURCES Source/Main.cpp Source/StudioView.cpp Source/EqPanel.cpp Source/PianoRoll.cpp Source/KeysPanel.cpp Source/FxPanel.cpp Source/DrumGrid.cpp Source/LoopBrowser.cpp Source/SamplerPanel.cpp Source/LooperPanel.cpp Source/PadsPanel.cpp Source/Theme.cpp)
+set(ROOMTONE_APP_SOURCES Source/Main.cpp Source/StudioView.cpp Source/EqPanel.cpp Source/PianoRoll.cpp Source/KeysPanel.cpp Source/FxPanel.cpp Source/DrumGrid.cpp Source/LoopBrowser.cpp Source/SamplerPanel.cpp Source/LooperPanel.cpp Source/PadsPanel.cpp Source/Theme.cpp Source/Cloud.cpp Source/CommunityView.cpp)
 if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # the iPad app: Roomtone's sounds and loops inside it; its songs in Files > On My iPad > Roomtone
     juce_add_gui_app(roomtone_app
@@ -42,6 +42,10 @@ endif()
 juce_add_binary_data(roomtone_fonts HEADER_NAME RoomtoneFonts.h NAMESPACE RoomtoneFonts
     SOURCES Resources/Fonts/Inter-Regular.ttf Resources/Fonts/Inter-SemiBold.ttf Resources/RoomtoneIcon-256.png)
 target_link_libraries(roomtone_app PRIVATE roomtone_engine roomtone_fx roomtone_fonts)
+# the community server this build talks to (set in CI from the repository's variables; can be changed in the app)
+set(ROOMTONE_COMMUNITY_URL "" CACHE STRING "Roomtone Community server (Supabase project URL)")
+set(ROOMTONE_COMMUNITY_KEY "" CACHE STRING "Roomtone Community public anon key")
+target_compile_definitions(roomtone_app PRIVATE ROOMTONE_COMMUNITY_URL="${ROOMTONE_COMMUNITY_URL}" ROOMTONE_COMMUNITY_KEY="${ROOMTONE_COMMUNITY_KEY}")
 target_compile_definitions(roomtone_app PRIVATE ROOMTONE_VERSION="${PROJECT_VERSION}" ROOMTONE_BLENDA_PRESETS="${ROOMTONE_BLENDA_PRESETS}" ROOMTONE_LOOPS="${CMAKE_SOURCE_DIR}/Loops")
 set_target_properties(roomtone_app PROPERTIES
     OUTPUT_NAME "Roomtone"

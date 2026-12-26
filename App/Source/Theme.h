@@ -27,7 +27,7 @@ juce::Font font (float size, bool bold = false);
 juce::Typeface::Ptr interface (bool bold);
 
 // draws a small icon (transport and tools) into a box
-enum class Icon { play, stop, record, toStart, loop, metronome, undo, redo, menu, plus, keys, mixer, loops, snap, sampler };
+enum class Icon { play, stop, record, toStart, loop, metronome, undo, redo, menu, plus, keys, mixer, loops, snap, sampler, community };
 void drawIcon (juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
 
 // touch screens have no right-click: holding a finger still for half a second does the same

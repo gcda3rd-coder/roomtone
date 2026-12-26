@@ -1,0 +1,91 @@
+// The Community screen: sign in (invite-only), the feed (everyone / people you follow), your songs, publishing,
+// likes, comments, follows, songs shared for collaborating (versions), remixes, invites and your profile.
+#pragma once
+#include "Theme.h"
+#include "Cloud.h"
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <functional>
+
+namespace roomtone { class Studio; }
+
+namespace roomtone::ui {
+
+struct CommunityHost
+{
+    std::function<void (const juce::File&)> openSongFile;   // opens a .roomtone in the studio
+    std::function<juce::File()> songsFolder;               // Documents/Roomtone
+    std::function<bool()> saveSong;                        // saves the open song (false = not saved)
+    std::function<void()> close;                           // back to the studio
+    std::function<void (std::function<void()>)> confirmDiscard;   // asks about unsaved changes, then goes on
+};
+
+// plays community songs through the studio's audio output
+class CommunityPlayer : private juce::Timer
+{
+public:
+    explicit CommunityPlayer (Studio&);
+    ~CommunityPlayer() override;
+    void play (const juce::String& songId, const juce::File&);
+    void stop();
+    bool isPlaying (const juce::String& songId) const;
+    double position() const;
+    double length() const;
+    void seek (double seconds);
+    juce::String current() const { return songId; }
+    std::function<void()> onChange;
+private:
+    void timerCallback() override { if (onChange) onChange(); }
+    Studio& st;
+    juce::AudioFormatManager formats;
+    juce::AudioTransportSource transport;
+    std::unique_ptr<juce::AudioFormatReaderSource> reader;
+    juce::AudioSourcePlayer out;
+    bool attached = false;
+    juce::String songId;
+};
+
+class CommunityView : public juce::Component
+{
+public:
+    CommunityView (Studio&, CommunityHost);
+    ~CommunityView() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void showPage (int page);
+    void publish();     // the open song, as a finished song
+    void shareOpenSong();   // the open song, for collaborating
+    void sendChanges();     // your changes to a shared song, as a new version
+    void refresh();
+    void showUser (const juce::String& id, const juce::String& name);   // someone's songs
+
+    enum Page { feedAll, feedFollowing, mySongs, shared, invites, profile, numPages };
+
+    Studio& st;
+    CommunityHost host;
+    CommunityPlayer player;
+private:
+    void rebuild();
+    void showServerSetup();
+    void showSignIn();
+    void loadFeed (bool following, bool mine);
+    void loadShared();
+    void loadInvites();
+    void loadProfile();
+    void setStatus (const juce::String&, bool error = false);
+    juce::Component* addRow (std::unique_ptr<juce::Component>, int height);
+    void clearRows();
+
+    int page = feedAll, generation = 0;
+    juce::OwnedArray<juce::TextButton> nav;
+    juce::TextButton back { "Back to the studio" };
+    juce::Label title, status;
+    juce::Viewport scroller;
+    juce::Component list;
+    juce::OwnedArray<juce::Component> rows;
+    std::unique_ptr<juce::Component> form;   // sign in / server setup (instead of the list)
+    juce::String lastFeedBefore, userFilter, userFilterName;
+    friend struct SongRow;
+    friend struct ProjectRow;
+};
+
+} // namespace roomtone::ui

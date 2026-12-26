@@ -17,7 +17,9 @@ workflows:
           xcodebuild -showsdks | grep -q iphoneos
       - name: Configure for iPad (arm64, iPadOS 15+)
         script: |
+          # ROOMTONE_COMMUNITY_URL / _KEY: set them in Codemagic (app settings > Environment variables) to build the server in
           cmake -S . -B build-ipad -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            "-DROOMTONE_COMMUNITY_URL=${ROOMTONE_COMMUNITY_URL:-}" "-DROOMTONE_COMMUNITY_KEY=${ROOMTONE_COMMUNITY_KEY:-}" \
             -DCMAKE_OSX_ARCHITECTURES=arm64
       - name: Build the app
         script: |

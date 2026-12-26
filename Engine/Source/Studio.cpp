@@ -367,6 +367,19 @@ bool Studio::saveAs (const std::string& path)
 std::string Studio::projectPath() const { return impl->file.getFullPathName().toStdString(); }
 bool Studio::hasChanges() const { return impl->edit && impl->edit->hasChangedSinceSaved(); }
 
+void Studio::setSongTag (const std::string& key, const std::string& value)
+{
+    if (! impl->edit) return;
+    const juce::Identifier id ("roomtoneTag_" + juce::String (key));
+    if (value.empty()) impl->edit->state.removeProperty (id, nullptr);
+    else impl->edit->state.setProperty (id, juce::String (value), nullptr);
+}
+
+std::string Studio::songTag (const std::string& key) const
+{
+    return impl->edit ? impl->edit->state.getProperty ("roomtoneTag_" + juce::String (key)).toString().toStdString() : std::string();
+}
+
 void Studio::setTempo (double bpm)
 {
     beginEdit();
@@ -1471,6 +1484,35 @@ bool Studio::canUndo() const { return impl->edit && impl->edit->getUndoManager()
 bool Studio::canRedo() const { return impl->edit && impl->edit->getUndoManager().canRedo(); }
 void Studio::beginEdit() { if (impl->edit) impl->undo().beginNewTransaction(); }
 
+bool Studio::renderToOgg (const std::string& oggPath, double* seconds)
+{
+    auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("mix", ".wav", false);
+    if (! renderTo (wav.getFullPathName().toStdString())) return false;
+    juce::WavAudioFormat wf;
+    std::unique_ptr<juce::AudioFormatReader> r (wf.createReaderFor (wav.createInputStream().release(), true));
+    bool ok = false;
+    if (r)
+    {
+        if (seconds) *seconds = (double) r->lengthInSamples / r->sampleRate;
+        juce::File out (oggPath);
+        out.deleteFile();
+        juce::OggVorbisAudioFormat ogg;
+        if (auto os = out.createOutputStream())
+        {
+            // quality 4 of 0-10 (about 128 kbit/s): about 1 MB a minute, transparent for listening
+            std::unique_ptr<juce::AudioFormatWriter> w (ogg.createWriterFor (os.get(), r->sampleRate, juce::jmin (2u, r->numChannels), 16, {}, 4));
+            if (w)
+            {
+                os.release();
+                ok = w->writeFromAudioReader (*r, 0, r->lengthInSamples);
+            }
+        }
+    }
+    r.reset();
+    wav.deleteFile();
+    return ok && juce::File (oggPath).getSize() > 0;
+}
+
 bool Studio::renderTo (const std::string& wav)
 {
     juce::File out (wav);
@@ -1892,7 +1934,26 @@ namespace roomtone {
 
 static const char* kPackPrefix = "roomtonepack:";
 
-bool Studio::exportPack (const std::string& packPath, int* packed)
+// a WAV/AIFF as a temporary FLAC (same sound, about half the size); empty if it can't be read
+static juce::File toFlac (const juce::File& src)
+{
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (src));
+    if (! r || r->numChannels > 8) return {};
+    auto out = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("pack", ".flac", false);
+    juce::FlacAudioFormat flac;
+    std::unique_ptr<juce::OutputStream> os (out.createOutputStream().release());
+    if (! os) return {};
+    const int bits = juce::jlimit (16, 24, (int) r->bitsPerSample);   // FLAC has no float: 24-bit keeps it clean
+    std::unique_ptr<juce::AudioFormatWriter> w (flac.createWriterFor (os.get(), r->sampleRate, r->numChannels, bits, {}, 5));
+    if (! w) return {};
+    os.release();
+    if (! w->writeFromAudioReader (*r, 0, r->lengthInSamples)) { w.reset(); out.deleteFile(); return {}; }
+    return out;
+}
+
+bool Studio::exportPack (const std::string& packPath, int* packed, bool compact)
 {
     if (! save()) return false;
     auto xml = juce::XmlDocument::parse (impl->file);
@@ -1906,13 +1967,14 @@ bool Studio::exportPack (const std::string& packPath, int* packed)
             const auto v = e.getAttributeValue (i);
             if (v.length() < 4 || v.length() > 1024 || v.startsWith (kPackPrefix)) continue;
             juce::File f = juce::File::isAbsolutePath (v) ? juce::File (v) : impl->file.getParentDirectory().getChildFile (v);
-            if (! juce::File::isAbsolutePath (v) && ! v.containsChar ('/') && ! v.containsChar ('\\')) continue;
+            // a bare name counts only if it's an audio file next to the song (a sound kept beside it)
             if (! f.existsAsFile() || ! f.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3")) continue;
             auto key = f.getFullPathName();
             if (! inPack.count (key))
             {
-                juce::String name = f.getFileName();
-                for (int k = 2; used.count (name.toLowerCase()); ++k) name = f.getFileNameWithoutExtension() + " " + juce::String (k) + f.getFileExtension();
+                const auto ext = compact && f.hasFileExtension ("wav;aif;aiff") ? juce::String (".flac") : f.getFileExtension();
+                juce::String name = f.getFileNameWithoutExtension() + ext;
+                for (int k = 2; used.count (name.toLowerCase()); ++k) name = f.getFileNameWithoutExtension() + " " + juce::String (k) + ext;
                 used.insert (name.toLowerCase());
                 inPack[key] = name;
             }
@@ -1927,7 +1989,20 @@ bool Studio::exportPack (const std::string& packPath, int* packed)
     auto tmpSong = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("pack", ".roomtone", false);
     tmpSong.replaceWithText (xml->toString());
     zip.addFile (tmpSong, 9, "song.roomtone");
-    for (auto& [abs, name] : inPack) zip.addFile (juce::File (abs), 6, "Audio/" + name);
+    std::vector<juce::File> temps;
+    for (auto& [abs, name] : inPack)
+    {
+        juce::File src (abs);
+        if (compact && name.endsWithIgnoreCase (".flac") && ! src.hasFileExtension ("flac"))
+        {
+            auto f = toFlac (src);
+            if (f == juce::File()) { for (auto& t : temps) t.deleteFile(); tmpSong.deleteFile(); return false; }
+            temps.push_back (f);
+            zip.addFile (f, 0, "Audio/" + name);   // FLAC is compressed already
+        }
+        else
+            zip.addFile (src, compact && src.hasFileExtension ("flac;ogg;mp3") ? 0 : 6, "Audio/" + name);
+    }
     juce::File out (packPath);
     out.deleteFile();
     bool ok = false;
@@ -1936,6 +2011,7 @@ bool Studio::exportPack (const std::string& packPath, int* packed)
         ok = os.openedOk() && zip.writeToStream (os, nullptr);
     }
     tmpSong.deleteFile();
+    for (auto& t : temps) t.deleteFile();
     if (packed) *packed = (int) inPack.size();
     return ok && out.existsAsFile();
 }

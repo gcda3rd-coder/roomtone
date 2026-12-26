@@ -72,10 +72,14 @@ public:
     std::string projectPath() const;
     // a song in one file, to move between devices (iPad <-> PC): the song plus every sound it uses (recordings,
     // imported audio, loops, pad and sampler sounds) in a .roomtonepack (a zip). Saves the song first.
-    bool exportPack (const std::string& packPath, int* soundsPacked = nullptr);
+    // compact: recordings go in as FLAC (lossless, about half the size), for sending over the internet
+    bool exportPack (const std::string& packPath, int* soundsPacked = nullptr, bool compact = false);
     // unpacks a .roomtonepack into its own folder inside destFolder and opens it; returns the song's path ("" = failed)
     std::string importPack (const std::string& packPath, const std::string& destFolder);
     bool hasChanges() const;
+    // small notes saved inside the song (e.g. which shared community song it is, which version it came from)
+    void setSongTag (const std::string& key, const std::string& value);
+    std::string songTag (const std::string& key) const;
 
     void setTempo (double bpm);
     double tempo() const;
@@ -243,6 +247,7 @@ public:
     void beginEdit();   // groups the following changes into one undo step (called by each change anyway)
 
     bool renderTo (const std::string& wavPath);   // offline mixdown of the whole song
+    bool renderToOgg (const std::string& oggPath, double* seconds = nullptr);   // the mixdown, compressed (~1 MB a minute)
     // auto-mix: a starting balance. Each track is measured on its own and its fader set so drums, bass, vocals
     // and the other parts sit at usual levels; other parts are spread left and right. One undo step.
     // Returns a line per track that changed ("Drums: -3.1 dB, centre").

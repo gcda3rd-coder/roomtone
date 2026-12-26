@@ -1,0 +1,1296 @@
+#include "CommunityView.h"
+#include "Studio.h"
+#include <set>
+
+namespace roomtone::ui {
+
+using namespace roomtone::cloud;
+
+namespace {
+
+juce::String ago (const juce::String& iso)
+{
+    const auto t = juce::Time::fromISO8601 (iso);
+    const auto s = (juce::Time::getCurrentTime() - t).inSeconds();
+    if (s < 60) return "just now";
+    if (s < 3600) return juce::String ((int) (s / 60)) + "m ago";
+    if (s < 86400) return juce::String ((int) (s / 3600)) + "h ago";
+    if (s < 86400 * 30) return juce::String ((int) (s / 86400)) + "d ago";
+    return t.formatted ("%d %b %Y");
+}
+
+juce::String mmss (double sec)
+{
+    const int s = (int) std::round (sec);
+    return juce::String (s / 60) + ":" + juce::String (s % 60).paddedLeft ('0', 2);
+}
+
+void info (const juce::String& title, const juce::String& text)
+{
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title, text);
+}
+void problem (const juce::String& title, const juce::String& text)
+{
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, title, text);
+}
+
+// a little form in a window: text boxes (and toggles), then OK / Cancel
+struct Ask
+{
+    struct Field { juce::String id, label, value; bool password = false, multiline = false, toggle = false; };
+    static void show (const juce::String& title, const juce::String& text, std::vector<Field> fields, const juce::String& okText,
+                      std::function<void (std::map<juce::String, juce::String>)> done)
+    {
+        auto* w = new juce::AlertWindow (title, text, juce::MessageBoxIconType::NoIcon);
+        auto toggles = std::make_shared<std::vector<std::unique_ptr<juce::ToggleButton>>>();
+        for (auto& f : fields)
+        {
+            if (f.toggle)
+            {
+                auto t = std::make_unique<juce::ToggleButton> (f.label);
+                t->setToggleState (f.value == "1", juce::dontSendNotification);
+                t->setComponentID (f.id);
+                t->setSize (420, 28);
+                w->addCustomComponent (t.get());
+                toggles->push_back (std::move (t));
+            }
+            else
+            {
+                w->addTextEditor (f.id, f.value, f.label, f.password ? (juce::juce_wchar) 0x2022 : 0);
+                if (f.multiline)
+                    if (auto* ed = w->getTextEditor (f.id)) { ed->setMultiLine (true); ed->setReturnKeyStartsNewLine (true); ed->setSize (420, 80); }
+            }
+        }
+        w->addButton (okText, 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([w, fields, toggles, done] (int r) {
+            if (r != 1) return;
+            std::map<juce::String, juce::String> out;
+            for (auto& f : fields)
+                if (! f.toggle) out[f.id] = w->getTextEditorContents (f.id);
+            for (auto& t : *toggles) out[t->getComponentID()] = t->getToggleState() ? "1" : "0";
+            done (out);
+        }), true);
+    }
+};
+
+juce::TextButton* button (juce::Component& parent, juce::OwnedArray<juce::TextButton>& keep, const juce::String& text, std::function<void()> click)
+{
+    auto* b = keep.add (new juce::TextButton (text));
+    b->onClick = std::move (click);
+    parent.addAndMakeVisible (b);
+    return b;
+}
+
+} // namespace
+
+// ============================================================================ player
+
+CommunityPlayer::CommunityPlayer (Studio& s) : st (s) { formats.registerBasicFormats(); }
+
+CommunityPlayer::~CommunityPlayer()
+{
+    stop();
+    if (attached) st.audioDevices().removeAudioCallback (&out);
+    out.setSource (nullptr);
+}
+
+void CommunityPlayer::play (const juce::String& id, const juce::File& f)
+{
+    stop();
+    auto* r = formats.createReaderFor (f);
+    if (! r) { problem ("Couldn't play", "That song's audio couldn't be read."); return; }
+    if (st.isPlaying()) st.stop();
+    reader = std::make_unique<juce::AudioFormatReaderSource> (r, true);
+    transport.setSource (reader.get(), 0, nullptr, r->sampleRate, 2);
+    out.setSource (&transport);
+    if (! attached) { st.audioDevices().addAudioCallback (&out); attached = true; }
+    songId = id;
+    transport.setPosition (0);
+    transport.start();
+    startTimerHz (8);
+    if (onChange) onChange();
+}
+
+void CommunityPlayer::stop()
+{
+    transport.stop();
+    transport.setSource (nullptr);
+    reader.reset();
+    songId.clear();
+    stopTimer();
+    if (onChange) onChange();
+}
+
+bool CommunityPlayer::isPlaying (const juce::String& id) const { return songId == id && transport.isPlaying(); }
+double CommunityPlayer::position() const { return transport.getCurrentPosition(); }
+double CommunityPlayer::length() const { return transport.getLengthInSeconds(); }
+void CommunityPlayer::seek (double s) { transport.setPosition (s); }
+
+// ============================================================================ rows
+
+struct SongRow : juce::Component
+{
+    SongRow (CommunityView& v, juce::var s) : view (v), song (s)
+    {
+        id = song["id"].toString();
+        play = button (*this, buttons, "Play", [this] { togglePlay(); });
+        like = button (*this, buttons, "", [this] { toggleLike(); });
+        comments = button (*this, buttons, "", [this] { showComments(); });
+        if ((bool) song["allow_remix"]) remix = button (*this, buttons, "Remix", [this] { doRemix(); });
+        more = button (*this, buttons, "...", [this] { showMore(); });
+        user = button (*this, buttons, "@" + song["username"].toString(), [this] {
+            view.showUser (song["owner"].toString(), song["username"].toString()); });
+        user->setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+        user->setColour (juce::TextButton::textColourOffId, col::accent2);
+        play->setTooltip ("Play / stop (plays through your audio output)");
+        update();
+    }
+    void update()
+    {
+        const bool on = view.player.isPlaying (id);
+        play->setButtonText (on ? "Stop" : "Play");
+        like->setButtonText (juce::String::fromUTF8 ((bool) song["liked"] ? "\xe2\x99\xa5 " : "\xe2\x99\xa1 ") + song["likes"].toString());
+        like->setColour (juce::TextButton::textColourOffId, (bool) song["liked"] ? col::record : col::text);
+        comments->setButtonText ("Comments " + song["comments"].toString());
+        repaint();
+    }
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().reduced (2);
+        g.setColour (col::panel2);
+        g.fillRoundedRectangle (r.toFloat(), 10);
+        if (view.player.current() == id)
+        {
+            g.setColour (col::accent);
+            g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 10, 1.5f);
+        }
+        auto t = r.reduced (16, 10);
+        g.setColour (col::text);
+        g.setFont (font (17, true));
+        g.drawText (song["title"].toString(), t.removeFromTop (24), juce::Justification::centredLeft, true);
+        t.removeFromTop (24);   // the @name button lives here
+        g.setColour (col::dim);
+        g.setFont (font (12.5f));
+        juce::String line = ago (song["created_at"]) + "  -  " + mmss ((double) song["duration_s"]) + "  -  " + song["plays"].toString() + " plays";
+        if (! song["bpm"].isVoid() && (double) song["bpm"] > 0) line << "  -  " << juce::String ((double) song["bpm"], 0) << " BPM";
+        if (song["song_key"].toString().isNotEmpty()) line << "  -  " << song["song_key"].toString();
+        if (song["remix_of_title"].toString().isNotEmpty())
+            line << "  -  remix of \"" << song["remix_of_title"].toString() << "\" by @" << song["remix_of_username"].toString();
+        g.drawText (line, t.removeFromTop (18), juce::Justification::centredLeft, true);
+        juce::String tags;
+        if (auto* a = song["tags"].getArray()) for (auto& x : *a) tags << "#" << x.toString() << "  ";
+        if (tags.isNotEmpty() || song["description"].toString().isNotEmpty())
+        {
+            g.setColour (col::dim.brighter (0.2f));
+            g.drawText (tags + song["description"].toString().replaceCharacters ("\r\n", "  "), t.removeFromTop (18), juce::Justification::centredLeft, true);
+        }
+        // the progress line, click to jump
+        if (view.player.current() == id && view.player.length() > 0)
+        {
+            auto bar = progressArea().toFloat();
+            g.setColour (col::line);
+            g.fillRoundedRectangle (bar, 2);
+            g.setColour (col::accent);
+            g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * (float) (view.player.position() / view.player.length())), 2);
+            g.setColour (col::dim);
+            g.setFont (font (11));
+            g.drawText (mmss (view.player.position()) + " / " + mmss (view.player.length()), bar.translated (0, 6).withHeight (14).toNearestInt(),
+                        juce::Justification::centredRight);
+        }
+    }
+    juce::Rectangle<int> progressArea() const { return { 16, getHeight() - 22, getWidth() - 32 - 470, 4 }; }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        auto a = progressArea().expanded (0, 8);
+        if (view.player.current() == id && a.contains (e.getPosition()) && view.player.length() > 0)
+            view.player.seek (view.player.length() * (e.x - a.getX()) / (double) a.getWidth());
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (16, 12);
+        user->setBounds (r.getX() - 6, r.getY() + 24, juce::jmin (220, 20 + (int) user->getButtonText().length() * 8), 22);
+        auto b = r.removeFromRight (460).withSizeKeepingCentre (460, 32).withY (getHeight() / 2 - 16);
+        more->setBounds (b.removeFromRight (40)); b.removeFromRight (6);
+        if (remix) { remix->setBounds (b.removeFromRight (80)); b.removeFromRight (6); }
+        comments->setBounds (b.removeFromRight (120)); b.removeFromRight (6);
+        like->setBounds (b.removeFromRight (70)); b.removeFromRight (6);
+        play->setBounds (b.removeFromRight (80));
+    }
+
+    juce::File cached() const { return cacheFolder().getChildFile ("songs").getChildFile (id + ".ogg"); }
+    void togglePlay()
+    {
+        if (view.player.isPlaying (id)) { view.player.stop(); return; }
+        auto f = cached();
+        if (f.existsAsFile()) { view.player.play (id, f); rpc ("count_play", obj ({ { "song", id } }), [] (const Result&) {}); return; }
+        play->setButtonText ("Loading...");
+        juce::Component::SafePointer<SongRow> sp (this);
+        download ("songs", song["audio_path"].toString(), f, [sp, f] (const Result& r) {
+            if (! sp) return;
+            if (! r.ok()) { problem ("Couldn't play", r.error); sp->update(); return; }
+            sp->view.player.play (sp->id, f);
+            rpc ("count_play", obj ({ { "song", sp->id } }), [] (const Result&) {});
+        });
+    }
+    void toggleLike()
+    {
+        const bool was = (bool) song["liked"];
+        song.getDynamicObject()->setProperty ("liked", ! was);
+        song.getDynamicObject()->setProperty ("likes", (int) song["likes"] + (was ? -1 : 1));
+        update();
+        juce::Component::SafePointer<SongRow> sp (this);
+        auto undoOnFail = [sp, was] (const Result& r) {
+            if (r.ok() || ! sp) return;
+            sp->song.getDynamicObject()->setProperty ("liked", was);
+            sp->song.getDynamicObject()->setProperty ("likes", (int) sp->song["likes"] + (was ? 1 : -1));
+            sp->update();
+            problem ("Couldn't save the like", r.error);
+        };
+        if (was) del ("likes?song_id=eq." + id + "&user_id=eq." + me().id, undoOnFail);
+        else post ("likes", obj ({ { "song_id", id }, { "user_id", me().id } }), undoOnFail, false);
+    }
+    void showComments();
+    void doRemix();
+    void showMore();
+
+    CommunityView& view;
+    juce::var song;
+    juce::String id;
+    juce::OwnedArray<juce::TextButton> buttons;
+    juce::TextButton *play = nullptr, *like = nullptr, *comments = nullptr, *remix = nullptr, *more = nullptr, *user = nullptr;
+};
+
+// the comments on a song, in a window
+struct CommentsPanel : juce::Component
+{
+    CommentsPanel (CommunityView& v, juce::String songId, juce::String owner) : view (v), song (songId), songOwner (owner)
+    {
+        addAndMakeVisible (scroller);
+        scroller.setViewedComponent (&inner, false);
+        addAndMakeVisible (box);
+        box.setTextToShowWhenEmpty ("Say something nice (or useful)...", col::dim);
+        box.onReturnKey = [this] { send(); };
+        addAndMakeVisible (atTime);
+        atTime.setButtonText ("at the moment playing now");
+        atTime.setVisible (view.player.current() == song);
+        addAndMakeVisible (sendButton);
+        sendButton.setButtonText ("Post");
+        sendButton.onClick = [this] { send(); };
+        setSize (560, 520);
+        load();
+    }
+    void load()
+    {
+        juce::Component::SafePointer<CommentsPanel> sp (this);
+        get ("comments?select=id,body,at_seconds,created_at,user_id,profiles(username)&song_id=eq." + song + "&order=created_at.asc",
+             [sp] (const Result& r) {
+                 if (! sp) return;
+                 sp->items = r.ok() ? r.json : juce::var();
+                 sp->error = r.ok() ? juce::String() : r.error;
+                 sp->layoutItems();
+             });
+    }
+    void layoutItems()
+    {
+        removes.clear();
+        int y = 4;
+        const int w = scroller.getWidth() - 16;
+        heights.clear();
+        if (auto* a = items.getArray())
+            for (auto& c : *a)
+            {
+                const int h = 22 + 18 * juce::jmax (1, (int) std::ceil (juce::GlyphArrangement::getStringWidth (font (13), c["body"].toString()) / (float) juce::jmax (100, w - 20)));
+                heights.push_back (h);
+                if (c["user_id"].toString() == me().id || songOwner == me().id || me().admin)
+                {
+                    auto* b = removes.add (new juce::TextButton ("x"));
+                    b->setTooltip ("Remove this comment");
+                    const auto cid = c["id"].toString();
+                    b->onClick = [this, cid] {
+                        juce::Component::SafePointer<CommentsPanel> sp (this);
+                        del ("comments?id=eq." + cid, [sp] (const Result& r) { if (sp) { if (! r.ok()) problem ("Couldn't remove it", r.error); sp->load(); } });
+                    };
+                    inner.addAndMakeVisible (b);
+                    b->setBounds (w - 26, y + 2, 22, 20);
+                }
+                y += h + 8;
+            }
+        inner.setSize (w, juce::jmax (y, scroller.getHeight()));
+        inner.repaint();
+    }
+    struct Inner : juce::Component
+    {
+        CommentsPanel* p = nullptr;
+        void paint (juce::Graphics& g) override
+        {
+            if (p->error.isNotEmpty()) { g.setColour (col::record); g.setFont (font (13)); g.drawText (p->error, getLocalBounds().reduced (8), juce::Justification::topLeft); return; }
+            auto* a = p->items.getArray();
+            if (! a || a->isEmpty())
+            {
+                g.setColour (col::dim); g.setFont (font (13));
+                g.drawText ("No comments yet.", getLocalBounds().reduced (8), juce::Justification::topLeft);
+                return;
+            }
+            int y = 4;
+            for (int i = 0; i < a->size(); ++i)
+            {
+                auto& c = a->getReference (i);
+                const int h = p->heights[(size_t) i];
+                g.setColour (col::panel2);
+                g.fillRoundedRectangle (0, (float) y, (float) getWidth(), (float) h + 4, 6);
+                g.setColour (col::accent2);
+                g.setFont (font (12.5f, true));
+                juce::String head = "@" + c["profiles"]["username"].toString() + "   ";
+                g.drawText (head, 10, y + 4, getWidth() - 40, 16, juce::Justification::centredLeft);
+                g.setColour (col::dim);
+                g.setFont (font (11.5f));
+                juce::String when = ago (c["created_at"]);
+                if (! c["at_seconds"].isVoid()) when = "at " + mmss ((double) c["at_seconds"]) + "  -  " + when;
+                g.drawText (when, 10 + (int) juce::GlyphArrangement::getStringWidth (font (12.5f, true), head), y + 4, 300, 16, juce::Justification::centredLeft);
+                g.setColour (col::text);
+                g.setFont (font (13));
+                g.drawFittedText (c["body"].toString(), 10, y + 22, getWidth() - 44, h - 20, juce::Justification::topLeft, 20, 1.0f);
+                y += h + 8;
+            }
+        }
+    } inner;
+    void send()
+    {
+        const auto text = box.getText().trim();
+        if (text.isEmpty()) return;
+        auto body = obj ({ { "song_id", song }, { "user_id", me().id }, { "body", text } });
+        if (atTime.isVisible() && atTime.getToggleState()) body.getDynamicObject()->setProperty ("at_seconds", view.player.position());
+        sendButton.setEnabled (false);
+        juce::Component::SafePointer<CommentsPanel> sp (this);
+        post ("comments", body, [sp] (const Result& r) {
+            if (! sp) return;
+            sp->sendButton.setEnabled (true);
+            if (! r.ok()) { problem ("Couldn't post it", r.error); return; }
+            sp->box.clear();
+            sp->load();
+            sp->view.refresh();
+        }, false);
+    }
+    void resized() override
+    {
+        inner.p = this;
+        auto r = getLocalBounds().reduced (12);
+        auto bottom = r.removeFromBottom (32);
+        sendButton.setBounds (bottom.removeFromRight (80));
+        bottom.removeFromRight (8);
+        box.setBounds (bottom);
+        r.removeFromBottom (4);
+        atTime.setBounds (r.removeFromBottom (24));
+        r.removeFromBottom (6);
+        scroller.setBounds (r);
+        layoutItems();
+    }
+    CommunityView& view;
+    juce::String song, songOwner, error;
+    juce::var items;
+    std::vector<int> heights;
+    juce::Viewport scroller;
+    juce::TextEditor box;
+    juce::ToggleButton atTime;
+    juce::TextButton sendButton;
+    juce::OwnedArray<juce::TextButton> removes;
+};
+
+void SongRow::showComments()
+{
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (new CommentsPanel (view, id, song["owner"].toString()));
+    o.dialogTitle = "Comments - " + song["title"].toString();
+    o.dialogBackgroundColour = col::panel;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = true;
+    o.launchAsync();
+}
+
+void SongRow::doRemix()
+{
+    auto go = [this] {
+        const auto path = song["project_path"].toString();
+        auto f = cacheFolder().getChildFile ("remix").getChildFile (id + ".roomtonepack");
+        info ("Remix", "Downloading \"" + song["title"].toString() + "\" with all its tracks...");
+        juce::Component::SafePointer<SongRow> sp (this);
+        const auto songId = id, title = song["title"].toString();
+        auto* v = &view;
+        download ("songs", path, f, [sp, v, f, songId, title] (const Result& r) {
+            if (! r.ok()) { problem ("Couldn't get it", r.error); return; }
+            auto folder = v->host.songsFolder().getChildFile ("Remixes");
+            folder.createDirectory();
+            const auto song = v->st.importPack (f.getFullPathName().toStdString(), folder.getFullPathName().toStdString());
+            if (song.empty()) { problem ("Couldn't open it", "The song's file didn't unpack."); return; }
+            v->st.setSongTag ("remixOf", songId.toStdString());
+            v->st.setSongTag ("cloudProject", {});
+            v->st.saveAs (song);
+            if (v->host.openSongFile) v->host.openSongFile (juce::File (song));
+            info ("Your remix", "\"" + title + "\" is open as your own copy (in Documents/Roomtone/Remixes). Change anything you like; "
+                                "when you publish it, it shows as a remix of the original.");
+        });
+    };
+    if (view.host.confirmDiscard) view.host.confirmDiscard (go); else go();
+}
+
+void SongRow::showMore()
+{
+    const auto owner = song["owner"].toString(), uname = song["username"].toString();
+    const bool mine = owner == me().id;
+    juce::Component::SafePointer<SongRow> sp (this);
+    get ("follows?select=followee&follower=eq." + me().id + "&followee=eq." + owner, [sp, owner, uname, mine] (const Result& fr) {
+        if (! sp) return;
+        const bool following = fr.ok() && fr.json.size() > 0;
+        juce::PopupMenu m;
+        if (! mine)
+        {
+            m.addItem (1, following ? "Unfollow @" + uname : "Follow @" + uname);
+            m.addItem (2, "Report this song...");
+            m.addItem (3, "Block @" + uname + "...");
+        }
+        if (mine) m.addItem (4, "Delete this song...");
+        if (me().admin && ! mine) m.addItem (5, "Hide this song (admin)");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (sp->more), [sp, owner, uname, following] (int r) {
+            if (! sp) return;
+            auto& v = sp->view;
+            const auto songId = sp->id;
+            auto after = [&v] (const juce::String& what) { return [&v, what] (const Result& res) {
+                if (! res.ok()) problem ("Couldn't " + what, res.error); else v.refresh(); }; };
+            if (r == 1)
+            {
+                if (following) del ("follows?follower=eq." + me().id + "&followee=eq." + owner, after ("unfollow"));
+                else post ("follows", obj ({ { "follower", me().id }, { "followee", owner } }), after ("follow"), false);
+            }
+            if (r == 2)
+                Ask::show ("Report", "Tell the community's admin what's wrong with this song.", { { "reason", "Reason", "" } }, "Report",
+                           [songId] (auto f) {
+                               if (f["reason"].trim().isEmpty()) return;
+                               post ("reports", obj ({ { "reporter", me().id }, { "song_id", songId }, { "reason", f["reason"].trim() } }),
+                                     [] (const Result& res) { if (res.ok()) info ("Thanks", "The admin will look at it."); else problem ("Couldn't report", res.error); }, false);
+                           });
+            if (r == 3)
+                juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Block @" + uname + "?",
+                    "You won't see each other's songs, and they can't comment on yours or add you to songs. You can unblock in Profile.",
+                    "Block", "Cancel", nullptr, juce::ModalCallbackFunction::create ([owner, &v] (int ok) {
+                        if (ok) post ("blocks", obj ({ { "blocker", me().id }, { "blocked", owner } }), [&v] (const Result& res) {
+                            if (! res.ok()) problem ("Couldn't block", res.error); else v.refresh(); }, false);
+                    }));
+            if (r == 4)
+                juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "Delete \"" + sp->song["title"].toString() + "\"?",
+                    "It's removed from the community for everyone, with its likes and comments. This can't be undone. (The song on your computer stays.)",
+                    "Delete", "Cancel", nullptr, juce::ModalCallbackFunction::create ([songId, &v] (int ok) {
+                        if (ok) del ("songs?id=eq." + songId, [&v] (const Result& res) {
+                            if (! res.ok()) problem ("Couldn't delete", res.error); else v.refresh(); });
+                    }));
+            if (r == 5) patch ("songs?id=eq." + songId, obj ({ { "hidden", true } }), after ("hide it"));
+        });
+    });
+}
+
+// a song shared for collaborating
+struct ProjectRow : juce::Component
+{
+    ProjectRow (CommunityView& v, juce::var p) : view (v), proj (p)
+    {
+        id = proj["id"].toString();
+        mineToOwn = proj["owner"].toString() == me().id;
+        if (auto* vs = proj["project_versions"].getArray())
+            for (auto& x : *vs) if ((int) x["n"] > (int) latest["n"]) latest = x;
+        open = button (*this, buttons, "Open latest", [this] { openVersion (latest); });
+        history = button (*this, buttons, "Versions", [this] { showVersions(); });
+        if (mineToOwn) people = button (*this, buttons, "Add people", [this] { addPeople(); });
+        leave = button (*this, buttons, mineToOwn ? "Delete" : "Leave", [this] { leaveOrDelete(); });
+        open->setEnabled (latest.isObject());
+    }
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().reduced (2);
+        g.setColour (col::panel2);
+        g.fillRoundedRectangle (r.toFloat(), 10);
+        const bool isOpen = view.st.songTag ("cloudProject") == id.toStdString();
+        if (isOpen) { g.setColour (col::play); g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 10, 1.5f); }
+        auto t = r.reduced (16, 10);
+        g.setColour (col::text);
+        g.setFont (font (17, true));
+        g.drawText (proj["title"].toString() + (isOpen ? "   (open now)" : ""), t.removeFromTop (24), juce::Justification::centredLeft, true);
+        g.setColour (col::dim);
+        g.setFont (font (12.5f));
+        juce::String who;
+        if (auto* ms = proj["project_members"].getArray())
+            for (auto& m : *ms) who << (who.isEmpty() ? "" : ", ") << "@" << m["profiles"]["username"].toString()
+                                    << (m["role"].toString() == "owner" ? " (owner)" : m["role"].toString() == "viewer" ? " (listens)" : "");
+        g.drawText (who, t.removeFromTop (18), juce::Justification::centredLeft, true);
+        if (latest.isObject())
+        {
+            juce::String l = "Version " + latest["n"].toString() + " by @" + latest["profiles"]["username"].toString() + "  -  " + ago (latest["created_at"]);
+            if (latest["note"].toString().isNotEmpty()) l << "  -  \"" << latest["note"].toString() << "\"";
+            g.drawText (l, t.removeFromTop (18), juce::Justification::centredLeft, true);
+        }
+    }
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced (16, 12).removeFromRight (420);
+        b = b.withSizeKeepingCentre (b.getWidth(), 32);
+        leave->setBounds (b.removeFromRight (80)); b.removeFromRight (6);
+        if (people) { people->setBounds (b.removeFromRight (100)); b.removeFromRight (6); }
+        history->setBounds (b.removeFromRight (90)); b.removeFromRight (6);
+        open->setBounds (b.removeFromRight (110));
+    }
+    void openVersion (juce::var ver)
+    {
+        if (! ver.isObject()) return;
+        auto* v = &view;
+        const auto pid = id, title = proj["title"].toString();
+        auto go = [v, ver, pid, title] {
+            auto f = cacheFolder().getChildFile ("projects").getChildFile (pid + "-" + ver["n"].toString() + ".roomtonepack");
+            auto then = [v, ver, pid, title, f] {
+                auto folder = v->host.songsFolder().getChildFile ("Shared");
+                folder.createDirectory();
+                const auto song = v->st.importPack (f.getFullPathName().toStdString(), folder.getFullPathName().toStdString());
+                if (song.empty()) { problem ("Couldn't open it", "The song's file didn't unpack."); return; }
+                v->st.setSongTag ("cloudProject", pid.toStdString());
+                v->st.setSongTag ("cloudVersion", ver["n"].toString().toStdString());
+                v->st.setSongTag ("cloudTitle", title.toStdString());
+                v->st.saveAs (song);
+                if (v->host.openSongFile) v->host.openSongFile (juce::File (song));
+                v->refresh();
+            };
+            if (f.existsAsFile()) { then(); return; }
+            download ("projects", ver["pack_path"].toString(), f, [then] (const Result& r) {
+                if (! r.ok()) { problem ("Couldn't get it", r.error); return; }
+                then();
+            });
+        };
+        if (view.host.confirmDiscard) view.host.confirmDiscard (go); else go();
+    }
+    void showVersions()
+    {
+        juce::PopupMenu m;
+        std::vector<juce::var> vs;
+        if (auto* a = proj["project_versions"].getArray()) for (auto& x : *a) vs.push_back (x);
+        std::sort (vs.begin(), vs.end(), [] (auto& a, auto& b) { return (int) a["n"] > (int) b["n"]; });
+        m.addSectionHeader ("Open a version (opens as a copy; the others stay)");
+        for (size_t i = 0; i < vs.size(); ++i)
+            m.addItem ((int) i + 1, "Version " + vs[i]["n"].toString() + "  -  @" + vs[i]["profiles"]["username"].toString() + ", " + ago (vs[i]["created_at"])
+                                       + (vs[i]["note"].toString().isNotEmpty() ? "  -  " + vs[i]["note"].toString() : juce::String()));
+        juce::Component::SafePointer<ProjectRow> sp (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (history), [sp, vs] (int r) {
+            if (sp && r > 0) sp->openVersion (vs[(size_t) r - 1]);
+        });
+    }
+    void addPeople()
+    {
+        const auto pid = id;
+        auto* v = &view;
+        Ask::show ("Add someone to \"" + proj["title"].toString() + "\"",
+                   "Their Roomtone username. Editors can send new versions; listeners can only open them.",
+                   { { "who", "Username", "" }, { "listen", "Can only listen (not send changes)", "0", false, false, true } }, "Add",
+                   [pid, v] (auto f) {
+                       rpc ("add_member", obj ({ { "p", pid }, { "who", f["who"].trim().trimCharactersAtStart ("@") },
+                                                 { "as_role", f["listen"] == "1" ? "viewer" : "editor" } }),
+                            [v, who = f["who"]] (const Result& r) {
+                                if (! r.ok()) problem ("Couldn't add them", r.error);
+                                else { info ("Added", "@" + who.trim().trimCharactersAtStart ("@") + " can now open this song from their Shared songs."); v->refresh(); }
+                            });
+                   });
+    }
+    void leaveOrDelete()
+    {
+        const auto pid = id;
+        auto* v = &view;
+        if (mineToOwn)
+            juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "Delete \"" + proj["title"].toString() + "\" for everyone?",
+                "Everyone loses access to it and all its versions on the server. Copies already on people's computers stay. This can't be undone.",
+                "Delete", "Cancel", nullptr, juce::ModalCallbackFunction::create ([pid, v] (int ok) {
+                    if (ok) del ("projects?id=eq." + pid, [v] (const Result& r) { if (! r.ok()) problem ("Couldn't delete", r.error); v->refresh(); });
+                }));
+        else
+            del ("project_members?project_id=eq." + pid + "&user_id=eq." + me().id, [v] (const Result& r) {
+                if (! r.ok()) problem ("Couldn't leave", r.error); v->refresh(); });
+    }
+    CommunityView& view;
+    juce::var proj, latest;
+    juce::String id;
+    bool mineToOwn = false;
+    juce::OwnedArray<juce::TextButton> buttons;
+    juce::TextButton *open = nullptr, *history = nullptr, *people = nullptr, *leave = nullptr;
+};
+
+// a plain row: some text and up to three buttons
+struct TextRow : juce::Component
+{
+    TextRow (juce::String headline, juce::String detail) : head (headline), sub (detail) {}
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().reduced (2);
+        if (card) { g.setColour (col::panel2); g.fillRoundedRectangle (r.toFloat(), 10); }
+        auto t = r.reduced (16, 8);
+        t.removeFromRight (rightSpace);
+        g.setColour (headColour);
+        g.setFont (font (headSize, true));
+        g.drawText (head, t.removeFromTop ((int) headSize + 8), juce::Justification::centredLeft, true);
+        g.setColour (col::dim);
+        g.setFont (font (13));
+        g.drawFittedText (sub, t, juce::Justification::topLeft, 6, 1.0f);
+    }
+    juce::TextButton* add (const juce::String& text, std::function<void()> click, int width = 120)
+    {
+        auto* b = button (*this, buttons, text, std::move (click));
+        b->setSize (width, 32);
+        rightSpace += width + 6;
+        return b;
+    }
+    void resized() override
+    {
+        int x = getWidth() - 16;
+        for (auto* b : buttons) { x -= b->getWidth(); b->setTopLeftPosition (x, getHeight() / 2 - 16); x -= 6; }
+    }
+    juce::String head, sub;
+    juce::Colour headColour { col::text };
+    float headSize = 16;
+    bool card = true;
+    int rightSpace = 0;
+    juce::OwnedArray<juce::TextButton> buttons;
+};
+
+// ============================================================================ the view
+
+CommunityView::CommunityView (Studio& s, CommunityHost h) : st (s), host (std::move (h)), player (s)
+{
+    const char* names[] = { "Everyone", "Following", "My songs", "Shared songs", "Invites", "Profile" };
+    for (int i = 0; i < numPages; ++i)
+        button (*this, nav, names[i], [this, i] { showPage (i); })->setClickingTogglesState (false);
+    addAndMakeVisible (back);
+    back.onClick = [this] { player.stop(); if (host.close) host.close(); };
+    addAndMakeVisible (title);
+    title.setFont (font (24, true));
+    addAndMakeVisible (status);
+    status.setFont (font (13));
+    status.setColour (juce::Label::textColourId, col::dim);
+    addAndMakeVisible (scroller);
+    scroller.setViewedComponent (&list, false);
+    scroller.setScrollBarsShown (true, false);
+    player.onChange = [this] { for (auto* r : rows) if (auto* sr = dynamic_cast<SongRow*> (r)) sr->update(); };
+    onSignInChanged() = [sp = juce::Component::SafePointer<CommunityView> (this)] { if (sp) sp->rebuild(); };
+    rebuild();
+    if (configured() && ! signedIn())
+        restoreSession ([sp = juce::Component::SafePointer<CommunityView> (this)] (bool) { if (sp) sp->rebuild(); });
+}
+
+CommunityView::~CommunityView() { onSignInChanged() = nullptr; }
+
+void CommunityView::paint (juce::Graphics& g)
+{
+    g.fillAll (col::bg);
+    g.setColour (col::panel);
+    g.fillRect (0, 0, 200, getHeight());
+    g.setColour (col::line);
+    g.drawVerticalLine (200, 0, (float) getHeight());
+    g.setColour (col::text);
+    g.setFont (font (15, true));
+    g.drawText ("Community", 20, 16, 170, 22, juce::Justification::centredLeft);
+    if (signedIn())
+    {
+        g.setColour (col::dim);
+        g.setFont (font (12));
+        g.drawText ("@" + me().username + (me().admin ? "  (admin)" : ""), 20, 38, 170, 16, juce::Justification::centredLeft);
+    }
+}
+
+void CommunityView::resized()
+{
+    auto r = getLocalBounds();
+    auto side = r.removeFromLeft (200).reduced (12, 0);
+    side.removeFromTop (66);
+    for (auto* b : nav) { b->setBounds (side.removeFromTop (36)); side.removeFromTop (6); }
+    back.setBounds (side.removeFromBottom (36).translated (0, -12));
+    r.removeFromLeft (1);
+    auto main = r.reduced (20, 14);
+    auto top = main.removeFromTop (36);
+    title.setBounds (top.removeFromLeft (main.getWidth() / 2));
+    status.setBounds (top);
+    main.removeFromTop (10);
+    scroller.setBounds (main);
+    if (form) form->setBounds (main.withTrimmedTop (20).withWidth (juce::jmin (560, main.getWidth())).withHeight (juce::jmin (520, main.getHeight())));
+    int y = 0;
+    for (auto* row : rows) { row->setBounds (0, y, scroller.getWidth() - 10, row->getHeight()); y += row->getHeight() + 10; }
+    list.setSize (scroller.getWidth() - 10, juce::jmax (y, 10));
+}
+
+void CommunityView::setStatus (const juce::String& s, bool error)
+{
+    status.setText (s, juce::dontSendNotification);
+    status.setColour (juce::Label::textColourId, error ? col::record : col::dim);
+    status.setJustificationType (juce::Justification::centredRight);
+}
+
+juce::Component* CommunityView::addRow (std::unique_ptr<juce::Component> c, int height)
+{
+    c->setSize (scroller.getWidth() - 10, height);
+    list.addAndMakeVisible (c.get());
+    rows.add (c.release());
+    resized();
+    return rows.getLast();
+}
+
+void CommunityView::clearRows()
+{
+    rows.clear();
+    resized();
+}
+
+void CommunityView::rebuild()
+{
+    form.reset();
+    clearRows();
+    const bool in = signedIn();
+    for (auto* b : nav) b->setVisible (in);
+    scroller.setVisible (in);
+    if (! configured()) { showServerSetup(); return; }
+    if (! in) { showSignIn(); return; }
+    showPage (page);
+    repaint();
+}
+
+void CommunityView::showServerSetup()
+{
+    title.setText ("Set up the community", juce::dontSendNotification);
+    setStatus ({});
+    struct Setup : juce::Component
+    {
+        Setup()
+        {
+            for (auto* c : std::initializer_list<juce::Component*> { &url, &key, &save })
+                addAndMakeVisible (c);
+            url.setTextToShowWhenEmpty ("Server address (https://....supabase.co)", col::dim);
+            key.setTextToShowWhenEmpty ("Public (anon) key", col::dim);
+            url.setText (serverUrl()); key.setText (serverKey());
+            save.setButtonText ("Save");
+        }
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (col::dim);
+            g.setFont (font (13.5f));
+            g.drawFittedText ("Roomtone's community runs on a small free server that the community's admin sets up once "
+                              "(see Community/README.md). If someone invited you, they'll give you these two lines, or your "
+                              "copy of Roomtone already has them built in.", getLocalBounds().removeFromTop (90), juce::Justification::topLeft, 5);
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds();
+            r.removeFromTop (100);
+            url.setBounds (r.removeFromTop (34)); r.removeFromTop (10);
+            key.setBounds (r.removeFromTop (34)); r.removeFromTop (16);
+            save.setBounds (r.removeFromTop (36).removeFromLeft (120));
+        }
+        juce::TextEditor url, key;
+        juce::TextButton save;
+    };
+    auto s = std::make_unique<Setup>();
+    s->save.onClick = [this, p = s.get()] {
+        if (! p->url.getText().trim().startsWith ("https://")) { problem ("Server", "The address starts with https://"); return; }
+        setServer (p->url.getText(), p->key.getText());
+        rebuild();
+    };
+    addAndMakeVisible (*s);
+    form = std::move (s);
+    resized();
+}
+
+void CommunityView::showSignIn()
+{
+    title.setText ("Join the community", juce::dontSendNotification);
+    setStatus ({});
+    struct Auth : juce::Component
+    {
+        Auth()
+        {
+            for (auto* c : std::initializer_list<juce::Component*> { &email, &password, &username, &invite, &go, &switchMode, &server })
+                addAndMakeVisible (c);
+            email.setTextToShowWhenEmpty ("Email", col::dim);
+            password.setTextToShowWhenEmpty ("Password (8 or more characters)", col::dim);
+            password.setPasswordCharacter ((juce::juce_wchar) 0x2022);
+            username.setTextToShowWhenEmpty ("Username (3-24 letters, numbers, _)", col::dim);
+            invite.setTextToShowWhenEmpty ("Invite code (from whoever invited you)", col::dim);
+            server.setButtonText ("Server settings");
+            switchMode.onClick = [this] { creating = ! creating; update(); };
+            update();
+        }
+        void update()
+        {
+            username.setVisible (creating);
+            invite.setVisible (creating);
+            go.setButtonText (creating ? "Create my account" : "Sign in");
+            switchMode.setButtonText (creating ? "I have an account: sign in" : "New here? Create an account");
+            resized(); repaint();
+        }
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (col::dim);
+            g.setFont (font (13.5f));
+            g.drawFittedText (creating ? "The community is invite-only: you need a code from a member. Publish songs, follow people, "
+                                         "comment, remix, and make songs together."
+                                       : "Sign in to see the feed, publish, and work on shared songs.",
+                              getLocalBounds().removeFromTop (60), juce::Justification::topLeft, 3);
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds();
+            r.removeFromTop (70);
+            email.setBounds (r.removeFromTop (34)); r.removeFromTop (10);
+            password.setBounds (r.removeFromTop (34)); r.removeFromTop (10);
+            if (creating)
+            {
+                username.setBounds (r.removeFromTop (34)); r.removeFromTop (10);
+                invite.setBounds (r.removeFromTop (34)); r.removeFromTop (10);
+            }
+            r.removeFromTop (6);
+            auto b = r.removeFromTop (36);
+            go.setBounds (b.removeFromLeft (180));
+            b.removeFromLeft (10);
+            switchMode.setBounds (b.removeFromLeft (230));
+            r.removeFromTop (20);
+            server.setBounds (r.removeFromTop (30).removeFromLeft (140));
+        }
+        juce::TextEditor email, password, username, invite;
+        juce::TextButton go, switchMode, server;
+        bool creating = false;
+    };
+    auto a = std::make_unique<Auth>();
+    a->server.onClick = [this] { showServerSetup(); };
+    a->go.onClick = [this, p = a.get()] {
+        p->go.setEnabled (false);
+        setStatus ("Connecting...");
+        juce::Component::SafePointer<CommunityView> sp (this);
+        auto done = [sp] (const Result& r) {
+            if (! sp) return;
+            if (auto* f = dynamic_cast<juce::Component*> (sp->form.get()))
+                for (auto* c : f->getChildren()) if (auto* b = dynamic_cast<juce::TextButton*> (c)) b->setEnabled (true);
+            if (r.error == "CONFIRM")
+            {
+                sp->setStatus ({});
+                info ("Check your email", "We sent you a link to confirm your email address. Click it, then sign in here.");
+                return;
+            }
+            if (! r.ok()) { sp->setStatus (r.error, true); return; }
+            sp->setStatus ({});
+            sp->page = feedAll;
+            sp->rebuild();
+        };
+        if (p->creating)
+        {
+            if (p->password.getText().length() < 8) { setStatus ("The password needs 8 or more characters", true); p->go.setEnabled (true); return; }
+            signUp (p->email.getText(), p->password.getText(), p->username.getText(), p->invite.getText(), done);
+        }
+        else
+            signIn (p->email.getText(), p->password.getText(), done);
+    };
+    addAndMakeVisible (*a);
+    form = std::move (a);
+    resized();
+}
+
+void CommunityView::showPage (int p)
+{
+    page = p;
+    if (p != mySongs) { userFilter.clear(); userFilterName.clear(); }
+    for (int i = 0; i < nav.size(); ++i)
+        nav[i]->setColour (juce::TextButton::buttonColourId, i == page ? col::accent.withAlpha (0.35f) : col::panel2);
+    refresh();
+}
+
+void CommunityView::showUser (const juce::String& id, const juce::String& name)
+{
+    page = mySongs;
+    for (int i = 0; i < nav.size(); ++i)
+        nav[i]->setColour (juce::TextButton::buttonColourId, i == page && id == me().id ? col::accent.withAlpha (0.35f) : col::panel2);
+    userFilter = id;
+    userFilterName = name;
+    refresh();
+}
+
+void CommunityView::refresh()
+{
+    if (! signedIn()) return;
+    ++generation;   // replies to an older refresh are dropped
+    clearRows();
+    switch (page)
+    {
+        case feedAll: loadFeed (false, false); break;
+        case feedFollowing: loadFeed (true, false); break;
+        case mySongs: loadFeed (false, true); break;
+        case shared: loadShared(); break;
+        case invites: loadInvites(); break;
+        case profile: loadProfile(); break;
+        default: break;
+    }
+}
+
+void CommunityView::loadFeed (bool following, bool mine)
+{
+    const auto who = mine ? (userFilter.isNotEmpty() ? userFilter : me().id) : juce::String();
+    const bool own = mine && who == me().id;
+    title.setText (mine ? (own ? juce::String ("My songs") : "@" + userFilterName) : following ? juce::String ("Following") : juce::String ("Everyone"),
+                   juce::dontSendNotification);
+    if (own || page == feedAll)
+    {
+        auto top = std::make_unique<TextRow> (own ? "Publish the song that's open" : "Share what you're making",
+                                              "Publishes a mixdown of the open song (\"" + juce::File (st.projectPath()).getFileNameWithoutExtension()
+                                                  + "\") to the community. You can let people remix it.");
+        top->add ("Publish...", [this] { publish(); });
+        addRow (std::move (top), 74);
+    }
+    if (mine && ! own)
+    {
+        auto follow = std::make_unique<TextRow> ("@" + userFilterName, "Their published songs.");
+        auto* fb = follow->add ("Follow", {});
+        juce::Component::SafePointer<juce::TextButton> sb (fb);
+        const auto uid = who;
+        get ("follows?select=followee&follower=eq." + me().id + "&followee=eq." + uid, [sb, uid] (const Result& r) {
+            if (! sb) return;
+            const bool f = r.ok() && r.json.size() > 0;
+            sb->setButtonText (f ? "Unfollow" : "Follow");
+            sb->onClick = [sb, uid, f] {
+                auto done = [sb, f] (const Result& res) { if (sb && res.ok()) sb->setButtonText (f ? "Follow" : "Unfollow"); else if (! res.ok()) problem ("Couldn't", res.error); };
+                if (f) del ("follows?follower=eq." + me().id + "&followee=eq." + uid, done);
+                else post ("follows", obj ({ { "follower", me().id }, { "followee", uid } }), done, false);
+            };
+        });
+        addRow (std::move (follow), 64);
+    }
+    setStatus ("Loading...");
+    auto args = obj ({ { "following_only", following }, { "n", 30 } });
+    if (who.isNotEmpty()) args.getDynamicObject()->setProperty ("only_user", who);
+    juce::Component::SafePointer<CommunityView> sp (this);
+    const int gen = generation;
+    rpc ("feed", args, [sp, gen, following, own] (const Result& r) {
+        if (! sp || sp->generation != gen) return;
+        if (! r.ok()) { sp->setStatus (r.error, true); return; }
+        sp->setStatus (juce::String (r.json.size()) + (r.json.size() == 1 ? " song" : " songs"));
+        if (r.json.size() == 0)
+        {
+            auto e = std::make_unique<TextRow> ("Nothing here yet",
+                following ? "Follow people (the ... button on a song, or their @name) to see their songs here."
+                          : own ? "Publish your first song with the button above." : "Be the first: publish a song.");
+            e->card = false;
+            sp->addRow (std::move (e), 70);
+        }
+        if (auto* a = r.json.getArray())
+            for (auto& s : *a) sp->addRow (std::make_unique<SongRow> (*sp, s), 116);
+    });
+}
+
+void CommunityView::loadShared()
+{
+    title.setText ("Shared songs", juce::dontSendNotification);
+    const auto pid = juce::String (st.songTag ("cloudProject"));
+    if (pid.isNotEmpty())
+    {
+        auto top = std::make_unique<TextRow> ("Open now: \"" + juce::String (st.songTag ("cloudTitle")) + "\", from version " + juce::String (st.songTag ("cloudVersion")),
+                                              "Made changes? Send them as the next version; everyone on the song can open it. Earlier versions stay.");
+        top->headColour = col::play;
+        top->add ("Send my changes...", [this] { sendChanges(); }, 150);
+        addRow (std::move (top), 78);
+    }
+    else
+    {
+        auto top = std::make_unique<TextRow> ("Make a song together",
+                                              "Shares the open song (\"" + juce::File (st.projectPath()).getFileNameWithoutExtension()
+                                                  + "\") with people you choose. Each of you opens it, adds parts, and sends your changes as a new version.");
+        top->add ("Share the open song...", [this] { shareOpenSong(); }, 170);
+        addRow (std::move (top), 78);
+    }
+    setStatus ("Loading...");
+    juce::Component::SafePointer<CommunityView> sp (this);
+    get ("projects?select=id,title,owner,updated_at,project_members(role,user_id,profiles(username)),"
+         "project_versions(n,note,created_at,size_bytes,pack_path,profiles(username))&order=updated_at.desc",
+         [sp, gen = generation] (const Result& r) {
+             if (! sp || sp->generation != gen) return;
+             if (! r.ok()) { sp->setStatus (r.error, true); return; }
+             sp->setStatus (juce::String (r.json.size()) + " shared songs");
+             if (auto* a = r.json.getArray())
+                 for (auto& p : *a) sp->addRow (std::make_unique<ProjectRow> (*sp, p), 100);
+         });
+}
+
+void CommunityView::shareOpenSong()
+{
+    if (host.saveSong && ! host.saveSong()) { problem ("Save first", "Save the song first (Menu > Save), then share it."); return; }
+    const auto name = juce::File (st.projectPath()).getFileNameWithoutExtension();
+    Ask::show ("Share \"" + name + "\" to make it together",
+               "Uploads the song with all its tracks (recordings are compressed without losing quality). Then add people by username.",
+               { { "title", "Title", name }, { "who", "Add people now (usernames, separated by commas; optional)", "" } }, "Share",
+               [this] (auto f) {
+        const auto t = f["title"].trim().isEmpty() ? juce::String ("Untitled") : f["title"].trim();
+        auto pack = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("share", ".roomtonepack", false);
+        juce::MouseCursor::showWaitCursor();
+        const bool packed = st.exportPack (pack.getFullPathName().toStdString(), nullptr, true);
+        juce::MouseCursor::hideWaitCursor();
+        if (! packed) { problem ("Couldn't share", "The song couldn't be packed."); return; }
+        if (pack.getSize() > 50 * 1024 * 1024)
+        {
+            problem ("Too big to share", "This song is " + juce::File::descriptionOfSizeInBytes (pack.getSize()) + " packed; the free server takes "
+                     "50 MB a file. Trim long recordings, or bounce some tracks, then try again.");
+            pack.deleteFile();
+            return;
+        }
+        setStatus ("Sharing...");
+        juce::Component::SafePointer<CommunityView> sp (this);
+        auto body = obj ({ { "owner", me().id }, { "title", t }, { "bpm", st.tempo() } });
+        const auto people = juce::StringArray::fromTokens (f["who"], ",", "");
+        post ("projects", body, [sp, pack, t, people] (const Result& r) {
+            if (! sp) return;
+            if (! r.ok() || r.json.size() == 0) { sp->setStatus (r.error, true); pack.deleteFile(); return; }
+            const auto pid = r.json[0]["id"].toString();
+            const auto path = pid + "/" + uuid() + ".roomtonepack";
+            upload ("projects", path, pack, "application/zip", [sp, pack, pid, path, t, people] (const Result& u) {
+                const auto size = pack.getSize();
+                pack.deleteFile();
+                if (! sp) return;
+                if (! u.ok()) { sp->setStatus (u.error, true); return; }
+                rpc ("add_version", obj ({ { "p", pid }, { "pack", path }, { "size_bytes", (juce::int64) size }, { "note", "First version" } }),
+                     [sp, pid, t, people] (const Result& v) {
+                         if (! sp) return;
+                         if (! v.ok()) { sp->setStatus (v.error, true); return; }
+                         sp->st.setSongTag ("cloudProject", pid.toStdString());
+                         sp->st.setSongTag ("cloudVersion", v.json.toString().toStdString());
+                         sp->st.setSongTag ("cloudTitle", t.toStdString());
+                         if (sp->host.saveSong) sp->host.saveSong();
+                         for (auto who : people)
+                             if (who.trim().isNotEmpty())
+                                 rpc ("add_member", obj ({ { "p", pid }, { "who", who.trim().trimCharactersAtStart ("@") }, { "as_role", "editor" } }),
+                                      [who] (const Result& a) { if (! a.ok()) problem ("Couldn't add " + who.trim(), a.error); });
+                         sp->setStatus ("Shared");
+                         sp->showPage (shared);
+                     });
+            }, [sp] (float p) { if (sp) sp->setStatus ("Uploading " + juce::String (juce::roundToInt (p * 100)) + "%"); });
+        });
+    });
+}
+
+void CommunityView::sendChanges()
+{
+    const auto pid = juce::String (st.songTag ("cloudProject"));
+    const int base = juce::String (st.songTag ("cloudVersion")).getIntValue();
+    if (pid.isEmpty()) return;
+    if (host.saveSong && ! host.saveSong()) { problem ("Save first", "Save the song first, then send your changes."); return; }
+    juce::Component::SafePointer<CommunityView> sp (this);
+    get ("project_versions?select=n,profiles(username)&project_id=eq." + pid + "&order=n.desc&limit=1", [sp, pid, base] (const Result& r) {
+        if (! sp) return;
+        if (! r.ok()) { problem ("Couldn't check the song", r.error); return; }
+        const int latest = r.json.size() ? (int) r.json[0]["n"] : 0;
+        juce::String text = "A short note for the others (what you changed):";
+        if (latest > base)
+            text = "Heads up: @" + r.json[0]["profiles"]["username"].toString() + " sent version " + juce::String (latest)
+                 + " after the one you opened (" + juce::String (base) + "). Yours becomes version " + juce::String (latest + 1)
+                 + " and theirs stays in Versions; open it to combine parts if you need to.\n\n" + text;
+        Ask::show ("Send my changes", text, { { "note", "Note", "" } }, "Send", [sp, pid, base] (auto f) {
+            if (! sp) return;
+            auto pack = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("send", ".roomtonepack", false);
+            juce::MouseCursor::showWaitCursor();
+            const bool ok = sp->st.exportPack (pack.getFullPathName().toStdString(), nullptr, true);
+            juce::MouseCursor::hideWaitCursor();
+            if (! ok) { problem ("Couldn't send", "The song couldn't be packed."); return; }
+            const auto path = pid + "/" + uuid() + ".roomtonepack";
+            const auto note = f["note"].trim();
+            upload ("projects", path, pack, "application/zip", [sp, pack, pid, path, note, base] (const Result& u) {
+                const auto size = pack.getSize();
+                pack.deleteFile();
+                if (! sp) return;
+                if (! u.ok()) { sp->setStatus (u.error, true); problem ("Couldn't send", u.error); return; }
+                rpc ("add_version", obj ({ { "p", pid }, { "pack", path }, { "size_bytes", (juce::int64) size }, { "note", note }, { "base", base } }),
+                     [sp] (const Result& v) {
+                         if (! sp) return;
+                         if (! v.ok()) { problem ("Couldn't send", v.error); return; }
+                         sp->st.setSongTag ("cloudVersion", v.json.toString().toStdString());
+                         if (sp->host.saveSong) sp->host.saveSong();
+                         sp->setStatus ("Sent as version " + v.json.toString());
+                         sp->refresh();
+                     });
+            }, [sp] (float p) { if (sp) sp->setStatus ("Uploading " + juce::String (juce::roundToInt (p * 100)) + "%"); });
+        });
+    });
+}
+
+void CommunityView::publish()
+{
+    if (host.saveSong && ! host.saveSong()) { problem ("Save first", "Save the song first (Menu > Save), then publish it."); return; }
+    const auto name = juce::File (st.projectPath()).getFileNameWithoutExtension();
+    const auto remixOf = juce::String (st.songTag ("remixOf"));
+    Ask::show ("Publish \"" + name + "\"",
+               "Everyone in the community can listen to it. It's a mixdown of the whole song (compressed, about 1 MB a minute)."
+               + juce::String (remixOf.isNotEmpty() ? "\n\nThis is a remix: it shows which song it came from." : ""),
+               { { "title", "Title", name }, { "description", "About it (optional)", "", false, true },
+                 { "tags", "Tags, separated by commas (optional)", "" },
+                 { "remix", "Let people remix it (shares its tracks too)", "0", false, false, true } },
+               "Publish", [this, remixOf] (auto f) {
+        const auto t = f["title"].trim().isEmpty() ? juce::String ("Untitled") : f["title"].trim().substring (0, 100);
+        const bool remixable = f["remix"] == "1";
+        auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory);
+        auto ogg = tmp.getNonexistentChildFile ("publish", ".ogg", false);
+        auto pack = tmp.getNonexistentChildFile ("publish", ".roomtonepack", false);
+        double secs = 0;
+        setStatus ("Mixing down...");
+        juce::MouseCursor::showWaitCursor();
+        bool ok = st.renderToOgg (ogg.getFullPathName().toStdString(), &secs);
+        if (ok && remixable) ok = st.exportPack (pack.getFullPathName().toStdString(), nullptr, true);
+        juce::MouseCursor::hideWaitCursor();
+        if (! ok || secs < 0.5) { setStatus ({}); problem ("Couldn't publish", secs < 0.5 ? "The song is silent or empty." : "The mixdown failed."); return; }
+        if (remixable && pack.getSize() > 50 * 1024 * 1024)
+        {
+            problem ("Too big to share its tracks", "Packed with its tracks it's " + juce::File::descriptionOfSizeInBytes (pack.getSize())
+                     + " (the free server takes 50 MB). Publish without remixing, or trim the recordings.");
+            ogg.deleteFile(); pack.deleteFile(); setStatus ({});
+            return;
+        }
+        juce::StringArray tags;
+        for (auto tg : juce::StringArray::fromTokens (f["tags"], ",#", ""))
+            if (tg.trim().isNotEmpty() && tags.size() < 10) tags.add (tg.trim().toLowerCase().substring (0, 30));
+        juce::Array<juce::var> tagVars;
+        for (auto& tg : tags) tagVars.add (tg);
+        const auto base = me().id + "/" + uuid();
+        auto body = obj ({ { "owner", me().id }, { "title", t }, { "description", f["description"].trim().substring (0, 2000) },
+                           { "tags", tagVars }, { "audio_path", base + ".ogg" }, { "duration_s", secs }, { "bpm", st.tempo() },
+                           { "allow_remix", remixable } });
+        if (remixable) body.getDynamicObject()->setProperty ("project_path", base + ".roomtonepack");
+        if (remixOf.isNotEmpty()) body.getDynamicObject()->setProperty ("remix_of", remixOf);
+        juce::Component::SafePointer<CommunityView> sp (this);
+        auto insertRow = [sp, body] {
+            post ("songs", body, [sp] (const Result& r) {
+                if (! sp) return;
+                if (! r.ok()) { sp->setStatus (r.error, true); problem ("Couldn't publish", r.error); return; }
+                sp->setStatus ("Published");
+                sp->showPage (mySongs);
+            });
+        };
+        upload ("songs", base + ".ogg", ogg, "audio/ogg", [sp, ogg, pack, base, remixable, insertRow] (const Result& u) {
+            ogg.deleteFile();
+            if (! sp) { pack.deleteFile(); return; }
+            if (! u.ok()) { pack.deleteFile(); sp->setStatus (u.error, true); problem ("Couldn't publish", u.error); return; }
+            if (! remixable) { insertRow(); return; }
+            upload ("songs", base + ".roomtonepack", pack, "application/zip", [sp, pack, insertRow] (const Result& u2) {
+                pack.deleteFile();
+                if (! sp) return;
+                if (! u2.ok()) { sp->setStatus (u2.error, true); problem ("Couldn't publish", u2.error); return; }
+                insertRow();
+            }, [sp] (float p) { if (sp) sp->setStatus ("Uploading the tracks " + juce::String (juce::roundToInt (p * 100)) + "%"); });
+        }, [sp] (float p) { if (sp) sp->setStatus ("Uploading " + juce::String (juce::roundToInt (p * 100)) + "%"); });
+    });
+}
+
+void CommunityView::loadInvites()
+{
+    title.setText ("Invites", juce::dontSendNotification);
+    auto top = std::make_unique<TextRow> ("Invite a friend", "Makes a one-use code (good for 30 days). Send it with the text it gives you.");
+    top->add ("Make an invite code...", [this] {
+        Ask::show ("Invite a friend", "Who is it for? (only you see this)", { { "note", "Name", "" } }, "Make code", [this] (auto f) {
+            juce::Component::SafePointer<CommunityView> sp (this);
+            rpc ("create_invite", obj ({ { "for_whom", f["note"].trim() } }), [sp] (const Result& r) {
+                if (! r.ok()) { problem ("Couldn't make one", r.error); return; }
+                const auto code = r.json.toString();
+                juce::String text = "Join me on Roomtone!\n1. Get Roomtone: https://github.com/gcda3rd-coder/roomtone (Downloads)\n"
+                                    "2. Open it: Menu > Community > \"New here? Create an account\"\n3. Invite code: " + code;
+                if (! builtInServer())
+                    text << "\n4. If it asks for the server: " << serverUrl() << "\n   key: " << serverKey();
+                juce::SystemClipboard::copyTextToClipboard (text);
+                info ("Invite code: " + code, "Copied to the clipboard, ready to paste into a message:\n\n" + text);
+                if (sp) sp->refresh();
+            });
+        });
+    }, 180);
+    addRow (std::move (top), 70);
+    setStatus ("Loading...");
+    juce::Component::SafePointer<CommunityView> sp (this);
+    get ("invites?select=code,note,uses,max_uses,expires_at,created_at&order=created_at.desc", [sp, gen = generation] (const Result& r) {
+        if (! sp || sp->generation != gen) return;
+        if (! r.ok()) { sp->setStatus (r.error, true); return; }
+        sp->setStatus ({});
+        if (auto* a = r.json.getArray())
+            for (auto& i : *a)
+            {
+                const bool used = (int) i["uses"] >= (int) i["max_uses"];
+                const bool expired = juce::Time::fromISO8601 (i["expires_at"].toString()) < juce::Time::getCurrentTime();
+                auto row = std::make_unique<TextRow> (i["code"].toString() + (i["note"].toString().isNotEmpty() ? "   for " + i["note"].toString() : juce::String()),
+                    used ? juce::String ("Used") : expired ? juce::String ("Expired")
+                         : "Not used yet - good until " + juce::Time::fromISO8601 (i["expires_at"].toString()).formatted ("%d %b"));
+                row->headColour = used || expired ? col::dim : col::text;
+                if (! used && ! expired)
+                {
+                    const auto code = i["code"].toString();
+                    row->add ("Copy", [code] { juce::SystemClipboard::copyTextToClipboard (code); });
+                }
+                sp->addRow (std::move (row), 62);
+            }
+    });
+}
+
+void CommunityView::loadProfile()
+{
+    title.setText ("Profile", juce::dontSendNotification);
+    juce::Component::SafePointer<CommunityView> sp (this);
+    get ("profiles?select=username,display_name,bio,created_at&id=eq." + me().id, [sp, gen = generation] (const Result& r) {
+        if (! sp || sp->generation != gen) return;
+        if (! r.ok() || r.json.size() == 0) { sp->setStatus (r.error, true); return; }
+        auto p = r.json[0];
+        auto row = std::make_unique<TextRow> ("@" + p["username"].toString() + "   " + p["display_name"].toString(),
+                                              (p["bio"].toString().isEmpty() ? juce::String ("No bio yet.") : p["bio"].toString())
+                                                  + "\nMember since " + juce::Time::fromISO8601 (p["created_at"].toString()).formatted ("%B %Y"));
+        row->headSize = 19;
+        row->add ("Edit...", [sp, p] {
+            Ask::show ("Your profile", {}, { { "name", "Name shown", p["display_name"].toString() }, { "bio", "About you", p["bio"].toString(), false, true } },
+                       "Save", [sp] (auto f) {
+                patch ("profiles?id=eq." + me().id, obj ({ { "display_name", f["name"].trim().substring (0, 60) }, { "bio", f["bio"].trim().substring (0, 500) } }),
+                       [sp] (const Result& res) { if (! res.ok()) problem ("Couldn't save", res.error); if (sp) sp->refresh(); });
+            });
+        });
+        row->add ("Sign out", [] { signOut(); });
+        sp->addRow (std::move (row), 96);
+        // followers / following
+        get ("follows?select=follower,followee&or=(follower.eq." + me().id + ",followee.eq." + me().id + ")", [sp] (const Result& fr) {
+            if (! sp || ! fr.ok()) return;
+            int followers = 0, following = 0;
+            if (auto* a = fr.json.getArray())
+                for (auto& f : *a) (f["follower"].toString() == me().id ? following : followers)++;
+            auto c = std::make_unique<TextRow> (juce::String (followers) + " followers  -  following " + juce::String (following), juce::String());
+            c->card = false;
+            sp->addRow (std::move (c), 40);
+        });
+        get ("blocks?select=blocked,profiles!blocks_blocked_fkey(username)", [sp] (const Result& br) {
+            if (! sp || ! br.ok()) return;
+            if (auto* a = br.json.getArray())
+                for (auto& b : *a)
+                {
+                    auto row = std::make_unique<TextRow> ("Blocked: @" + b["profiles"]["username"].toString(), juce::String());
+                    const auto who = b["blocked"].toString();
+                    row->add ("Unblock", [sp, who] { del ("blocks?blocker=eq." + me().id + "&blocked=eq." + who, [sp] (const Result&) { if (sp) sp->refresh(); }); });
+                    sp->addRow (std::move (row), 52);
+                }
+        });
+        if (me().admin)
+            get ("reports?select=id,reason,created_at,song_id,songs(title),reporter:profiles!reports_reporter_fkey(username)&resolved=eq.false&order=created_at.desc",
+                 [sp] (const Result& rr) {
+                     if (! sp || ! rr.ok()) return;
+                     auto h = std::make_unique<TextRow> ("Reports to look at (admin): " + juce::String (rr.json.size()), juce::String());
+                     h->card = false;
+                     sp->addRow (std::move (h), 40);
+                     if (auto* a = rr.json.getArray())
+                         for (auto& rep : *a)
+                         {
+                             auto row = std::make_unique<TextRow> ("\"" + rep["songs"]["title"].toString() + "\" - reported by @" + rep["reporter"]["username"].toString(),
+                                                                   rep["reason"].toString() + "  (" + ago (rep["created_at"]) + ")");
+                             const auto rid = rep["id"].toString(), song = rep["song_id"].toString();
+                             auto resolve = [sp, rid] { patch ("reports?id=eq." + rid, obj ({ { "resolved", true } }), [sp] (const Result&) { if (sp) sp->refresh(); }); };
+                             row->add ("Dismiss", resolve, 90);
+                             if (song.isNotEmpty())
+                                 row->add ("Hide song", [song, resolve] { patch ("songs?id=eq." + song, obj ({ { "hidden", true } }), [resolve] (const Result& res) {
+                                     if (res.ok()) resolve(); else problem ("Couldn't hide it", res.error); }); }, 100);
+                             sp->addRow (std::move (row), 70);
+                         }
+                 });
+    });
+    setStatus ({});
+}
+
+} // namespace roomtone::ui

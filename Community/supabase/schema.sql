@@ -1,0 +1,429 @@
+-- Roomtone Community: the database for publishing songs, the feed, likes, comments, follows, collaborating on
+-- songs (shared projects with versions), remixes and live sessions.
+--
+-- Invite-only: signing up needs an invite code (the very first account needs none and becomes the admin).
+-- Every table has row-level security: the app only ever uses the public "anon" key, and what each person may
+-- read or change is decided here, by who they are signed in as. Never put the service_role key in the app.
+--
+-- Run it once in Supabase: SQL Editor > New query > paste this file > Run. Running it again is safe.
+
+create extension if not exists pgcrypto;
+
+-- ---------------------------------------------------------------- people
+
+create table if not exists public.profiles (
+    id           uuid primary key references auth.users (id) on delete cascade,
+    username     text not null unique check (username ~ '^[a-z0-9_]{3,24}$'),
+    display_name text not null default '' check (length (display_name) <= 60),
+    bio          text not null default '' check (length (bio) <= 500),
+    avatar_path  text,
+    is_admin     boolean not null default false,
+    invited_by   uuid references public.profiles (id) on delete set null,
+    created_at   timestamptz not null default now ()
+);
+
+create table if not exists public.invites (
+    code       text primary key,
+    created_by uuid references public.profiles (id) on delete cascade,
+    note       text not null default '' check (length (note) <= 100),   -- who it's for (only its maker sees it)
+    max_uses   int not null default 1 check (max_uses between 1 and 50),
+    uses       int not null default 0,
+    expires_at timestamptz not null default now () + interval '30 days',
+    created_at timestamptz not null default now ()
+);
+
+-- a new account: checks the invite code and makes the profile. Runs inside Supabase's sign-up, so a bad
+-- code means no account at all.
+create or replace function public.handle_new_user () returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+    code_in  text := lower (trim (coalesce (new.raw_user_meta_data ->> 'invite_code', '')));
+    uname    text := lower (trim (coalesce (new.raw_user_meta_data ->> 'username', '')));
+    inviter  uuid;
+    first_one boolean := not exists (select 1 from public.profiles);
+begin
+    if uname !~ '^[a-z0-9_]{3,24}$' then
+        raise exception 'Choose a username of 3-24 letters, numbers or _';
+    end if;
+    if exists (select 1 from public.profiles where username = uname) then
+        raise exception 'That username is taken';
+    end if;
+    if not first_one then
+        update public.invites set uses = uses + 1
+         where code = code_in and uses < max_uses and expires_at > now ()
+        returning created_by into inviter;
+        if not found then
+            raise exception 'That invite code is not valid (used up, expired or mistyped)';
+        end if;
+    end if;
+    insert into public.profiles (id, username, display_name, is_admin, invited_by)
+    values (new.id, uname, coalesce (new.raw_user_meta_data ->> 'display_name', uname), first_one, inviter);
+    return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users for each row execute function public.handle_new_user ();
+
+-- members make invite codes for friends (up to 10 unused at a time; the admin as many as they like)
+create or replace function public.create_invite (for_whom text default '', n_uses int default 1) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+    me   public.profiles;
+    code text;
+begin
+    select * into me from public.profiles where id = auth.uid ();
+    if me.id is null then raise exception 'Sign in first'; end if;
+    if not me.is_admin and (select count (*) from public.invites
+                             where created_by = me.id and uses < max_uses and expires_at > now ()) >= 10 then
+        raise exception 'You have 10 unused invites already';
+    end if;
+    code := lower (substr (encode (gen_random_bytes (6), 'hex'), 1, 4) || '-' || substr (encode (gen_random_bytes (6), 'hex'), 1, 4));
+    insert into public.invites (code, created_by, note, max_uses)
+    values (code, me.id, left (coalesce (for_whom, ''), 100), case when me.is_admin then greatest (1, least (n_uses, 50)) else 1 end);
+    return code;
+end $$;
+
+create table if not exists public.follows (
+    follower   uuid references public.profiles (id) on delete cascade,
+    followee   uuid references public.profiles (id) on delete cascade,
+    created_at timestamptz not null default now (),
+    primary key (follower, followee),
+    check (follower <> followee)
+);
+
+create table if not exists public.blocks (
+    blocker uuid references public.profiles (id) on delete cascade,
+    blocked uuid references public.profiles (id) on delete cascade,
+    primary key (blocker, blocked),
+    check (blocker <> blocked)
+);
+
+-- ---------------------------------------------------------------- songs, likes, comments
+
+create table if not exists public.songs (
+    id           uuid primary key default gen_random_uuid (),
+    owner        uuid not null references public.profiles (id) on delete cascade,
+    title        text not null check (length (title) between 1 and 100),
+    description  text not null default '' check (length (description) <= 2000),
+    tags         text[] not null default '{}' check (cardinality (tags) <= 10),
+    audio_path   text not null,                  -- in the "songs" bucket: <owner>/<file>.ogg
+    duration_s   real not null default 0,
+    bpm          real,
+    song_key     text,
+    allow_remix  boolean not null default false,
+    project_path text,                           -- the whole song (its tracks), for remixes: <owner>/<file>.roomtonepack
+    remix_of     uuid references public.songs (id) on delete set null,
+    plays        int not null default 0,
+    hidden       boolean not null default false, -- hidden by the admin after a report
+    created_at   timestamptz not null default now (),
+    check (not allow_remix or project_path is not null)
+);
+create index if not exists songs_owner_idx on public.songs (owner, created_at desc);
+create index if not exists songs_created_idx on public.songs (created_at desc);
+
+create table if not exists public.likes (
+    song_id    uuid references public.songs (id) on delete cascade,
+    user_id    uuid references public.profiles (id) on delete cascade,
+    created_at timestamptz not null default now (),
+    primary key (song_id, user_id)
+);
+
+create table if not exists public.comments (
+    id         uuid primary key default gen_random_uuid (),
+    song_id    uuid not null references public.songs (id) on delete cascade,
+    user_id    uuid not null references public.profiles (id) on delete cascade,
+    body       text not null check (length (trim (body)) between 1 and 1000),
+    at_seconds real check (at_seconds >= 0),     -- a comment on a moment in the song
+    created_at timestamptz not null default now ()
+);
+create index if not exists comments_song_idx on public.comments (song_id, created_at);
+
+create table if not exists public.reports (
+    id         uuid primary key default gen_random_uuid (),
+    reporter   uuid not null references public.profiles (id) on delete cascade,
+    song_id    uuid references public.songs (id) on delete cascade,
+    comment_id uuid references public.comments (id) on delete cascade,
+    user_id    uuid references public.profiles (id) on delete cascade,
+    reason     text not null check (length (reason) between 1 and 500),
+    resolved   boolean not null default false,
+    created_at timestamptz not null default now ()
+);
+
+create or replace function public.count_play (song uuid) returns void
+language sql security definer set search_path = public as $$
+    update public.songs set plays = plays + 1 where id = song and not hidden;
+$$;
+
+-- is there a block between two people (either way)? Each person only sees their own blocks, so this looks for them.
+create or replace function public.blocked_between (a uuid, b uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+    select exists (select 1 from public.blocks where (blocker = a and blocked = b) or (blocker = b and blocked = a));
+$$;
+
+-- you can comment on a song you can see whose owner hasn't blocked you (or you them)
+create or replace function public.can_comment (song uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+    select exists (select 1 from public.songs s where s.id = song and not s.hidden and not public.blocked_between (s.owner, auth.uid ()));
+$$;
+
+-- the feed: newest songs, everyone's or only from people you follow, without anyone you blocked (or who blocked you)
+drop function if exists public.feed (boolean, timestamptz, int);
+create or replace function public.feed (following_only boolean default false, before timestamptz default null, n int default 30,
+                                        only_user uuid default null)
+returns table (id uuid, owner uuid, username text, display_name text, title text, description text, tags text[],
+               audio_path text, duration_s real, bpm real, song_key text, allow_remix boolean, project_path text,
+               remix_of uuid, remix_of_title text, remix_of_username text, plays int, created_at timestamptz,
+               likes bigint, comments bigint, liked boolean)
+language sql stable security invoker set search_path = public as $$
+    select s.id, s.owner, p.username, p.display_name, s.title, s.description, s.tags, s.audio_path, s.duration_s, s.bpm,
+           s.song_key, s.allow_remix, s.project_path, s.remix_of, o.title, op.username, s.plays, s.created_at,
+           (select count (*) from public.likes l where l.song_id = s.id),
+           (select count (*) from public.comments c where c.song_id = s.id),
+           exists (select 1 from public.likes l where l.song_id = s.id and l.user_id = auth.uid ())
+      from public.songs s
+      join public.profiles p on p.id = s.owner
+      left join public.songs o on o.id = s.remix_of
+      left join public.profiles op on op.id = o.owner
+     where not s.hidden
+       and (before is null or s.created_at < before)
+       and (only_user is null or s.owner = only_user)
+       and (not following_only or s.owner = auth.uid ()
+            or exists (select 1 from public.follows f where f.follower = auth.uid () and f.followee = s.owner))
+       and not public.blocked_between (auth.uid (), s.owner)
+     order by s.created_at desc
+     limit least (greatest (n, 1), 100);
+$$;
+
+-- ---------------------------------------------------------------- collaborating on a song
+
+create table if not exists public.projects (
+    id         uuid primary key default gen_random_uuid (),
+    owner      uuid not null references public.profiles (id) on delete cascade,
+    title      text not null check (length (title) between 1 and 100),
+    bpm        real,
+    song_key   text,
+    created_at timestamptz not null default now (),
+    updated_at timestamptz not null default now ()
+);
+
+create table if not exists public.project_members (
+    project_id uuid references public.projects (id) on delete cascade,
+    user_id    uuid references public.profiles (id) on delete cascade,
+    role       text not null default 'editor' check (role in ('owner', 'editor', 'viewer')),
+    added_at   timestamptz not null default now (),
+    primary key (project_id, user_id)
+);
+
+create table if not exists public.project_versions (
+    id         uuid primary key default gen_random_uuid (),
+    project_id uuid not null references public.projects (id) on delete cascade,
+    n          int not null,                      -- 1, 2, 3 ...
+    base       int,                               -- the version this one was made from
+    author     uuid not null references public.profiles (id) on delete cascade,
+    note       text not null default '' check (length (note) <= 500),
+    pack_path  text not null,                     -- in the "projects" bucket: <project>/<n>.roomtonepack
+    size_bytes bigint not null default 0,
+    created_at timestamptz not null default now (),
+    unique (project_id, n)
+);
+
+create or replace function public.is_member (p uuid, editing boolean default false) returns boolean
+language sql stable security definer set search_path = public as $$
+    select exists (select 1 from public.project_members m
+                    where m.project_id = p and m.user_id = auth.uid () and (not editing or m.role in ('owner', 'editor')));
+$$;
+
+create or replace function public.project_owner_member () returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+    insert into public.project_members (project_id, user_id, role) values (new.id, new.owner, 'owner') on conflict do nothing;
+    return new;
+end $$;
+drop trigger if exists on_project_created on public.projects;
+create trigger on_project_created after insert on public.projects for each row execute function public.project_owner_member ();
+
+-- invite someone (by username) into a project you own
+create or replace function public.add_member (p uuid, who text, as_role text default 'editor') returns void
+language plpgsql security definer set search_path = public as $$
+declare target uuid;
+begin
+    if not exists (select 1 from public.projects where id = p and owner = auth.uid ()) then
+        raise exception 'Only the song''s owner can add people';
+    end if;
+    if as_role not in ('editor', 'viewer') then raise exception 'Role must be editor or viewer'; end if;
+    select id into target from public.profiles where username = lower (trim (who));
+    if target is null then raise exception 'No member called %', who; end if;
+    if public.blocked_between (target, auth.uid ()) then
+        raise exception 'No member called %', who;
+    end if;
+    insert into public.project_members (project_id, user_id, role) values (p, target, as_role)
+    on conflict (project_id, user_id) do update set role = excluded.role;
+end $$;
+
+-- a new version: numbered here so two people sending at once can't both be "version 5"
+create or replace function public.add_version (p uuid, pack text, size_bytes bigint, note text default '', base int default null)
+returns int
+language plpgsql security definer set search_path = public as $$
+declare next_n int;
+begin
+    if not public.is_member (p, true) then raise exception 'You can''t change this song'; end if;
+    if pack not like p::text || '/%' then raise exception 'The file must be in this song''s folder'; end if;
+    perform 1 from public.projects where id = p for update;   -- one at a time
+    select coalesce (max (n), 0) + 1 into next_n from public.project_versions where project_id = p;
+    insert into public.project_versions (project_id, n, base, author, note, pack_path, size_bytes)
+    values (p, next_n, base, auth.uid (), left (coalesce (note, ''), 500), pack, size_bytes);
+    update public.projects set updated_at = now () where id = p;
+    return next_n;
+end $$;
+
+-- ---------------------------------------------------------------- row-level security
+
+alter table public.profiles enable row level security;
+alter table public.invites enable row level security;
+alter table public.follows enable row level security;
+alter table public.blocks enable row level security;
+alter table public.songs enable row level security;
+alter table public.likes enable row level security;
+alter table public.comments enable row level security;
+alter table public.reports enable row level security;
+alter table public.projects enable row level security;
+alter table public.project_members enable row level security;
+alter table public.project_versions enable row level security;
+
+create or replace function public.am_admin () returns boolean
+language sql stable security definer set search_path = public as $$
+    select coalesce ((select is_admin from public.profiles where id = auth.uid ()), false);
+$$;
+
+do $$ declare t text; p record;
+begin   -- start clean, so running this file again replaces the policies
+    for p in select policyname, tablename from pg_policies where schemaname = 'public' loop
+        execute format ('drop policy if exists %I on public.%I', p.policyname, p.tablename);
+    end loop;
+end $$;
+
+-- members see each other; you change only your own profile (and can't make yourself admin)
+create policy "profiles read" on public.profiles for select to authenticated using (true);
+create policy "profiles update own" on public.profiles for update to authenticated
+    using (id = auth.uid ()) with check (id = auth.uid ());
+
+create policy "invites mine" on public.invites for select to authenticated using (created_by = auth.uid () or public.am_admin ());
+create policy "invites delete mine" on public.invites for delete to authenticated using (created_by = auth.uid ());
+
+create policy "follows read" on public.follows for select to authenticated using (true);
+create policy "follows add" on public.follows for insert to authenticated with check (follower = auth.uid ());
+create policy "follows remove" on public.follows for delete to authenticated using (follower = auth.uid ());
+
+create policy "blocks mine" on public.blocks for select to authenticated using (blocker = auth.uid ());
+create policy "blocks add" on public.blocks for insert to authenticated with check (blocker = auth.uid ());
+create policy "blocks remove" on public.blocks for delete to authenticated using (blocker = auth.uid ());
+
+create policy "songs read" on public.songs for select to authenticated
+    using ((not hidden or owner = auth.uid () or public.am_admin ()) and not public.blocked_between (owner, auth.uid ()));
+create policy "songs publish" on public.songs for insert to authenticated
+    with check (owner = auth.uid () and not hidden and plays = 0 and audio_path like auth.uid ()::text || '/%'
+                and (project_path is null or project_path like auth.uid ()::text || '/%'));
+create policy "songs edit own" on public.songs for update to authenticated
+    using (owner = auth.uid () or public.am_admin ()) with check (owner = auth.uid () or public.am_admin ());
+create policy "songs delete own" on public.songs for delete to authenticated using (owner = auth.uid () or public.am_admin ());
+
+create policy "likes read" on public.likes for select to authenticated using (true);
+create policy "likes add" on public.likes for insert to authenticated with check (user_id = auth.uid ());
+create policy "likes remove" on public.likes for delete to authenticated using (user_id = auth.uid ());
+
+create policy "comments read" on public.comments for select to authenticated using (true);
+create policy "comments add" on public.comments for insert to authenticated
+    with check (user_id = auth.uid () and public.can_comment (song_id));
+create policy "comments remove" on public.comments for delete to authenticated
+    using (user_id = auth.uid () or public.am_admin ()
+           or exists (select 1 from public.songs s where s.id = song_id and s.owner = auth.uid ()));
+
+create policy "reports add" on public.reports for insert to authenticated with check (reporter = auth.uid ());
+create policy "reports admin" on public.reports for select to authenticated using (public.am_admin () or reporter = auth.uid ());
+create policy "reports resolve" on public.reports for update to authenticated using (public.am_admin ());
+
+create policy "projects read" on public.projects for select to authenticated using (owner = auth.uid () or public.is_member (id));
+create policy "projects create" on public.projects for insert to authenticated with check (owner = auth.uid ());
+create policy "projects edit" on public.projects for update to authenticated using (owner = auth.uid ()) with check (owner = auth.uid ());
+create policy "projects delete" on public.projects for delete to authenticated using (owner = auth.uid ());
+
+create policy "members read" on public.project_members for select to authenticated using (public.is_member (project_id));
+create policy "members remove" on public.project_members for delete to authenticated
+    using (role <> 'owner' and (user_id = auth.uid ()   -- leave
+           or exists (select 1 from public.projects p where p.id = project_id and p.owner = auth.uid ())));
+
+create policy "versions read" on public.project_versions for select to authenticated using (public.is_member (project_id));
+
+-- what members may not change themselves: who's admin, who invited whom; a song's owner, plays and hidden flag
+-- (only the admin hides; plays only through count_play)
+create or replace function public.guard_columns () returns trigger
+language plpgsql set search_path = public as $$   -- runs as the person (not definer), so current_user tells who
+begin
+    if current_user <> 'authenticated' then return new; end if;   -- our own functions (count_play) may
+    if tg_table_name = 'profiles' then
+        new.is_admin := old.is_admin; new.invited_by := old.invited_by; new.id := old.id;
+    elsif tg_table_name = 'songs' then
+        new.owner := old.owner; new.plays := old.plays; new.created_at := old.created_at;
+        if not public.am_admin () then new.hidden := old.hidden; end if;
+    end if;
+    return new;
+end $$;
+drop trigger if exists guard_profiles on public.profiles;
+create trigger guard_profiles before update on public.profiles for each row execute function public.guard_columns ();
+drop trigger if exists guard_songs on public.songs;
+create trigger guard_songs before update on public.songs for each row execute function public.guard_columns ();
+
+-- nothing for "anon": signed-out visitors can't read anything
+revoke all on all tables in schema public from anon;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+revoke execute on all functions in schema public from public, anon;
+grant execute on function public.create_invite (text, int), public.count_play (uuid),
+      public.feed (boolean, timestamptz, int, uuid), public.add_member (uuid, text, text),
+      public.add_version (uuid, text, bigint, text, int), public.is_member (uuid, boolean), public.am_admin (),
+      public.blocked_between (uuid, uuid), public.can_comment (uuid) to authenticated;
+
+-- ---------------------------------------------------------------- files (Storage)
+-- songs/<user>/...       finished songs (compressed) and remixable song files: members read, you write your own
+-- projects/<project>/... collab versions: only the song's members
+-- avatars/<user>/...     profile pictures
+
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('songs', 'songs', false, 52428800), ('projects', 'projects', false, 52428800), ('avatars', 'avatars', false, 2097152)
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit;
+
+do $$ declare p record;
+begin
+    for p in select policyname from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname like 'roomtone %' loop
+        execute format ('drop policy if exists %I on storage.objects', p.policyname);
+    end loop;
+end $$;
+
+create policy "roomtone read songs" on storage.objects for select to authenticated using (bucket_id in ('songs', 'avatars'));
+create policy "roomtone write own songs" on storage.objects for insert to authenticated
+    with check (bucket_id in ('songs', 'avatars') and (storage.foldername (name))[1] = auth.uid ()::text);
+create policy "roomtone delete own songs" on storage.objects for delete to authenticated
+    using (bucket_id in ('songs', 'avatars') and (storage.foldername (name))[1] = auth.uid ()::text);
+
+create policy "roomtone read projects" on storage.objects for select to authenticated
+    using (bucket_id = 'projects' and public.is_member (((storage.foldername (name))[1])::uuid));
+create policy "roomtone write projects" on storage.objects for insert to authenticated
+    with check (bucket_id = 'projects' and public.is_member (((storage.foldername (name))[1])::uuid, true));
+
+-- ---------------------------------------------------------------- live sessions (Realtime)
+-- Live co-editing uses a private Realtime channel per song, "project:<id>": only its members may join.
+create or replace function public.is_member_topic (topic text, editing boolean default false) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+begin
+    if topic !~ '^project:[0-9a-f-]{36}$' then return false; end if;
+    return public.is_member (substr (topic, 9)::uuid, editing);
+end $$;
+grant execute on function public.is_member_topic (text, boolean) to authenticated;
+do $$ begin
+    if exists (select 1 from information_schema.tables where table_schema = 'realtime' and table_name = 'messages') then
+        execute 'alter table realtime.messages enable row level security';
+        execute 'drop policy if exists "roomtone live members" on realtime.messages';
+        execute $p$create policy "roomtone live members" on realtime.messages for all to authenticated
+                   using (public.is_member_topic (realtime.topic ()))
+                   with check (public.is_member_topic (realtime.topic (), true))$p$;
+    end if;
+end $$;

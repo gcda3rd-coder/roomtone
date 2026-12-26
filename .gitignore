@@ -1,2 +1,4 @@
 build*/
 *.tracktionedit
+Community/tests/local_server.key
+Community/tests/__pycache__/

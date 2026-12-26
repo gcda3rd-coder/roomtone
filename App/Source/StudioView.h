@@ -196,9 +196,9 @@ public:
     void tick();   // transport display
     void paint (juce::Graphics&) override;
     void resized() override;
-    std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord, onToggleKeys, onToggleLoops, onOpenSampler;
+    std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord, onToggleKeys, onToggleLoops, onOpenSampler, onOpenCommunity;
     IconButton mixerButton { Icon::mixer, "Mixer" }, keysButton { Icon::keys, "Keys" }, loopsButton { Icon::loops, "Browse" },
-               samplerButton { Icon::sampler, "Sampler" };
+               samplerButton { Icon::sampler, "Sampler" }, communityButton { Icon::community, "Community" };
 private:
     View& view;
     IconButton menu { Icon::menu }, undo { Icon::undo }, redo { Icon::redo }, toStart { Icon::toStart }, play { Icon::play },
@@ -217,6 +217,7 @@ class LoopBrowser;
 class SamplerPanel;
 class LooperPanel;
 class PadsPanel;
+class CommunityView;
 
 class StudioView : public juce::Component, private juce::Timer, public juce::KeyListener, public juce::DragAndDropContainer
 {
@@ -263,6 +264,8 @@ private:
     std::unique_ptr<SamplerPanel> samplerPanel;
     std::unique_ptr<LooperPanel> looperPanel;
     std::unique_ptr<PadsPanel> padsPanel;
+    std::unique_ptr<CommunityView> community;
+    void showCommunity();
     void showPads (int track);
     void showLooper();
     void openMastering();

@@ -29,7 +29,7 @@ jobs:
           Write-Host "ASIO headers: $dirs"
           if ($dirs) { "ASIO_DIRS=$($dirs -join ';')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
       - name: Configure (downloads JUCE and Tracktion Engine)
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" "-DROOMTONE_ASIO_SDK=${{ env.ASIO_DIRS }}"
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" "-DROOMTONE_ASIO_SDK=${{ env.ASIO_DIRS }}" "-DROOMTONE_COMMUNITY_URL=${{ vars.ROOMTONE_COMMUNITY_URL }}" "-DROOMTONE_COMMUNITY_KEY=${{ vars.ROOMTONE_COMMUNITY_KEY }}"
       - name: Build
         run: cmake --build build --config Release --parallel 4
       - name: Engine check
@@ -81,6 +81,7 @@ jobs:
       - name: Configure for iPad (arm64, iPadOS 15+)
         run: |
           cmake -S . -B build-ipad -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            "-DROOMTONE_COMMUNITY_URL=${{ vars.ROOMTONE_COMMUNITY_URL }}" "-DROOMTONE_COMMUNITY_KEY=${{ vars.ROOMTONE_COMMUNITY_KEY }}" \
             -DCMAKE_OSX_ARCHITECTURES=arm64
       - name: Build the app (unsigned; Sideloadly signs it when installing)
         run: |

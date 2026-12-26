@@ -6,6 +6,7 @@
 #include "DrumGrid.h"
 #include "LoopBrowser.h"
 #include "SamplerPanel.h"
+#include "CommunityView.h"
 #include "LooperPanel.h"
 #include "PadsPanel.h"
 #include <cmath>
@@ -927,8 +928,10 @@ void Mixer::resized()
 
 TopBar::TopBar (View& v) : view (v)
 {
-    for (auto* b : { &menu, &undo, &redo, &toStart, &play, &rec, &loop, &click, &snap, &add, &mixerButton, &keysButton, &loopsButton, &samplerButton })
+    for (auto* b : { &menu, &undo, &redo, &toStart, &play, &rec, &loop, &click, &snap, &add, &mixerButton, &keysButton, &loopsButton, &samplerButton, &communityButton })
         addAndMakeVisible (*b);
+    communityButton.onClick = [this] { if (onOpenCommunity) onOpenCommunity(); };
+    communityButton.setTooltip ("Community: publish songs, the feed, comments, follows, remixes, and making songs together");
     samplerButton.onClick = [this] { if (onOpenSampler) onOpenSampler(); };
     samplerButton.setTooltip ("Sampler: sample, chop and play on 64 pads (opens your Pads track, or makes one)");
     for (auto* b : { &loop, &click, &snap, &mixerButton, &keysButton, &loopsButton })
@@ -1089,7 +1092,7 @@ void TopBar::paint (juce::Graphics& g)
     // the logo, then the name
     static const auto logo = juce::ImageCache::getFromMemory (RoomtoneFonts::RoomtoneIcon256_png, RoomtoneFonts::RoomtoneIcon256_pngSize);
     g.drawImage (logo, juce::Rectangle<float> (50, (float) getHeight() / 2 - 14, 28, 28), juce::RectanglePlacement::centred);
-    if (getWidth() >= 1600)
+    if (getWidth() >= 1740)
     {
         g.setColour (col::text);
         g.setFont (font (17, true));
@@ -1102,7 +1105,7 @@ void TopBar::paint (juce::Graphics& g)
 void TopBar::resized()
 {
     // narrow screens (an iPad, a small window): the tool buttons show just their icons
-    const bool compact = getWidth() < 1600;
+    const bool compact = getWidth() < 1740;
     // every tool button keeps its name: beside the icon, or under it when space is short
     auto r = getLocalBounds().reduced (8, 9);
     menu.setBounds (r.removeFromLeft (36));
@@ -1119,7 +1122,12 @@ void TopBar::resized()
     key.setBounds (r.removeFromLeft (compact ? 98 : 104)); r.removeFromLeft (6);
     sig.setBounds (r.removeFromLeft (compact ? 62 : 68));
     const int gap = compact ? 4 : 6;
-    const int tw = compact ? juce::jlimit (44, 60, (r.getWidth() - 12 - 5 * gap) / 6) : 0;
+    const int tw = compact ? juce::jlimit (44, 66, (r.getWidth() - 12 - 6 * gap) / 7) : 0;
+    {
+        auto cb = r.removeFromRight (compact ? tw + 4 : 124);
+        communityButton.setBounds (cb);
+        r.removeFromRight (compact ? gap + 4 : 14);
+    }
     mixerButton.setBounds (r.removeFromRight (compact ? tw : 84)); r.removeFromRight (gap);
     samplerButton.setBounds (r.removeFromRight (compact ? tw : 98)); r.removeFromRight (gap);
     keysButton.setBounds (r.removeFromRight (compact ? tw : 72)); r.removeFromRight (gap);
@@ -1190,6 +1198,7 @@ StudioView::StudioView (Studio& s) : st (s)
     };
     view.chooseSound = [this] (std::function<void (std::string)> f) { showSounds (std::move (f)); };
     top.onToggleKeys = [this] { toggleKeys (top.keysButton.getToggleState()); };
+    top.onOpenCommunity = [this] { showCommunity(); };
     top.onOpenSampler = [this] {   // the selected Pads track, else the first one, else a new one
         int t = st.isPadTrack (view.selectedTrack) ? view.selectedTrack : -1;
         for (int i = 0; i < st.numTracks() && t < 0; ++i)
@@ -1582,10 +1591,37 @@ void StudioView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhe
 
 void StudioView::paint (juce::Graphics& g) { g.fillAll (col::bg); }
 
+void StudioView::showCommunity()
+{
+    if (! community)
+    {
+        CommunityHost h;
+        h.songsFolder = [this] { return songsFolder(); };
+        h.saveSong = [this] { return st.save(); };
+        h.confirmDiscard = [this] (std::function<void()> go) { confirmDiscard (std::move (go)); };
+        h.openSongFile = [this] (const juce::File& f) {
+            if (juce::File (st.projectPath()) != f && ! st.openProject (f.getFullPathName().toStdString()))
+            { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open", f.getFileName()); return; }
+            view.selected = 0; view.selectedTrack = -1; view.viewStart = 0;
+            lastTrackCount = -1;
+            refresh();
+            if (community) community->setVisible (false);   // to the studio, with the song open
+        };
+        h.close = [this] { if (community) community->setVisible (false); };
+        community = std::make_unique<CommunityView> (st, std::move (h));
+        addChildComponent (*community);
+    }
+    community->setVisible (true);
+    community->toFront (true);
+    community->refresh();
+    resized();
+}
+
 void StudioView::resized()
 {
     auto r = getLocalBounds();
     top.setBounds (r.removeFromTop (54));
+    if (community) community->setBounds (getLocalBounds().withTrimmedTop (54));
     status.setBounds (r.removeFromBottom (22).reduced (10, 0));
     if (loopBrowser)
         loopBrowser->setBounds (r.removeFromRight (310));
@@ -2027,6 +2063,7 @@ void StudioView::showMenu()
     m.addItem (3, "Save");
     m.addItem (4, "Save as...");
     m.addItem (12, "Share as one file (for iPad / another PC)...");
+    m.addItem (13, "Community (publish, feed, make songs together)...");
     m.addSeparator();
     m.addItem (11, "Auto-mix (a starting balance for every track)");
     m.addItem (10, "Master the song (mastering on the master)...");
@@ -2047,6 +2084,7 @@ void StudioView::showMenu()
             case 9: chooseLibrary(); break;
             case 10: openMastering(); break;
             case 12: sharePack(); break;
+            case 13: showCommunity(); break;
             case 11:
             {
                 juce::MouseCursor::showWaitCursor();

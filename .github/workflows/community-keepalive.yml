@@ -1,0 +1,19 @@
+# Free Supabase projects pause after a week without activity: this visits the community server every 3 days.
+name: community-keepalive
+on:
+  schedule:
+    - cron: "17 9 */3 * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    if: ${{ vars.ROOMTONE_COMMUNITY_URL != '' }}
+    steps:
+      - name: Visit the server
+        env:
+          URL: ${{ vars.ROOMTONE_COMMUNITY_URL }}
+          KEY: ${{ vars.ROOMTONE_COMMUNITY_KEY }}
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" -H "apikey: $KEY" "$URL/rest/v1/profiles?select=id&limit=1")
+          echo "server answered $code"
+          test "$code" != "000"

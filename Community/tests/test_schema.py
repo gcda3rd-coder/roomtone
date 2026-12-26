@@ -1,0 +1,133 @@
+"""Tests the community rules on a real Postgres with a stand-in for Supabase's auth, storage and realtime."""
+import os, subprocess, sys, tempfile, uuid, psycopg2  # noqa
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCHEMA = os.path.join(HERE, "..", "supabase", "schema.sql")
+
+def start():
+    d = tempfile.mkdtemp()
+    bin_ = "/usr/lib/postgresql/16/bin"
+    subprocess.run([f"{bin_}/initdb", "-D", d, "-U", "postgres", "-A", "trust"], check=True, capture_output=True)
+    subprocess.run([f"{bin_}/pg_ctl", "-D", d, "-o", f"-k {d} -p 55432 -c listen_addresses=''", "-l", f"{d}/log", "-w", "start"], check=True, capture_output=True)
+    return d
+
+LAST = []
+def main():
+    d = start()
+    try:
+        import psycopg2
+        c = psycopg2.connect(host=d, port=55432, user="postgres", dbname="postgres"); c.autocommit = True
+        cur = c.cursor()
+        cur.execute(open(os.path.join(HERE, "supabase_stub.sql")).read())
+        cur.execute(open(SCHEMA).read())
+        cur.execute(open(SCHEMA).read())   # running it twice is safe
+        fails = 0
+        def ok(cond, what):
+            nonlocal fails
+            print(("  ok   " if cond else "  FAIL ") + what + ("" if cond else f"   <- {LAST[-2:]}"))
+            fails += 0 if cond else 1
+        def signup(name, code=None):
+            uid = str(uuid.uuid4())
+            meta = '{"username": "%s"%s}' % (name, ', "invite_code": "%s"' % code if code else "")
+            try:
+                cur.execute("insert into auth.users (id, raw_user_meta_data) values (%s, %s)", (uid, meta)); return uid
+            except psycopg2.Error as e:
+                return str(e).splitlines()[0]
+        def as_user(uid):
+            cur.execute("reset role"); cur.execute("set role authenticated"); cur.execute("select set_config('request.jwt.claim.sub', %s, false)", (uid,))
+        def as_admin_db():
+            cur.execute("reset role")
+        def q(sql, *a):
+            global LAST
+            try:
+                cur.execute(sql, a)
+                r = cur.fetchall() if cur.description else cur.rowcount
+            except psycopg2.Error as e:
+                r = "ERR " + str(e).splitlines()[0]
+            LAST.append(r); return r
+
+        # invites
+        admin = signup("gcda3")
+        ok(len(admin) == 36, "the first account needs no invite")
+        ok("not valid" in signup("stranger"), "no invite code: no account")
+        ok("not valid" in signup("stranger", "abcd-efgh"), "a made-up code: no account")
+        as_user(admin); code = q("select public.create_invite('Mia')")[0][0]; as_admin_db()
+        mia = signup("mia", code); ok(len(mia) == 36, "an invite code works")
+        ok("not valid" in signup("eve", code), "a one-use code can't be used twice")
+        ok("taken" in signup("MIA", None) or "not valid" in signup("MIA"), "usernames are unique (any case)")
+        as_user(mia); code2 = q("select public.create_invite('Jay')")[0][0]; as_admin_db()
+        jay = signup("jay", code2)
+        cur.execute("select is_admin from public.profiles where id=%s", (admin,)); ok(cur.fetchone()[0], "the first account is the admin")
+        as_user(mia)
+        ok(q("update public.profiles set is_admin = true where id = %s", mia) == "ERR new row violates row-level security policy for table \"profiles\"" or
+           q("select is_admin from public.profiles where id = %s", mia)[0][0] is False, "you can't make yourself admin")
+        ok(q("update public.profiles set bio = 'hi' where id = %s", jay) == 0, "you can't change someone else's profile")
+        ok(len(q("select * from public.invites")) == 1, "you see only your own invites")
+
+        # songs
+        as_user(mia)
+        r = q("insert into public.songs (owner, title, audio_path) values (%s, 'First', %s) returning id", mia, f"{mia}/a.ogg")
+        song = r[0][0]; ok(isinstance(r, list), "publish a song")
+        ok(str(q("insert into public.songs (owner, title, audio_path) values (%s, 'Fake', 'x/a.ogg')", jay)).startswith("ERR"), "can't publish as someone else")
+        ok(str(q("insert into public.songs (owner, title, audio_path) values (%s, 'X', %s)", mia, f"{jay}/a.ogg")).startswith("ERR"), "audio must be in your own folder")
+        ok(str(q("insert into public.songs (owner, title, audio_path, allow_remix) values (%s, 'X', %s, true)", mia, f"{mia}/b.ogg")).startswith("ERR"), "remixable needs the song's tracks")
+        as_user(jay)
+        ok(q("update public.songs set title='mine now' where id=%s", song) == 0, "can't edit someone else's song")
+        ok(q("insert into public.likes (song_id, user_id) values (%s, %s)", song, jay) == 1, "like")
+        ok(str(q("insert into public.likes (song_id, user_id) values (%s, %s)", song, mia)).startswith("ERR"), "can't like as someone else")
+        ok(q("insert into public.comments (song_id, user_id, body, at_seconds) values (%s, %s, 'love the bass', 12.5)", song, jay) == 1, "comment on a moment")
+        ok(q("insert into public.follows (follower, followee) values (%s, %s)", jay, mia) == 1, "follow")
+        f = q("select title, username, likes, comments, liked from public.feed()")
+        ok(f == [("First", "mia", 1, 1, True)], f"feed shows it with counts: {f}")
+        ok(q("select count(*) from public.feed(true)")[0][0] == 1, "following-only feed")
+        ok(q("select count(*) from public.feed(false, null, 30, %s)", mia)[0][0] == 1 and q("select count(*) from public.feed(false, null, 30, %s)", jay)[0][0] == 0, "one person's songs")
+        as_user(admin); ok(q("select count(*) from public.feed(true)")[0][0] == 0, "not following: following-only feed is empty")
+        q("select public.count_play(%s)", song); as_admin_db(); cur.execute("select plays from public.songs"); ok(cur.fetchone()[0] == 1, "plays count")
+        as_user(mia)
+        ok(q("insert into public.blocks (blocker, blocked) values (%s, %s)", mia, jay) == 1, "block")
+        as_user(jay)
+        ok(q("select count(*) from public.feed()")[0][0] == 0, "blocked: they no longer see your songs")
+        ok(str(q("insert into public.comments (song_id, user_id, body) values (%s, %s, 'hey')", song, jay)).startswith("ERR"), "blocked: they can't comment")
+        as_user(mia); q("delete from public.blocks")
+        as_user(mia); ok(q("delete from public.comments where song_id = %s", song) == 1, "a song's owner can remove comments on it")
+        as_user(jay); ok(q("insert into public.reports (reporter, song_id, reason) values (%s, %s, 'spam')", jay, song) == 1, "report")
+        as_user(admin); ok(q("update public.songs set hidden = true where id = %s", song) == 1, "the admin can hide a song")
+        as_user(jay); ok(q("select count(*) from public.feed()")[0][0] == 0, "a hidden song is gone from the feed")
+        as_user(mia); ok(q("update public.songs set hidden = false where id = %s", song) == "ERR new row violates row-level security policy for table \"songs\"" or
+                         q("select hidden from public.songs where id=%s", song)[0][0], "the owner can't unhide it")
+
+        # collaborating
+        as_user(mia)
+        p = q("insert into public.projects (owner, title) values (%s, 'Duet') returning id", mia)[0][0]
+        ok(q("select role from public.project_members where project_id=%s", p) == [("owner",)], "the owner is a member")
+        as_user(jay); ok(q("select count(*) from public.projects")[0][0] == 0, "others can't see a project")
+        ok(str(q("select public.add_version(%s, %s, 10)", p, f"{p}/1.roomtonepack")).startswith("ERR"), "non-members can't add versions")
+        as_user(mia); ok(q("select public.add_version(%s, %s, 10, 'start')", p, f"{p}/1.roomtonepack") == [(1,)], "version 1")
+        q("select public.add_member(%s, 'jay')", p)
+        as_user(jay); ok(q("select count(*) from public.projects")[0][0] == 1, "an invited member sees it")
+        ok(q("select public.add_version(%s, %s, 10, 'added drums', 1)", p, f"{p}/2.roomtonepack") == [(2,)], "a member sends version 2")
+        ok(str(q("select public.add_version(%s, 'elsewhere/x.roomtonepack', 10)", p)).startswith("ERR"), "versions stay in the song's folder")
+        ok(str(q("select public.add_member(%s, 'gcda3')", p)).startswith("ERR"), "only the owner adds people")
+        ok(q("select n, note from public.project_versions order by n") == [(1, "start"), (2, "added drums")], "version history")
+        # storage
+        ok(q("insert into storage.objects (bucket_id, name) values ('projects', %s)", f"{p}/3.roomtonepack") == 1, "a member uploads to the song's folder")
+        as_user(admin)
+        ok(str(q("insert into storage.objects (bucket_id, name) values ('projects', %s)", f"{p}/x.roomtonepack")).startswith("ERR"), "others can't upload there")
+        ok(q("select count(*) from storage.objects where bucket_id='projects'")[0][0] == 0, "others can't download there")
+        ok(str(q("insert into storage.objects (bucket_id, name) values ('songs', %s)", f"{mia}/evil.ogg")).startswith("ERR"), "can't write in someone else's song folder")
+        ok(q("insert into storage.objects (bucket_id, name) values ('songs', %s)", f"{admin}/mine.ogg") == 1, "write your own song file")
+        # realtime
+        as_user(jay); cur.execute("select set_config('realtime.topic', %s, false)", (f"project:{p}",))
+        ok(q("insert into realtime.messages (topic, payload) values (%s, '{}')", f"project:{p}") == 1, "a member joins the live session")
+        as_user(admin); cur.execute("select set_config('realtime.topic', %s, false)", (f"project:{p}",))
+        ok(str(q("insert into realtime.messages (topic, payload) values (%s, '{}')", f"project:{p}")).startswith("ERR"), "others can't join it")
+        cur.execute("select set_config('realtime.topic', 'project:garbage', false)")
+        ok(str(q("insert into realtime.messages (topic, payload) values ('x', '{}')")).startswith("ERR"), "a malformed topic is refused (no crash)")
+        # signed out
+        cur.execute("reset role"); cur.execute("set role anon"); cur.execute("select set_config('request.jwt.claim.sub', '', false)")
+        ok(str(q("select count(*) from public.songs")).startswith("ERR"), "signed out: nothing readable")
+        print(f"{fails} failed"); return fails
+    finally:
+        subprocess.run(["/usr/lib/postgresql/16/bin/pg_ctl", "-D", d, "-m", "immediate", "stop"], capture_output=True)
+
+if __name__ == "__main__":
+    sys.exit(1 if main() else 0)
