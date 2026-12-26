@@ -2,6 +2,7 @@
 // run Community/tests/local_server.py first (or point ROOMTONE_TEST_SERVER/KEY at a real test project).
 #include "Studio.h"
 #include "../App/Source/Cloud.h"
+#include "../App/Source/LiveSession.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cstdio>
 
@@ -154,6 +155,40 @@ int main()
     CHECK (n2.ok() && (int) n2.json == 2);
     auto hist = wait ([&] (Done d) { get ("project_versions?select=n,note,profiles(username)&project_id=eq." + pid + "&order=n.asc", d); }, "history");
     CHECK (hist.ok() && hist.json.size() == 2 && hist.json[1]["profiles"]["username"].toString() == "mia");
+
+    std::printf ("live co-editing (two open copies)\n");
+    {
+        Studio st4;
+        CHECK (! st4.importPack (mine.getFullPathName().toStdString(), dir.getChildFile ("Shared2").getFullPathName().toStdString()).empty());
+        auto pump = [] (int ms) { for (int i = 0; i < ms / 20; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20); };
+        auto until = [&] (std::function<bool()> c, int ms) { for (int i = 0; i < ms / 20 && ! c(); ++i) pump (20); return c(); };
+        int changed3 = 0, changed4 = 0;
+        auto a = std::make_unique<ui::LiveSession> (st3, pid, "Duet");
+        auto b = std::make_unique<ui::LiveSession> (st4, pid, "Duet");
+        a->songChanged = [&] { ++changed3; };
+        b->songChanged = [&] { ++changed4; };
+        CHECK (until ([&] { return a->people.size() == 1 && b->people.size() == 1; }, 8000));   // the same person on two devices
+        const int before = st4.numTracks();
+        const int t3 = st3.addAudioTrack ("Live vocal");
+        auto take = dir.getChildFile ("take.wav");
+        toneFile.copyFileTo (take);
+        CHECK (st3.addAudioRegion (t3, take.getFullPathName().toStdString(), 2.0));
+        CHECK (until ([&] { return st4.numTracks() == before + 1 && changed4 > 0; }, 15000));
+        std::printf ("  %s | %s\n", a->status.toRawUTF8(), b->status.toRawUTF8());
+        if (st4.numTracks() == before + 1)
+        {
+            CHECK (st4.trackInfo (before).name == "Live vocal");
+            st4.setTrackVolumeDb (before, -6.0f);
+            CHECK (until ([&] { return std::abs (st3.trackInfo (t3).volumeDb + 6.0f) < 0.05f; }, 15000));
+        }
+        auto r4 = dir.getChildFile ("live4.ogg");
+        double s4 = 0;
+        CHECK (st4.renderToOgg (r4.getFullPathName().toStdString(), &s4) && s4 > 7.5);   // the vocal (2 s in) plays from the downloaded file
+        b.reset(); a.reset();
+        pump (500);
+        auto ops = wait ([&] (Done d) { get ("project_ops?select=kind&project_id=eq." + pid, d); }, "ops");
+        CHECK (ops.ok() && ops.json.size() >= 2);
+    }
 
     std::printf ("staying signed in\n");
     signOut();

@@ -1,6 +1,7 @@
 #include "StudioView.h"
 #include "RoomtoneFonts.h"
 #include "FxPanel.h"
+#include "LiveSession.h"
 #include "PianoRoll.h"
 #include "KeysPanel.h"
 #include "DrumGrid.h"
@@ -933,6 +934,11 @@ TopBar::TopBar (View& v) : view (v)
     for (auto* b : { &menu, &undo, &redo, &toStart, &play, &rec, &loop, &click, &snap, &add, &mixerButton, &keysButton, &loopsButton, &samplerButton, &communityButton })
         addAndMakeVisible (*b);
     communityButton.onClick = [this] { if (onOpenCommunity) onOpenCommunity(); };
+    addChildComponent (liveButton);
+    liveButton.setColour (juce::TextButton::buttonColourId, col::record.darker (0.15f));
+    liveButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+    liveButton.setTooltip ("You're in a live session: others see your changes as you make them. Click for who's here, or to leave.");
+    liveButton.onClick = [this] { if (onLive) onLive(); };
     addAndMakeVisible (support);
     support.setTooltip (juce::String::fromUTF8 ("Roomtone is free. If it helps you make music, a coffee keeps it going \xe2\x98\x95 (opens buymeacoffee.com)"));
     support.onClick = [] { juce::URL (kSupportUrl).launchInDefaultBrowser(); };
@@ -1169,6 +1175,11 @@ void TopBar::resized()
         auto cb = r.removeFromRight (compact ? tw + 4 : 124);
         communityButton.setBounds (cb);
         r.removeFromRight (compact ? gap + 4 : 14);
+        if (liveButton.isVisible())
+        {
+            liveButton.setBounds (r.removeFromRight (compact ? 52 : 74).withSizeKeepingCentre (compact ? 52 : 74, 30));
+            r.removeFromRight (gap);
+        }
     }
     mixerButton.setBounds (r.removeFromRight (compact ? tw : 84)); r.removeFromRight (gap);
     samplerButton.setBounds (r.removeFromRight (compact ? tw : 98)); r.removeFromRight (gap);
@@ -1241,6 +1252,7 @@ StudioView::StudioView (Studio& s) : st (s)
     view.chooseSound = [this] (std::function<void (std::string)> f) { showSounds (std::move (f)); };
     top.onToggleKeys = [this] { toggleKeys (top.keysButton.getToggleState()); };
     top.onOpenCommunity = [this] { showCommunity(); };
+    top.onLive = [this] { showLiveMenu(); };
     top.onOpenSampler = [this] {   // the selected Pads track, else the first one, else a new one
         int t = st.isPadTrack (view.selectedTrack) ? view.selectedTrack : -1;
         for (int i = 0; i < st.numTracks() && t < 0; ++i)
@@ -1463,11 +1475,14 @@ void StudioView::showLooper()
     resized();
 }
 
-struct StudioView::EditionWindow : juce::DocumentWindow
+// A plug-in's window (Blenda, Lyricore, your plug-ins): it stays in front of Roomtone while you play the keys or
+// work in the song, until you close it; it only goes behind when you switch to another app.
+struct StudioView::EditionWindow : juce::DocumentWindow, private juce::Timer
 {
     EditionWindow (const juce::String& title, juce::AudioProcessor* p)
         : DocumentWindow (title, col::bg, DocumentWindow::closeButton | DocumentWindow::minimiseButton), proc (p)
     {
+        startTimer (400);
         setUsingNativeTitleBar (true);
         if (auto* ed = p->createEditorIfNeeded())
         {
@@ -1485,6 +1500,11 @@ struct StudioView::EditionWindow : juce::DocumentWindow
         clearContentComponent();
     }
     void closeButtonPressed() override { if (onClose) onClose (this); }
+    void timerCallback() override
+    {
+        const bool front = juce::Process::isForegroundProcess();
+        if (isAlwaysOnTop() != front) setAlwaysOnTop (front);
+    }
     juce::AudioProcessor* proc;
     std::function<void (EditionWindow*)> onClose;
 };
@@ -1663,6 +1683,7 @@ void StudioView::showCommunity()
         h.saveSong = [this] { return st.save(); };
         h.confirmDiscard = [this] (std::function<void()> go) { confirmDiscard (std::move (go)); };
         h.openSongFile = [this] (const juce::File& f) {
+            if (juce::File (st.projectPath()) != f) endLive();   // a live session follows one open song
             if (juce::File (st.projectPath()) != f && ! st.openProject (f.getFullPathName().toStdString()))
             { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open", f.getFileName()); return; }
             view.selected = 0; view.selectedTrack = -1; view.viewStart = 0;
@@ -1671,6 +1692,9 @@ void StudioView::showCommunity()
             if (community) community->setVisible (false);   // to the studio, with the song open
         };
         h.close = [this] { if (community) community->setVisible (false); };
+        h.goLive = [this] (const juce::String& pid, const juce::String& t) { goLive (pid, t); };
+        h.endLive = [this] { endLive(); };
+        h.liveProject = [this] { return live ? live->projectId : juce::String(); };
         community = std::make_unique<CommunityView> (st, std::move (h));
         addChildComponent (*community);
     }
@@ -1917,7 +1941,7 @@ void StudioView::openSong()
                 if (st.importPack (f.getFullPathName().toStdString(), songsFolder().getFullPathName().toStdString()).empty())
                     juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open", f.getFileName() + " isn't a Roomtone pack.");
             }
-            else if (! st.openProject (f.getFullPathName().toStdString()))
+            else if ((endLive(), ! st.openProject (f.getFullPathName().toStdString())))
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open", f.getFileName());
             view.selected = 0; view.selectedTrack = -1; view.viewStart = 0;
             lastTrackCount = -1;
@@ -1990,7 +2014,7 @@ void StudioView::showSounds (std::function<void (std::string)> picked)
         for (auto& [c, sub] : pc) m.addSubMenu (c, sub);
         m.addSeparator();
     }
-    m.addSectionHeader (Studio::sampleLibrary().empty() ? "Blenda sounds (sample library not found: Menu > Blenda sample library)" : "Blenda sounds");
+    m.addSectionHeader (Studio::sampleLibrary().empty() ? "Roomtone sounds (sample library not found: Menu > Sample library)" : "Roomtone sounds");
     for (auto& [c, sub] : cats) m.addSubMenu (c, sub);
     m.showMenuAsync (juce::PopupMenu::Options().withMinimumWidth (220), [paths, picked] (int r) {
         if (r > 0 && r <= (int) paths.size()) picked (paths[(size_t) r - 1]);
@@ -2178,6 +2202,54 @@ void StudioView::showMenu()
                 break;
             default: break;
         }
+    });
+}
+
+// ============================================================================ live co-editing
+
+void StudioView::goLive (const juce::String& pid, const juce::String& t)
+{
+    if (live && live->projectId == pid) return;
+    if (st.songTag ("cloudProject") != pid.toStdString())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Open the song first",
+            "Open the latest version of \"" + t + "\" (Shared songs > Open latest), then press Go live.");
+        return;
+    }
+    live.reset();
+    live = std::make_unique<LiveSession> (st, pid, t);
+    live->songChanged = [this] { lastTrackCount = -1; refresh(); };
+    live->peopleChanged = [this] {
+        if (! live) return;
+        top.liveButton.setButtonText (live->people.size() > 1 ? "LIVE " + juce::String (live->people.size()) : "LIVE");
+        top.repaint();
+    };
+    top.liveButton.setButtonText ("LIVE");
+    top.liveButton.setVisible (true);
+    top.resized();
+    if (community) community->setVisible (false);   // back to the song
+}
+
+void StudioView::endLive()
+{
+    live.reset();
+    top.liveButton.setVisible (false);
+    top.resized();
+}
+
+void StudioView::showLiveMenu()
+{
+    if (! live) return;
+    juce::PopupMenu m;
+    m.addSectionHeader ("Live: " + live->title);
+    m.addItem (-1, live->status, false);
+    for (auto& p : live->people) m.addItem (-1, "@" + p, false);
+    m.addSeparator();
+    m.addItem (1, "Leave the live session");
+    m.addItem (2, "Save a version for everyone (Shared songs)...");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&top.liveButton), [this] (int r) {
+        if (r == 1) endLive();
+        if (r == 2) showCommunity();
     });
 }
 

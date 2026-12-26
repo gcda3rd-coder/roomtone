@@ -1,6 +1,7 @@
 // Roomtone Studio engine: a thin, testable layer over Tracktion Engine. The app, the iPad build and tests use it.
 // Tracks are addressed by index (top to bottom); regions by a stable id within the song.
 #pragma once
+#include <juce_data_structures/juce_data_structures.h>
 #include <utility>
 #include "roomtone/fx/Eq6.h"
 #include "FxKinds.h"
@@ -259,6 +260,10 @@ public:
     bool metronome() const;
 
     // undo
+    // live co-editing (LiveSync): the song's state tree and where the song lives
+    juce::ValueTree liveState();
+    std::string songFolder() const;
+    void liveApplied (const juce::ValueTree& changed);   // after LiveSync changed this element: its knobs catch up
     bool undo();
     bool redo();
     bool canUndo() const;

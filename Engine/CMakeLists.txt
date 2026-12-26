@@ -1,6 +1,6 @@
 # Studio engine library (wraps Tracktion Engine). JUCE "shared code" pattern: the JUCE and Tracktion modules are
 # compiled once into this static library; apps and plug-ins link it and inherit its include paths and definitions.
-add_library(roomtone_engine STATIC Source/Studio.cpp Source/Studio.h Source/EqPlugin.cpp Source/EqPlugin.h Source/FxPlugin.cpp Source/FxPlugin.h Source/FxKinds.h Source/BlendaPlugin.cpp Source/BlendaPlugin.h Source/PadPlugin.cpp Source/PadPlugin.h Source/PadSettings.h Source/HostedPlugin.cpp Source/HostedPlugin.h Source/UserPlugins.cpp Source/UserPlugins.h)
+add_library(roomtone_engine STATIC Source/Studio.cpp Source/Studio.h Source/EqPlugin.cpp Source/EqPlugin.h Source/FxPlugin.cpp Source/FxPlugin.h Source/FxKinds.h Source/BlendaPlugin.cpp Source/BlendaPlugin.h Source/PadPlugin.cpp Source/PadPlugin.h Source/PadSettings.h Source/HostedPlugin.cpp Source/HostedPlugin.h Source/UserPlugins.cpp Source/UserPlugins.h Source/LiveSync.cpp Source/LiveSync.h)
 target_compile_features(roomtone_engine PUBLIC cxx_std_20)
 target_include_directories(roomtone_engine PUBLIC Source)
 target_compile_definitions(roomtone_engine PUBLIC
@@ -9,7 +9,7 @@ target_compile_definitions(roomtone_engine PUBLIC
     TRACKTION_LOG_DEVICES=0 JUCE_STANDALONE_APPLICATION=1)
 target_link_libraries(roomtone_engine
     PRIVATE tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph
-            juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils juce::juce_dsp
+            juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils juce::juce_dsp juce::juce_cryptography
     PUBLIC roomtone_fx blenda_core lyricore_dsp juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
 # ASIO (Windows audio interfaces): Steinberg's ASIO SDK, used under its GPLv3 licence. Point ROOMTONE_ASIO_SDK at the
 # folder holding iasiodrv.h (and its siblings); without it Roomtone uses Windows Audio and DirectSound only.
@@ -37,7 +37,7 @@ target_compile_definitions(roomtone_engine_check PRIVATE ROOMTONE_BLENDA_PRESETS
 target_link_libraries(roomtone_engine_check PRIVATE roomtone_engine)
 
 # the community code against a local stand-in server (Community/tests/local_server.py)
-add_executable(roomtone_community_check EXCLUDE_FROM_ALL ../Tests/CommunityCheck.cpp ../App/Source/Cloud.cpp)
+add_executable(roomtone_community_check EXCLUDE_FROM_ALL ../Tests/CommunityCheck.cpp ../App/Source/Cloud.cpp ../App/Source/LiveSession.cpp)
 target_link_libraries(roomtone_community_check PRIVATE roomtone_engine)
 
 # makes the loop library (run by hand; the loops are kept in the repository)

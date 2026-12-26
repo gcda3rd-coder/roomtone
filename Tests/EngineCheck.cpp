@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Studio.h"
 #include "BlendaPlugin.h"
+#include "LiveSync.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
@@ -1425,6 +1426,102 @@ int main()
         const double c0 = 1200 * std::log2 (inC / inA), d0 = 1200 * std::log2 (inD / inA);
         std::printf ("  bass loop: in C major %+.0f cents (want 0), in D major %+.0f cents (want +200)\n", c0, d0);
         CHECK (std::abs (c0) < 25 && std::abs (d0 - 200) < 25);
+    }
+
+    // ---- live co-editing: two copies of a song kept in step through the operations each side sends
+    {
+        auto live = dir.getChildFile ("live");
+        live.deleteRecursively();
+        auto da = live.getChildFile ("A"), db = live.getChildFile ("B");
+        da.createDirectory(); db.createDirectory();
+        // a recording that only A has
+        auto take = da.getChildFile ("take1.wav");
+        {
+            juce::AudioBuffer<float> b (1, 48000);
+            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (0, i, 0.2f * (float) std::sin (2 * juce::MathConstants<double>::pi * 330 * i / 48000));
+            juce::WavAudioFormat wavf;
+            std::unique_ptr<juce::AudioFormatWriter> w (wavf.createWriterFor (new juce::FileOutputStream (take), 48000, 1, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        roomtone::Studio a, b;
+        a.newProject (da.getChildFile ("song.roomtone").getFullPathName().toStdString());
+        a.setTempo (100);
+        a.addInstrumentTrack ("Keys");
+        CHECK (a.save());
+        da.getChildFile ("song.roomtone").copyFileTo (db.getChildFile ("song.roomtone"));   // B opens the same version
+        CHECK (b.openProject (db.getChildFile ("song.roomtone").getFullPathName().toStdString()));
+        roomtone::LiveSync la (a.liveState(), da, da.getChildFile ("Live media")), lb (b.liveState(), db, db.getChildFile ("Live media"));
+        la.onApplied = [&] (const juce::ValueTree& t) { a.liveApplied (t); };
+        lb.onApplied = [&] (const juce::ValueTree& t) { b.liveApplied (t); };
+        CHECK (la.fingerprint() == lb.fingerprint());
+        // the "server": what one side sends, the other applies; audio files are copied like an upload + download
+        auto deliver = [&] (roomtone::LiveSync& from, roomtone::LiveSync& to) {
+            const auto ops = from.takeOutgoing();
+            for (auto& [tok, f] : from.takeMediaToUpload())
+            {
+                to.mediaFile (tok).getParentDirectory().createDirectory();
+                f.copyFileTo (to.mediaFile (tok));
+            }
+            return ops.isEmpty() || to.applyIncoming (ops);
+        };
+        // A: a new audio track with the recording, louder keys, a note region
+        const int vox = a.addAudioTrack ("Vocal");
+        CHECK (a.addAudioRegion (vox, take.getFullPathName().toStdString(), 1.0));
+        a.setTrackVolumeDb (0, -4.5f);
+        CHECK (a.addMidiRegion (0, 0, 4, { { 60, 0, 1, 100 }, { 64, 1, 1, 90 } }));
+        CHECK (la.hasOutgoing());
+        // B can't apply it before it has the audio: it says which file it needs
+        {
+            roomtone::LiveSync probe (b.liveState(), db, db.getChildFile ("Nowhere"));
+            juce::StringArray missing;
+            auto copyOfOps = la.takeOutgoing();
+            live.getChildFile ("ops1.json").replaceWithText (copyOfOps);
+            CHECK (! probe.applyIncoming (copyOfOps, &missing) && missing.size() == 1);
+            for (auto& [tok, f] : la.takeMediaToUpload())
+            {
+                lb.mediaFile (tok).getParentDirectory().createDirectory();
+                f.copyFileTo (lb.mediaFile (tok));
+            }
+            CHECK (lb.applyIncoming (copyOfOps));
+        }
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // Tracktion updates its knobs from the song asynchronously
+        std::printf ("  live: A sent %d changes, B applied %d; B has %d tracks, vocal region file %s\n", la.sent, lb.applied,
+                     b.numTracks(), b.numTracks() > 1 && ! b.regions (1).empty() ? juce::File (b.regions (1)[0].file).getFileName().toRawUTF8() : "-");
+        {
+            juce::String va, vb;
+            for (auto c : a.liveState()) if (c["id"].toString() == "1010") for (auto p : c) if (p["type"].toString() == "volume") va = p["volume"].toString();
+            for (auto c : b.liveState()) if (c["id"].toString() == "1010") for (auto p : c) if (p["type"].toString() == "volume") vb = p["volume"].toString();
+            std::printf ("  live: keys volume A %.2f dB (%s), B %.2f dB (%s)\n", a.trackInfo (0).volumeDb, va.toRawUTF8(), b.trackInfo (0).volumeDb, vb.toRawUTF8());
+        }
+        CHECK (b.numTracks() == 2 && b.trackInfo (1).name == "Vocal" && std::abs (b.trackInfo (0).volumeDb + 4.5f) < 0.01f);
+        CHECK (b.regions (1).size() == 1 && juce::File (b.regions (1)[0].file).existsAsFile()
+               && juce::File (b.regions (1)[0].file).isAChildOf (db));
+        CHECK (b.regions (0).size() == 1);
+        CHECK (la.fingerprint() == lb.fingerprint());
+        // B answers: renames the vocal, moves the region, deletes the keys' region
+        b.setTrackName (1, "Lead vocal");
+        CHECK (b.moveRegion (b.regions (1)[0].id, 2.0, 1));
+        CHECK (b.deleteRegion (b.regions (0)[0].id));
+        CHECK (deliver (lb, la));
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+        CHECK (a.trackInfo (1).name == "Lead vocal" && a.regions (0).empty() && a.regions (1).size() == 1
+               && std::abs (a.regions (1)[0].start - 2.0) < 1e-6);
+        CHECK (la.fingerprint() == lb.fingerprint());
+        // both change the same thing at once: the copies differ, and a snapshot of the newest puts them back in step
+        a.setTrackVolumeDb (1, -10.f);
+        b.setTrackVolumeDb (1, -2.f);
+        a.setTrackName (0, "Piano");
+        const auto fromA = la.takeOutgoing(), fromB = lb.takeOutgoing();
+        CHECK (lb.applyIncoming (fromA) && la.applyIncoming (fromB));
+        const bool differ = la.fingerprint() != lb.fingerprint();
+        CHECK (lb.applySnapshot (la.snapshot()));
+        std::printf ("  live: same change on both sides -> copies differ: %s; after a snapshot: %s\n", differ ? "yes" : "no",
+                     la.fingerprint() == lb.fingerprint() ? "the same" : "STILL DIFFERENT");
+        CHECK (differ && la.fingerprint() == lb.fingerprint() && b.trackInfo (0).name == "Piano");
+        CHECK (! lb.hasOutgoing());   // applying what came in is not sent back
+        CHECK (b.numTracks() == 2 && b.regions (1).size() == 1);
+        // the song still plays and saves after all that
+        CHECK (b.save() && b.renderTo (db.getChildFile ("mix.wav").getFullPathName().toStdString()));
     }
 
     std::printf ("%d checks, %d failed\n", checks, failed);

@@ -17,6 +17,9 @@ struct CommunityHost
     std::function<bool()> saveSong;                        // saves the open song (false = not saved)
     std::function<void()> close;                           // back to the studio
     std::function<void (std::function<void()>)> confirmDiscard;   // asks about unsaved changes, then goes on
+    std::function<void (const juce::String& projectId, const juce::String& title)> goLive;   // live co-editing
+    std::function<void()> endLive;
+    std::function<juce::String()> liveProject;             // the song we're live in ("" = none)
 };
 
 // plays community songs through the studio's audio output

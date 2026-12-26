@@ -1578,6 +1578,31 @@ bool Studio::metronome() const { return impl->edit->clickTrackEnabled; }
 
 // ---------------------------------------------------------------- undo
 
+juce::ValueTree Studio::liveState() { return impl->edit ? impl->edit->state : juce::ValueTree(); }
+void Studio::liveApplied (const juce::ValueTree& changed)
+{
+    if (! impl->edit) return;
+    // Tracktion's plug-in knobs read the song when they're made; after a change from elsewhere they catch up here
+    auto refresh = [] (te::Plugin& p) { for (auto* ap : p.getAutomatableParameters()) ap->updateFromAttachedValue(); };
+    for (auto v = changed; v.isValid(); v = v.getParent())
+        if (v.hasType (te::IDs::PLUGIN))
+        {
+            if (auto p = impl->edit->getPluginCache().getPluginFor (v)) refresh (*p);
+            return;
+        }
+    // a whole track or the whole song: every plug-in in it
+    std::function<void (const juce::ValueTree&)> all = [&] (const juce::ValueTree& t) {
+        for (auto c : t)
+        {
+            if (c.hasType (te::IDs::PLUGIN)) { if (auto p = impl->edit->getPluginCache().getPluginFor (c)) refresh (*p); }
+            else all (c);
+        }
+    };
+    all (changed);
+}
+
+std::string Studio::songFolder() const { return impl->file.getParentDirectory().getFullPathName().toStdString(); }
+
 bool Studio::undo() { return impl->edit && impl->undo().undo(); }
 bool Studio::redo() { return impl->edit && impl->undo().redo(); }
 bool Studio::canUndo() const { return impl->edit && impl->edit->getUndoManager().canUndo(); }

@@ -205,7 +205,8 @@ public:
     void tick();   // transport display
     void paint (juce::Graphics&) override;
     void resized() override;
-    std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord, onToggleKeys, onToggleLoops, onOpenSampler, onOpenCommunity;
+    std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord, onToggleKeys, onToggleLoops, onOpenSampler, onOpenCommunity, onLive;
+    juce::TextButton liveButton { "LIVE" };   // shown while in a live session
     IconButton mixerButton { Icon::mixer, "Mixer" }, keysButton { Icon::keys, "Keys" }, loopsButton { Icon::loops, "Browse" },
                samplerButton { Icon::sampler, "Sampler" }, communityButton { Icon::community, "Community" };
 private:
@@ -229,6 +230,7 @@ class SoundPanel;
 class LooperPanel;
 class PadsPanel;
 class CommunityView;
+class LiveSession;
 
 class StudioView : public juce::Component, private juce::Timer, public juce::KeyListener, public juce::DragAndDropContainer
 {
@@ -278,6 +280,10 @@ private:
     std::unique_ptr<LooperPanel> looperPanel;
     std::unique_ptr<PadsPanel> padsPanel;
     std::unique_ptr<CommunityView> community;
+    std::unique_ptr<LiveSession> live;
+    void goLive (const juce::String& projectId, const juce::String& title);
+    void endLive();
+    void showLiveMenu();
     void showCommunity();
     void showPads (int track);
     void showLooper();

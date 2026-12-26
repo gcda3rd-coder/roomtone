@@ -503,6 +503,12 @@ struct ProjectRow : juce::Component
         if (mineToOwn) people = button (*this, buttons, "Add people", [this] { addPeople(); });
         leave = button (*this, buttons, mineToOwn ? "Delete" : "Leave", [this] { leaveOrDelete(); });
         open->setEnabled (latest.isObject());
+        const bool isLive = view.host.liveProject && view.host.liveProject() == id;
+        live = button (*this, buttons, isLive ? "Leave live" : "Go live", [this] {
+            if (view.host.liveProject && view.host.liveProject() == id) { if (view.host.endLive) view.host.endLive(); view.refresh(); }
+            else if (view.host.goLive) view.host.goLive (id, proj["title"].toString());
+        });
+        live->setTooltip ("Edit this song together right now: everyone who has it open and pressed Go live sees each other's changes about a second later");
     }
     void paint (juce::Graphics& g) override
     {
@@ -531,8 +537,9 @@ struct ProjectRow : juce::Component
     }
     void resized() override
     {
-        auto b = getLocalBounds().reduced (16, 12).removeFromRight (420);
+        auto b = getLocalBounds().reduced (16, 12).removeFromRight (512);
         b = b.withSizeKeepingCentre (b.getWidth(), 32);
+        live->setBounds (b.removeFromLeft (86)); b.removeFromLeft (6);
         leave->setBounds (b.removeFromRight (80)); b.removeFromRight (6);
         if (people) { people->setBounds (b.removeFromRight (100)); b.removeFromRight (6); }
         history->setBounds (b.removeFromRight (90)); b.removeFromRight (6);
@@ -615,7 +622,7 @@ struct ProjectRow : juce::Component
     juce::String id;
     bool mineToOwn = false;
     juce::OwnedArray<juce::TextButton> buttons;
-    juce::TextButton *open = nullptr, *history = nullptr, *people = nullptr, *leave = nullptr;
+    juce::TextButton *open = nullptr, *history = nullptr, *people = nullptr, *leave = nullptr, *live = nullptr;
 };
 
 // a plain row: some text and up to three buttons

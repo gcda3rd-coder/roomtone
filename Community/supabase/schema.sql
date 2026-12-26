@@ -427,3 +427,60 @@ do $$ begin
                    with check (public.is_member_topic (realtime.topic (), true))$p$;
     end if;
 end $$;
+
+-- ---------------------------------------------------------------- live co-editing (polling: works on any plan)
+-- Everyone in a song's live session sends their changes here about once a second and reads the others'.
+-- kind: 'ops' (a batch of changes), 'need_snapshot' (my copy is out of step), 'snapshot' (a whole copy: body is
+-- its storage path). state is the sender's song fingerprint after its changes. Rows older than a day are cleared.
+create table if not exists public.project_ops (
+    id         bigserial primary key,
+    project_id uuid not null references public.projects (id) on delete cascade,
+    author     uuid not null default auth.uid () references auth.users (id) on delete cascade,
+    kind       text not null default 'ops' check (kind in ('ops', 'need_snapshot', 'snapshot')),
+    body       text not null default '' check (length (body) <= 1048576),
+    state      text not null default '' check (length (state) <= 64),
+    client     text not null default '' check (length (client) <= 40),   -- which open copy sent it (you may be live on two devices)
+    created_at timestamptz not null default now ()
+);
+alter table public.project_ops add column if not exists client text not null default '' check (length (client) <= 40);
+create index if not exists project_ops_by_project on public.project_ops (project_id, id);
+alter table public.project_ops enable row level security;
+drop policy if exists "live read" on public.project_ops;
+drop policy if exists "live send" on public.project_ops;
+create policy "live read" on public.project_ops for select to authenticated using (public.is_member (project_id));
+create policy "live send" on public.project_ops for insert to authenticated
+    with check (author = auth.uid () and public.is_member (project_id, kind <> 'need_snapshot'));
+
+-- who is in the session: each member pings every few seconds; answers who was seen in the last 20 seconds
+create table if not exists public.project_presence (
+    project_id uuid not null references public.projects (id) on delete cascade,
+    user_id    uuid not null references auth.users (id) on delete cascade,
+    seen_at    timestamptz not null default now (),
+    primary key (project_id, user_id)
+);
+alter table public.project_presence enable row level security;
+drop policy if exists "presence read" on public.project_presence;
+create policy "presence read" on public.project_presence for select to authenticated using (public.is_member (project_id));
+
+drop function if exists public.live_ping (uuid, boolean);
+create or replace function public.live_ping (p uuid, leaving boolean default false)
+returns table (member uuid, name text, last_seen timestamptz)
+language plpgsql security definer set search_path = public as $$
+begin
+    if not public.is_member (p) then raise exception 'not a member of this song'; end if;
+    if leaving then
+        delete from public.project_presence pp where pp.project_id = p and pp.user_id = auth.uid ();
+    else
+        insert into public.project_presence (project_id, user_id, seen_at) values (p, auth.uid (), now ())
+        on conflict on constraint project_presence_pkey do update set seen_at = now ();
+    end if;
+    delete from public.project_ops o where o.project_id = p and o.created_at < now () - interval '1 day';
+    return query select pp.user_id, pr.username, pp.seen_at from public.project_presence pp
+                 join public.profiles pr on pr.id = pp.user_id
+                 where pp.project_id = p and pp.seen_at > now () - interval '20 seconds'
+                 order by pr.username;
+end $$;
+grant execute on function public.live_ping (uuid, boolean) to authenticated;
+grant select, insert on public.project_ops to authenticated;
+grant usage, select on sequence public.project_ops_id_seq to authenticated;
+grant select on public.project_presence to authenticated;
