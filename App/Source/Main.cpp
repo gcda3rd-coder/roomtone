@@ -49,6 +49,9 @@ public:
         if (! (args.isNotEmpty() && toOpen.existsAsFile() && (toOpen.hasFileExtension ("roomtone") ? studio->openProject (toOpen.getFullPathName().toStdString()) : ! studio->projectPath().empty())))
             studio->newProject (songs.getNonexistentChildFile ("Untitled", ".roomtone", false).getFullPathName().toStdString());
         window = std::make_unique<MainWindow> (*studio);
+       #if JUCE_WINDOWS
+        offerShortcuts();
+       #endif
     }
 
     // Blenda's sounds ship next to the app ("Sounds"); its sample library is found in the usual places or where
@@ -71,6 +74,28 @@ public:
             if (d.isDirectory() && Studio::setSampleLibrary (d.getFullPathName().toStdString()))
                 break;
     }
+
+   #if JUCE_WINDOWS
+    // the first time Roomtone runs (and after it moves): an icon on the desktop and in the Start menu, if wanted
+    void offerShortcuts()
+    {
+        const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+        if (settings().getValue ("shortcutsFor") == exe.getFullPathName()) return;
+        settings().setValue ("shortcutsFor", exe.getFullPathName());
+        settings().saveIfNeeded();
+        auto opts = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
+                        .withTitle ("Roomtone")
+                        .withMessage ("Put a Roomtone icon on your desktop and in the Start menu?")
+                        .withButton ("Yes", 1).withButton ("No thanks", 0);
+        juce::AlertWindow::showAsync (opts, [exe] (int r) {
+            if (r != 1) return;
+            exe.createShortcut ("Roomtone", juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile ("Roomtone.lnk"));
+            auto start = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                             .getChildFile ("Microsoft/Windows/Start Menu/Programs");
+            if (start.isDirectory()) exe.createShortcut ("Roomtone", start.getChildFile ("Roomtone.lnk"));
+        });
+    }
+   #endif
 
     static juce::PropertiesFile& settings()
     {

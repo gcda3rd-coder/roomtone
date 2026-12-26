@@ -123,6 +123,7 @@ Menu > Audio settings. At the top: what's open right now, a "Test sound" button 
   - Input meter not moving: pick the input device and tick its channels. On Windows also check
     Settings > Privacy & security > Microphone > "Let desktop apps access your microphone" = On.
   - Each audio track records from the input set in its right-click menu > Input.
+The first time you run Roomtone it offers to put its icon on your desktop and in the Start menu.
 Roomtone must be run from the extracted folder (right-click the zip > Extract All), not from inside
 the zip, or the Sounds and Loops folders beside Roomtone.exe aren't found.
 
