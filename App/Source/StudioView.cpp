@@ -931,6 +931,9 @@ TopBar::TopBar (View& v) : view (v)
     for (auto* b : { &menu, &undo, &redo, &toStart, &play, &rec, &loop, &click, &snap, &add, &mixerButton, &keysButton, &loopsButton, &samplerButton, &communityButton })
         addAndMakeVisible (*b);
     communityButton.onClick = [this] { if (onOpenCommunity) onOpenCommunity(); };
+    addAndMakeVisible (support);
+    support.setTooltip (juce::String::fromUTF8 ("Roomtone is free. If it helps you make music, a coffee keeps it going \xe2\x98\x95 (opens buymeacoffee.com)"));
+    support.onClick = [] { juce::URL (kSupportUrl).launchInDefaultBrowser(); };
     communityButton.setTooltip ("Community: publish songs, the feed, comments, follows, remixes, and making songs together");
     samplerButton.onClick = [this] { if (onOpenSampler) onOpenSampler(); };
     samplerButton.setTooltip ("Sampler: sample, chop and play on 64 pads (opens your Pads track, or makes one)");
@@ -1069,6 +1072,40 @@ void IconButton::paintButton (juce::Graphics& g, bool over, bool down)
     g.drawText (getButtonText(), juce::Rectangle<float> (x0 + 22, r.getY(), tw + 4, r.getHeight()), juce::Justification::centredLeft);
 }
 
+void SupportButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    auto r = getLocalBounds().toFloat().reduced (1.5f);
+    const juce::Colour yellow (0xffffdd00);   // Buy Me a Coffee's yellow
+    g.setColour (yellow.withMultipliedBrightness (down ? 0.85f : over ? 1.06f : 1.0f));
+    g.fillRoundedRectangle (r, r.getHeight() / 2);
+    if (over)
+    {
+        g.setColour (yellow.withAlpha (0.35f));
+        g.drawRoundedRectangle (r.expanded (1.0f), r.getHeight() / 2 + 1, 2.0f);
+    }
+    // a cup with steam
+    const auto ink = juce::Colour (0xff1a1a1a);
+    const float h = r.getHeight(), cx = compact ? r.getCentreX() - 2 : r.getX() + 16, cy = r.getCentreY() + 2;
+    juce::Path cup;
+    cup.addRoundedRectangle (cx - 6, cy - 4, 12, 9, 2.5f);
+    g.setColour (ink);
+    g.fillPath (cup);
+    g.drawEllipse (cx + 4.5f, cy - 2.5f, 5, 5, 1.6f);
+    juce::Path steam;
+    for (float sx : { -2.5f, 1.5f })
+    {
+        steam.startNewSubPath (cx + sx, cy - 6);
+        steam.cubicTo (cx + sx - 2, cy - 8, cx + sx + 2, cy - 10, cx + sx, cy - 12);
+    }
+    g.strokePath (steam, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    if (! compact)
+    {
+        g.setFont (font (13.5f, true));
+        g.drawText ("Support", r.withTrimmedLeft (30).withTrimmedRight (8), juce::Justification::centredLeft);
+    }
+    juce::ignoreUnused (h);
+}
+
 void TimeDisplay::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced (0.5f);
@@ -1092,7 +1129,7 @@ void TopBar::paint (juce::Graphics& g)
     // the logo, then the name
     static const auto logo = juce::ImageCache::getFromMemory (RoomtoneFonts::RoomtoneIcon256_png, RoomtoneFonts::RoomtoneIcon256_pngSize);
     g.drawImage (logo, juce::Rectangle<float> (50, (float) getHeight() / 2 - 14, 28, 28), juce::RectanglePlacement::centred);
-    if (getWidth() >= 1740)
+    if (getWidth() >= 1860)
     {
         g.setColour (col::text);
         g.setFont (font (17, true));
@@ -1105,11 +1142,14 @@ void TopBar::paint (juce::Graphics& g)
 void TopBar::resized()
 {
     // narrow screens (an iPad, a small window): the tool buttons show just their icons
-    const bool compact = getWidth() < 1740;
+    const bool compact = getWidth() < 1860;
     // every tool button keeps its name: beside the icon, or under it when space is short
     auto r = getLocalBounds().reduced (8, 9);
     menu.setBounds (r.removeFromLeft (36));
     r.removeFromLeft (compact ? 40 : 144);   // the mark (and name)
+    support.compact = compact;
+    support.setBounds (r.removeFromLeft (compact ? 40 : 104).withSizeKeepingCentre (compact ? 40 : 104, 32));
+    r.removeFromLeft (compact ? 8 : 16);
     undo.setBounds (r.removeFromLeft (36)); r.removeFromLeft (4);
     redo.setBounds (r.removeFromLeft (36)); r.removeFromLeft (compact ? 10 : 16);
     toStart.setBounds (r.removeFromLeft (38)); r.removeFromLeft (4);
@@ -1117,12 +1157,12 @@ void TopBar::resized()
     rec.setBounds (r.removeFromLeft (46)); r.removeFromLeft (4);
     loop.setBounds (r.removeFromLeft (38)); r.removeFromLeft (4);
     click.setBounds (r.removeFromLeft (38)); r.removeFromLeft (compact ? 8 : 12);
-    time.setBounds (r.removeFromLeft (compact ? 150 : 176)); r.removeFromLeft (compact ? 8 : 12);
+    time.setBounds (r.removeFromLeft (compact ? 136 : 176)); r.removeFromLeft (compact ? 6 : 12);
     tempo.setBounds (r.removeFromLeft (compact ? 80 : 86)); r.removeFromLeft (6);
     key.setBounds (r.removeFromLeft (compact ? 98 : 104)); r.removeFromLeft (6);
     sig.setBounds (r.removeFromLeft (compact ? 62 : 68));
     const int gap = compact ? 4 : 6;
-    const int tw = compact ? juce::jlimit (44, 66, (r.getWidth() - 12 - 6 * gap) / 7) : 0;
+    const int tw = compact ? juce::jlimit (40, 66, (r.getWidth() - 12 - 6 * gap) / 7) : 0;
     {
         auto cb = r.removeFromRight (compact ? tw + 4 : 124);
         communityButton.setBounds (cb);

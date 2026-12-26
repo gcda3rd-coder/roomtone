@@ -180,6 +180,14 @@ struct IconButton : juce::TextButton
     juce::Colour iconColour { col::text };
 };
 
+// "Support Roomtone": a coffee-yellow button that's easy to find
+struct SupportButton : juce::Button
+{
+    SupportButton() : juce::Button ("Support") {}
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    bool compact = false;
+};
+
 // the transport display: bars.beats big, the clock under it
 struct TimeDisplay : juce::Component
 {
@@ -204,6 +212,7 @@ private:
     IconButton menu { Icon::menu }, undo { Icon::undo }, redo { Icon::redo }, toStart { Icon::toStart }, play { Icon::play },
                rec { Icon::record }, loop { Icon::loop }, click { Icon::metronome }, snap { Icon::snap, "Snap" }, add { Icon::plus, "Add track" };
     TimeDisplay time;
+    SupportButton support;
     juce::Label tempo;
     juce::ComboBox key, sig;
 };

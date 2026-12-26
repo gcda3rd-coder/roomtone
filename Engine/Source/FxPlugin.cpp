@@ -1,6 +1,7 @@
 #include "FxPlugin.h"
 #include "HostedPlugin.h"
 #include "UserPlugins.h"
+#include "ClassicTune.h"
 #include "roomtone/fx/Eq6.h"
 #include "roomtone/fx/Gate6.h"
 #include "roomtone/fx/Limiter6.h"
@@ -110,13 +111,23 @@ const std::vector<FxKind>& fxKinds()
             C ("mode", "Mode", { "Tremolo", "Auto-pan" }, 0), C ("shape", "Shape", { "Smooth", "Square" }, 0),
             P ("rate", "Rate", 0.1, 20, 4, " Hz", 3), P ("depth", "Depth", 0, 100, 60, " %") } });
         k.push_back ({ "autopitch", "AutoPitch", "Vocal", false, {
+            C ("sound", "Sound", { "Modern (keeps your tone)", "Natural (classic method, keeps tone)", "Classic (1997 hard-tune sound)" }, 0),
             C ("key", "Key", { "Song key", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0),
             C ("scale", "Scale", { "Song scale", "Chromatic", "Major", "Minor", "Major pentatonic", "Minor pentatonic", "Blues" }, 0),
             C ("style", "Style", { "Natural", "Robotic" }, 0),
             P ("speed", "Retune speed", 0, 400, 40, " ms", 50), P ("humanize", "Humanize", 0, 100, 30, " %"),
             P ("strength", "Strength", 0, 100, 100, " %"), P ("transpose", "Transpose", -12, 12, 0, " st"),
             P ("formant", "Formant", -12, 12, 0, " st"),
-            C ("voice", "Voice range", { "Low (50-500 Hz)", "Mid (70-1000 Hz)", "High (150-1600 Hz)" }, 1) } });
+            C ("voice", "Voice range", { "Low (50-500 Hz)", "Mid (70-1000 Hz)", "High (150-1600 Hz)" }, 1) },
+            {   // presets: the settings they set (the rest stay as they are)
+                { "Subtle (fix the odd note)", { { "sound", 1 }, { "speed", 80 }, { "humanize", 40 }, { "strength", 70 }, { "style", 0 } } },
+                { "Natural pop", { { "sound", 1 }, { "speed", 30 }, { "humanize", 25 }, { "strength", 100 }, { "style", 0 } } },
+                { "Modern smooth", { { "sound", 0 }, { "speed", 40 }, { "humanize", 30 }, { "strength", 100 }, { "style", 0 } } },
+                { "Hard snap (T-Pain)", { { "sound", 2 }, { "speed", 0 }, { "humanize", 0 }, { "strength", 100 } } },
+                { "Classic 1998 (Cher)", { { "sound", 2 }, { "speed", 0 }, { "humanize", 0 }, { "strength", 100 }, { "scale", 1 } } },
+                { "Robot", { { "sound", 0 }, { "style", 1 }, { "speed", 0 }, { "humanize", 0 }, { "strength", 100 } } },
+                { "Melodic rap", { { "sound", 2 }, { "speed", 10 }, { "humanize", 10 }, { "strength", 100 } } },
+            } });
         {   // Lyricore's whole vocal chain, with its factory presets
             std::vector<std::string> names;
             for (int i = 0; i < lyricore::presets::count(); ++i)
@@ -1127,6 +1138,10 @@ struct RiderP : FxPlugin::Processor
 // AutoPitch: Lyricore's pitch corrector (pitch detection + PSOLA, formant keeping). Follows the song's key unless set.
 struct AutoPitchP : FxPlugin::Processor
 {
+    classictune::Corrector ct;   // Natural / Classic
+    int sound = 0, voiceRange = -1;
+    std::vector<float> padL, padR;   // both ways get the same delay, so switching keeps tracks in time
+    int padPos = 0, padLen = 0;
     lyricore::modules::PitchCorrector pc;
     lyricore::engine::ParamCache cache;
     double sr = 48000;
@@ -1155,12 +1170,44 @@ struct AutoPitchP : FxPlugin::Processor
         const int vr = juce::jlimit (0, 2, (int) v ("voice"));
         set (PitchRangeLow, lo[vr]);
         set (PitchRangeHigh, hi[vr]);
+        // Natural / Classic
+        sound = juce::jlimit (0, 2, (int) std::round (v ("sound")));
+        if (vr != voiceRange) { voiceRange = vr; ct.prepare (sr, lo[vr], hi[vr]); }
+        ct.sound = sound == 2 ? classictune::Corrector::classic : classictune::Corrector::natural;
+        const bool robotic = v ("style") > 0.5;
+        ct.speedMs = robotic ? 0 : v ("speed");
+        ct.humanize = robotic ? 0 : v ("humanize") / 100.0;
+        ct.strength = v ("strength") / 100.0;
+        ct.transpose = std::round (v ("transpose"));
+        static const unsigned short masks[] = {
+            0xfff,                                                       // chromatic
+            (1 << 0) | (1 << 2) | (1 << 4) | (1 << 5) | (1 << 7) | (1 << 9) | (1 << 11),   // major
+            (1 << 0) | (1 << 2) | (1 << 3) | (1 << 5) | (1 << 7) | (1 << 8) | (1 << 10),   // minor
+            (1 << 0) | (1 << 2) | (1 << 4) | (1 << 7) | (1 << 9),        // major pentatonic
+            (1 << 0) | (1 << 3) | (1 << 5) | (1 << 7) | (1 << 10),       // minor pentatonic
+            (1 << 0) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 10) };   // blues
+        const int mi = scale == 0 ? (gSongMinor.load() ? 2 : 1) : scale - 1;
+        ct.setScale (key == 0 ? gSongKey.load() : key - 1, masks[juce::jlimit (0, 5, mi)]);
     }
     void prepare (double rate) override
     {
         sr = rate;
         pc.prepare ({ sr, lyricore::engine::kControlBlock });
+        ct.prepare (sr, 70, 1000);
+        voiceRange = -1;
+        padLen = std::abs (pc.maxLatency() - ct.latency());
+        padL.assign ((size_t) padLen + 1, 0.f); padR.assign ((size_t) padLen + 1, 0.f); padPos = 0;
         prepared = false;
+    }
+    void pad (float* L, float* R, int n)   // the shorter way waits for the longer one
+    {
+        if (padLen == 0) return;
+        for (int i = 0; i < n; ++i)
+        {
+            std::swap (L[i], padL[(size_t) padPos]);
+            if (R != L) std::swap (R[i], padR[(size_t) padPos]);
+            padPos = (padPos + 1) % padLen;
+        }
     }
     void update (const std::function<double (const char*)>& v, const std::function<double (int, const char*)>&, double) override
     {
@@ -1171,15 +1218,22 @@ struct AutoPitchP : FxPlugin::Processor
     void process (float* L, float* R, int n) override
     {
         if (! prepared) return;
+        if (sound != 0)
+        {
+            ct.process (L, R == L ? nullptr : R, n);
+            if (ct.latency() < pc.maxLatency()) pad (L, R, n);
+            return;
+        }
         for (int i = 0; i < n; i += lyricore::engine::kControlBlock)
         {
             const int m = juce::jmin (lyricore::engine::kControlBlock, n - i);
             if (L == R) { std::copy (L + i, L + i + m, mono); pc.process (L + i, mono, m); }
             else pc.process (L + i, R + i, m);
         }
+        if (pc.maxLatency() < ct.latency()) pad (L, R, n);
     }
-    int latency() const override { return pc.maxLatency(); }
-    double meter (int) const override { return pc.correctionCents(); }
+    int latency() const override { return juce::jmax (pc.maxLatency(), ct.latency()); }
+    double meter (int) const override { return sound != 0 ? ct.correctionCents() : pc.correctionCents(); }
     bool prepared = false;
     float mono[lyricore::engine::kControlBlock] {};
 };

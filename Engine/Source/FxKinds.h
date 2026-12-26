@@ -20,6 +20,8 @@ struct FxKind
     std::string id, name, group;   // group: "Dynamics", "Tone", "Space", "Modulation", "Character"
     bool multiband = false;        // has "bands" and crossover points "xo1".."xo5"
     std::vector<FxParam> params;
+    // ready-made settings: a name and the values it sets
+    std::vector<std::pair<std::string, std::vector<std::pair<std::string, double>>>> presets {};
 };
 
 const std::vector<FxKind>& fxKinds();

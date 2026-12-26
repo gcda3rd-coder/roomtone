@@ -133,6 +133,30 @@ std::string EffectEditor::idFor (const FxParam& p) const
 void EffectEditor::build()
 {
     if (! kind) return;
+    if (! kind->presets.empty())
+    {   // ready-made settings: set several controls at once
+        auto c = std::make_unique<Control>();
+        c->spec.id = "__presets";
+        c->spec.label = "Presets";
+        c->combo = std::make_unique<juce::ComboBox>();
+        c->combo->setTextWhenNothingSelected ("Choose a preset...");
+        for (size_t i = 0; i < kind->presets.size(); ++i) c->combo->addItem (kind->presets[i].first, (int) i + 1);
+        auto* raw = c.get();
+        c->combo->onChange = [this, raw] {
+            if (updating) return;
+            const int i = raw->combo->getSelectedId() - 1;
+            if (! juce::isPositiveAndBelow (i, (int) kind->presets.size())) return;
+            view.st.beginEdit();
+            for (auto& [id, v] : kind->presets[(size_t) i].second) view.st.setEffectParam (track, effect, id, v);
+            refresh();
+        };
+        addAndMakeVisible (*c->combo);
+        c->label = std::make_unique<juce::Label> ("", "Presets");
+        c->label->setFont (font (11.5f));
+        c->label->setColour (juce::Label::textColourId, col::accent);
+        addAndMakeVisible (*c->label);
+        globalControls.push_back (std::move (c));
+    }
     for (auto& p : kind->params)
     {
         if (p.id == "bands" || p.id.rfind ("xo", 0) == 0) { if (p.id != "bands") continue; }
@@ -224,6 +248,7 @@ void EffectEditor::refresh()
             const double v = view.st.effectParam (track, effect, idFor (c->spec));
             if (c->slider && ! c->slider->isMouseButtonDown()) c->slider->setValue (v, juce::dontSendNotification);
             if (c->button) c->button->setToggleState (v > 0.5, juce::dontSendNotification);
+            if (c->spec.id == "__presets") continue;   // shows the last one chosen
             if (c->combo && kind->id == "space" && c->spec.id == "source")
                 c->combo->setSelectedId (view.st.effectSidechain (track, effect) + 2, juce::dontSendNotification);
             else if (c->combo) c->combo->setSelectedId ((int) std::round (v) + 1, juce::dontSendNotification);

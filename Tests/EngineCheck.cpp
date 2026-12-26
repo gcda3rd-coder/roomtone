@@ -471,6 +471,140 @@ int main()
         CHECK (std::abs (cents (setC, 220)) < 12);
     }
 
+    // ---- AutoPitch Natural and Classic sounds (the published Hildebrand / Lent methods)
+    {
+        const double sr = 48000;   // the test voices
+        double osr = 48000;        // the rendered song's rate
+        // a voice-like tone: harmonics shaped by two formants (700 Hz, 1200 Hz), optionally with vibrato
+        auto makeVoice = [&] (const juce::String& name, double f, double vibCents) {
+            auto file = dir.getChildFile (name);
+            juce::AudioBuffer<float> b (2, (int) (3.0 * sr));
+            double ph = 0;
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                const double fi = f * std::pow (2.0, vibCents / 1200.0 * std::sin (2 * juce::MathConstants<double>::pi * 5.5 * i / sr));
+                ph += 2 * juce::MathConstants<double>::pi * fi / sr;
+                double x = 0;
+                for (int k = 1; k <= 24; ++k)
+                {
+                    const double hz = fi * k;
+                    const double env = 1.0 / (1 + std::pow ((hz - 700) / 150, 2)) + 0.6 / (1 + std::pow ((hz - 1200) / 200, 2)) + 0.05;
+                    x += env * std::sin (ph * k);
+                }
+                b.setSample (0, i, 0.12f * (float) x), b.setSample (1, i, b.getSample (0, i));
+            }
+            file.deleteFile();
+            juce::WavAudioFormat wavf;
+            std::unique_ptr<juce::AudioFormatWriter> w (wavf.createWriterFor (new juce::FileOutputStream (file), sr, 2, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            return file;
+        };
+        auto render = [&] (const juce::File& in, std::vector<std::pair<const char*, double>> params) {
+            roomtone::Studio st;
+            st.newProject (dir.getChildFile ("classictune.roomtone").getFullPathName().toStdString());
+            st.setKey (0, false);   // C major
+            int t = st.addAudioTrack ("Vocal");
+            st.addAudioRegion (t, in.getFullPathName().toStdString(), 0.0);
+            int ap = st.addTrackEffect (t, "autopitch");
+            for (auto& [id, v] : params) st.setEffectParam (t, ap, id, v);
+            auto out = dir.getChildFile ("classictune.wav");
+            juce::AudioBuffer<float> b;
+            if (! st.renderTo (out.getFullPathName().toStdString())) return b;
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            osr = r->sampleRate;
+            b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            return b;
+        };
+        // the pitch at a moment (normalised autocorrelation, interpolated)
+        auto pitchAt = [&] (const juce::AudioBuffer<float>& b, double sec, double win = 0.03) {
+            const int s0 = (int) (sec * osr), n = (int) (win * osr);
+            std::vector<double> rr;
+            const int lo = (int) (osr / 400), hi = (int) (osr / 120);
+            for (int lag = lo; lag <= hi; ++lag)
+            {
+                double c = 0, e1 = 0, e2 = 0;
+                for (int i = 0; i < n; ++i) { const double a = b.getSample (0, s0 + i), d = b.getSample (0, s0 + i + lag); c += a * d; e1 += a * a; e2 += d * d; }
+                rr.push_back (c / std::sqrt (e1 * e2 + 1e-20));
+            }
+            double best = -1; int bi = 0;
+            for (int i = 0; i < (int) rr.size(); ++i) if (rr[(size_t) i] > best) { best = rr[(size_t) i]; bi = i; }
+            for (int i = 1; i + 1 < (int) rr.size(); ++i)   // the first lag nearly as good (no octave-down)
+                if (rr[(size_t) i] > 0.92 * best && rr[(size_t) i] >= rr[(size_t) i - 1] && rr[(size_t) i] >= rr[(size_t) i + 1]) { bi = i; break; }
+            double off = 0;
+            if (bi > 0 && bi + 1 < (int) rr.size())
+            {
+                const double y0 = rr[(size_t) bi - 1], y1 = rr[(size_t) bi], y2 = rr[(size_t) bi + 1], den = y0 - 2 * y1 + y2;
+                if (std::abs (den) > 1e-12) off = 0.5 * (y0 - y2) / den;
+            }
+            return osr / (lo + bi + off);
+        };
+        auto cents = [] (double f, double want) { return 1200 * std::log2 (f / want); };
+        // how much the pitch moves (cents, standard deviation over a second)
+        auto wobble = [&] (const juce::AudioBuffer<float>& b) {
+            std::vector<double> c;
+            for (double t = 1.0; t < 2.0; t += 0.01) c.push_back (cents (pitchAt (b, t, 0.02), 220));
+            double m = 0; for (auto x : c) m += x; m /= (double) c.size();
+            double v = 0; for (auto x : c) v += (x - m) * (x - m);
+            return std::sqrt (v / (double) c.size());
+        };
+        // where the voice's tone sits: the spectral centroid (Hz) of a 4096-sample stretch
+        auto centroid = [&] (const juce::AudioBuffer<float>& b) {
+            const int N = 4096, s0 = (int) (1.2 * osr);
+            double num = 0, den = 0;
+            for (int k = 1; k < 900; ++k)   // up to ~10 kHz
+            {
+                double re = 0, im = 0;
+                for (int i = 0; i < N; ++i)
+                {
+                    const double w = 0.5 - 0.5 * std::cos (2 * juce::MathConstants<double>::pi * i / N);
+                    const double x = w * b.getSample (0, s0 + i), a = 2 * juce::MathConstants<double>::pi * k * i / N;
+                    re += x * std::cos (a); im -= x * std::sin (a);
+                }
+                const double mag = std::sqrt (re * re + im * im), hz = k * osr / N;
+                num += hz * mag; den += mag;
+            }
+            return num / (den + 1e-20);
+        };
+
+        auto sharp = makeVoice ("voice225.wav", 225.0, 0), vib = makeVoice ("voice225vib.wav", 225.0, 45);
+        for (int sound : { 1, 2 })
+        {
+            const char* name = sound == 1 ? "Natural" : "Classic";
+            auto b = render (sharp, { { "sound", sound }, { "speed", 0 }, { "humanize", 0 }, { "key", 0 } });
+            const double f = b.getNumSamples() ? pitchAt (b, 1.2) : 0;
+            auto bb = render (sharp, { { "sound", sound }, { "speed", 0 }, { "humanize", 0 }, { "key", 12 } });   // B major: A#3 is in, A3 isn't
+            const double fb = bb.getNumSamples() ? pitchAt (bb, 1.2) : 0;
+            std::printf ("  AutoPitch %s: 225 Hz -> %.1f Hz in C (%+.0f c from A3), %.1f Hz in B major (%+.0f c from A#3)\n",
+                         name, f, cents (f, 220), fb, cents (fb, 233.08));
+            CHECK (std::abs (cents (f, 220)) < 10);
+            CHECK (std::abs (cents (fb, 233.08)) < 10);
+            const double hard = wobble (render (vib, { { "sound", sound }, { "speed", 0 }, { "humanize", 0 } }));
+            const double slow = wobble (render (vib, { { "sound", sound }, { "speed", 300 }, { "humanize", 0 } }));
+            std::printf ("  AutoPitch %s vibrato (45 c in): hard snap leaves %.1f c, retune 300 ms keeps %.1f c\n", name, hard, slow);
+            CHECK (hard < 10);
+            CHECK (slow > 20);
+        }
+        // up 5 semitones with no correction: Classic moves the voice's tone up with it, Natural keeps it
+        const double c0 = centroid (render (sharp, { { "sound", 1 }, { "strength", 0 }, { "transpose", 0 } }));
+        const double cn = centroid (render (sharp, { { "sound", 1 }, { "strength", 0 }, { "transpose", 5 } }));
+        const double cc = centroid (render (sharp, { { "sound", 2 }, { "strength", 0 }, { "transpose", 5 } }));
+        std::printf ("  AutoPitch +5 st: tone centre %.0f Hz -> Natural %.0f Hz (x%.2f), Classic %.0f Hz (x%.2f)\n", c0, cn, cn / c0, cc, cc / c0);
+        CHECK (std::abs (cn / c0 - 1) < 0.15);
+        CHECK (cc / c0 > 1.2);
+        // presets exist and set real parameters
+        const auto* k = roomtone::fxKind ("autopitch");
+        bool presetsOk = k && k->presets.size() >= 5;
+        if (k) for (auto& [pn, vals] : k->presets) for (auto& [id, v] : vals)
+        {
+            bool found = false;
+            for (auto& p : k->params) found |= p.id == id;
+            presetsOk &= found;
+        }
+        CHECK (presetsOk);
+    }
+
     // ---- Voice cleaner and vocal rider (Lyricore)
     {
         auto take = dir.getChildFile ("noisy.wav");
