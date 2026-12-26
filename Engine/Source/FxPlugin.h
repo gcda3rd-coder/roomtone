@@ -41,7 +41,12 @@ public:
     void flushPluginStateToValueTree() override;   // gain reduction (or level change) per band, for the display
 
     struct Processor;   // the DSP, per kind
+    bool isUserPlugin() const { return kindPtr && kindPtr->id == "plugin"; }
+    juce::String missingPlugin() const { return missing; }   // not installed here / still opening
 private:
+    void openUserPlugin();
+    juce::String missing;
+    std::shared_ptr<int> alive_ = std::make_shared<int> (0);
     void readState();
     struct Watch : juce::ValueTree::Listener
     {

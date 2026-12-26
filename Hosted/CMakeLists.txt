@@ -7,7 +7,7 @@ juce_add_binary_data(roomtone_blenda_data NAMESPACE BlendaData SOURCES ${RT_BLEN
 set(BD ${ROOMTONE_BLENDA_DIR}/Desktop/Source)
 add_library(roomtone_blenda_full STATIC
     ${BD}/BlendaParameter.cpp ${BD}/PresetLibrary.cpp ${BD}/PluginProcessor.cpp ${BD}/PluginHost.cpp ${BD}/PluginEditor.cpp
-    ${BD}/ui/Controls.cpp ${BD}/ui/Panels.cpp ${BD}/ui/Pages.cpp MakeBlenda.cpp)
+    ${BD}/ui/Controls.cpp ${BD}/ui/Panels.cpp ${BD}/ui/Pages.cpp ${BD}/ui/HostUi.cpp MakeBlenda.cpp)
 target_include_directories(roomtone_blenda_full PRIVATE ${BD})
 # its plug-in entry point is renamed: Roomtone creates it directly
 set_source_files_properties(${BD}/PluginProcessor.cpp PROPERTIES COMPILE_DEFINITIONS "createPluginFilter=roomtoneUnusedBlendaEntry")

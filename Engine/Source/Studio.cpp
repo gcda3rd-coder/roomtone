@@ -1,4 +1,5 @@
 #include "Studio.h"
+#include "UserPlugins.h"
 #include "EqPlugin.h"
 #include "FxPlugin.h"
 #include "PadPlugin.h"
@@ -625,21 +626,28 @@ int Studio::addFullBlendaTrack (const std::string& name)
 
 bool Studio::isFullBlendaTrack (int ti) const { return impl->fullBlenda (impl->track (ti)) != nullptr; }
 
+void Studio::setTrackIsDrums (int ti, bool d)
+{
+    if (auto* t = impl->track (ti)) t->state.setProperty ("roomtoneDrums", d, nullptr);
+}
+
+bool Studio::trackIsDrums (int ti) const
+{
+    auto* t = impl->track (ti);
+    return t && (bool) t->state.getProperty ("roomtoneDrums", false);
+}
+
 bool Studio::openInFullBlenda (int ti)
 {
     auto* t = impl->track (ti);
     auto* b = impl->blenda (t);
     if (! t || ! b || b->isSampler()) return false;
-    const auto name = b->soundName();
     beginEdit();
     juce::ValueTree v (te::IDs::PLUGIN);
     v.setProperty (te::IDs::type, BlendaFullPlugin::xmlTypeName, nullptr);
     auto p = impl->edit->getPluginCache().createNewPlugin (v);
     auto* f = dynamic_cast<BlendaFullPlugin*> (p.get());
     if (! f) return false;
-    if (auto* proc = f->processor())   // the same sound, by name
-        for (int k = 0; k < proc->getNumPrograms(); ++k)
-            if (proc->getProgramName (k).equalsIgnoreCase (name)) { proc->setCurrentProgram (k); break; }
     const int at = t->pluginList.indexOf (b);
     t->pluginList.insertPlugin (p, juce::jmax (0, at), nullptr);
     b->deleteFromParent();
@@ -968,18 +976,46 @@ std::vector<EffectInfo> Studio::trackEffects (int ti) const
 {
     std::vector<EffectInfo> out;
     for (auto* f : impl->effects (impl->plugins (ti)))
-        out.push_back ({ f->kind().id, f->kind().name, ! f->isEnabled() });
+        out.push_back ({ f->kind().id, f->getName().toStdString(), ! f->isEnabled() });
     return out;
 }
 
-int Studio::addTrackEffect (int ti, const std::string& kind)
+std::vector<Studio::UserPlugin> Studio::userPlugins()
+{
+    std::vector<UserPlugin> out;
+    for (const auto& d : userplugins::all())
+        if (! d.name.equalsIgnoreCase ("Roomtone"))
+            out.push_back ({ userplugins::idOf (d).toStdString(), d.name.toStdString(), d.manufacturerName.toStdString(),
+                             d.pluginFormatName.toStdString(), d.isInstrument });
+    return out;
+}
+void Studio::scanUserPlugins (std::function<void()> done) { userplugins::scan (std::move (done)); }
+bool Studio::scanningUserPlugins() { return userplugins::scanning(); }
+std::string Studio::userPluginScanStatus() { return userplugins::status().toStdString(); }
+void Studio::addUserPluginFolder (const std::string& path) { userplugins::addFolder (juce::File (path)); }
+
+int Studio::addTrackEffect (int ti, const std::string& kindIn)
 {
     auto* list = impl->plugins (ti);
+    std::string kind = kindIn;
+    std::optional<juce::PluginDescription> desc;
+    if (kind.rfind ("plugin:", 0) == 0)
+    {
+        desc = userplugins::find (juce::String (kind.substr (7)));
+        if (! desc) return -1;
+        kind = "plugin";
+    }
+    else if (kind == "plugin") return -1;
     if (! list || ! fxKind (kind)) return -1;
     beginEdit();
     juce::ValueTree v (te::IDs::PLUGIN);
     v.setProperty (te::IDs::type, FxPlugin::xmlTypeName, nullptr);
     v.setProperty ("fxKind", juce::String (kind), nullptr);
+    if (desc)
+    {
+        v.setProperty ("pluginDesc", desc->createXml()->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader()), nullptr);
+        v.setProperty ("pluginName", desc->name, nullptr);
+    }
     auto p = impl->edit->getPluginCache().createNewPlugin (v);
     if (! p) return -1;
     auto* t = impl->track (ti);
@@ -1622,7 +1658,7 @@ int Studio::audioToMidi (uint64_t id, const std::string& soundPath)
     }
     if (notes.empty()) return -1;
     beginEdit();
-    const int t = addInstrumentTrack (reg.name + " (MIDI)", soundPath);
+    const int t = soundPath.empty() ? addFullBlendaTrack (reg.name + " (MIDI)") : addInstrumentTrack (reg.name + " (MIDI)", soundPath);
     if (t < 0) return -1;
     addMidiRegion (t, startBeat, secondsToBeats (reg.start + reg.length) - startBeat, notes);
     return t;

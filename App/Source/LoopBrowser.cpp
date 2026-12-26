@@ -21,7 +21,8 @@ const LoopEntry* LoopBrowser::loopFor (const juce::var& d)
 std::string LoopBrowser::effectFor (const juce::var& d)
 {
     auto s = d.toString();
-    return s.startsWith ("fx:") && fxKind (s.substring (3).toStdString()) ? s.substring (3).toStdString() : std::string();
+    if (s.startsWith ("fx:plugin:")) return s.substring (3).toStdString();   // one of your plug-ins
+    return s.startsWith ("fx:") && fxKind (s.substring (3).toStdString()) && s != "fx:plugin" ? s.substring (3).toStdString() : std::string();
 }
 
 void LoopBrowser::setMode (bool effects)
@@ -100,6 +101,13 @@ void LoopBrowser::filter()
                 if (kinds[(size_t) i].group == g && (q.isEmpty() || juce::String (kinds[(size_t) i].name).containsIgnoreCase (q)
                                                      || juce::String (g).containsIgnoreCase (q)))
                     shownFx.push_back (i);
+        userFx.clear();
+        for (auto& u : Studio::userPlugins())
+            if (! u.instrument) userFx.push_back (u);   // instruments go in Blenda's slots
+        for (int i = 0; i < (int) userFx.size(); ++i)
+            if (q.isEmpty() || juce::String (userFx[(size_t) i].name).containsIgnoreCase (q) || juce::String (userFx[(size_t) i].maker).containsIgnoreCase (q))
+                shownFx.push_back (-1 - i);
+        if (q.isEmpty() || juce::String ("scan plugins vst3 auv3").containsIgnoreCase (q)) shownFx.push_back (kScanRow);
     }
     shown.clear();
     const auto cat = category.getSelectedId() > 1 ? category.getText().toStdString() : std::string();
@@ -116,8 +124,32 @@ void LoopBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bo
     if (fxMode)
     {
         if (! juce::isPositiveAndBelow (row, (int) shownFx.size())) return;
-        const auto& k = fxKinds()[(size_t) shownFx[(size_t) row]];
-        const bool first = row == 0 || fxKinds()[(size_t) shownFx[(size_t) row - 1]].group != k.group;
+        const int code = shownFx[(size_t) row];
+        if (code < 0)
+        {
+            g.setColour (selected ? col::accent.withAlpha (0.35f) : (row % 2 ? col::panel : col::panel2));
+            g.fillRect (0, 0, w, h - 1);
+            g.setColour (juce::Colour (0xff5ab4f2));
+            g.fillRoundedRectangle (8.0f, 9.0f, 4.0f, (float) h - 18, 2);
+            g.setFont (font (13, true));
+            if (code == kScanRow)
+            {
+                g.setColour (col::accent.brighter (0.3f));
+                g.drawText (Studio::scanningUserPlugins() ? juce::String (Studio::userPluginScanStatus())
+                            : juce::String (userFx.empty() ? "Find your plug-ins (VST3 / AUv3): double-click to scan" : "Scan again for new plug-ins"),
+                            20, 0, w - 28, h, juce::Justification::centredLeft, true);
+                return;
+            }
+            const auto& u = userFx[(size_t) (-1 - code)];
+            g.setColour (col::text);
+            g.drawText (u.name, 20, 0, w - 130, h, juce::Justification::centredLeft, true);
+            g.setColour (col::dim);
+            g.setFont (font (11));
+            g.drawText (juce::String (u.maker) + " - " + juce::String (u.format), w - 126, 0, 118, h, juce::Justification::centredRight, true);
+            return;
+        }
+        const auto& k = fxKinds()[(size_t) code];
+        const bool first = row == 0 || shownFx[(size_t) row - 1] < 0 || fxKinds()[(size_t) shownFx[(size_t) row - 1]].group != k.group;
         g.setColour (selected ? col::accent.withAlpha (0.35f) : (row % 2 ? col::panel : col::panel2));
         g.fillRect (0, 0, w, h - 1);
         g.setColour (col::accent.withAlpha (0.8f));
@@ -175,7 +207,10 @@ void LoopBrowser::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
 {
     if (fxMode)
     {
-        if (juce::isPositiveAndBelow (row, (int) shownFx.size()) && addEffect) addEffect (fxKinds()[(size_t) shownFx[(size_t) row]].id);
+        if (! juce::isPositiveAndBelow (row, (int) shownFx.size())) return;
+        const int code = shownFx[(size_t) row];
+        if (code == kScanRow) { scanPlugins(); return; }
+        if (addEffect) addEffect (code < 0 ? "plugin:" + userFx[(size_t) (-1 - code)].id : fxKinds()[(size_t) code].id);
         return;
     }
     if (! juce::isPositiveAndBelow (row, (int) shown.size())) return;
@@ -187,12 +222,38 @@ void LoopBrowser::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
 juce::var LoopBrowser::getDragSourceDescription (const juce::SparseSet<int>& rows)
 {
     if (fxMode)
-        return rows.isEmpty() || ! juce::isPositiveAndBelow (rows[0], (int) shownFx.size()) ? juce::var()
-             : juce::var (juce::String ("fx:") + fxKinds()[(size_t) shownFx[(size_t) rows[0]]].id);
+    {
+        if (rows.isEmpty() || ! juce::isPositiveAndBelow (rows[0], (int) shownFx.size())) return {};
+        const int code = shownFx[(size_t) rows[0]];
+        if (code == kScanRow) return {};
+        return juce::var (juce::String ("fx:") + (code < 0 ? juce::String ("plugin:") + juce::String (userFx[(size_t) (-1 - code)].id)
+                                                           : juce::String (fxKinds()[(size_t) code].id)));
+    }
     if (rows.isEmpty() || ! juce::isPositiveAndBelow (rows[0], (int) shown.size())) return {};
     playing = -1;
     preview (nullptr);
     return "loop:" + juce::String (shown[(size_t) rows[0]]);
+}
+
+void LoopBrowser::scanPlugins()
+{
+    if (Studio::scanningUserPlugins()) return;
+    Studio::scanUserPlugins ([sp = juce::Component::SafePointer<LoopBrowser> (this)] {
+        if (! sp) return;
+        sp->filter();
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Your plug-ins", juce::String (Studio::userPluginScanStatus())
+            + ".\n\nEffects are listed here: drag one onto a track or its effects chain. Instruments go into Blenda's slots "
+              "(add an Instrument track, then pick them on Blenda's PLUGINS page).");
+    });
+    struct Tick : juce::Timer
+    {
+        juce::Component::SafePointer<LoopBrowser> b;
+        void timerCallback() override { if (! b || ! Studio::scanningUserPlugins()) { delete this; return; } b->list.repaint(); }
+    };
+    auto* t = new Tick();
+    t->b = this;
+    t->startTimer (250);
+    list.repaint();
 }
 
 void LoopBrowser::paint (juce::Graphics& g)

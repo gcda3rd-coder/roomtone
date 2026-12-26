@@ -1,6 +1,6 @@
 # Studio engine library (wraps Tracktion Engine). JUCE "shared code" pattern: the JUCE and Tracktion modules are
 # compiled once into this static library; apps and plug-ins link it and inherit its include paths and definitions.
-add_library(roomtone_engine STATIC Source/Studio.cpp Source/Studio.h Source/EqPlugin.cpp Source/EqPlugin.h Source/FxPlugin.cpp Source/FxPlugin.h Source/FxKinds.h Source/BlendaPlugin.cpp Source/BlendaPlugin.h Source/PadPlugin.cpp Source/PadPlugin.h Source/PadSettings.h Source/HostedPlugin.cpp Source/HostedPlugin.h)
+add_library(roomtone_engine STATIC Source/Studio.cpp Source/Studio.h Source/EqPlugin.cpp Source/EqPlugin.h Source/FxPlugin.cpp Source/FxPlugin.h Source/FxKinds.h Source/BlendaPlugin.cpp Source/BlendaPlugin.h Source/PadPlugin.cpp Source/PadPlugin.h Source/PadSettings.h Source/HostedPlugin.cpp Source/HostedPlugin.h Source/UserPlugins.cpp Source/UserPlugins.h)
 target_compile_features(roomtone_engine PUBLIC cxx_std_20)
 target_include_directories(roomtone_engine PUBLIC Source)
 target_compile_definitions(roomtone_engine PUBLIC

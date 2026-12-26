@@ -184,7 +184,7 @@ void TrackHeader::update()
     const auto snd = view.st.trackSound (track);
     sound.setVisible (info.instrument);
     sound.setButtonText (view.st.isPadTrack (track) ? juce::String ("Open the pads") :
-                         view.st.isFullBlendaTrack (track) ? juce::String ("Blenda: ") + juce::String (snd) : snd.empty() ? juce::String ("Choose sound") : juce::String (snd));
+                         view.st.isFullBlendaTrack (track) ? (snd.empty() || snd == "New patch" ? juce::String ("Open Blenda") : juce::String (snd)) : snd.empty() ? juce::String ("Choose sound") : juce::String (snd));
     repaint();
 }
 
@@ -249,7 +249,7 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
         m.addItem (1, "Rename");
         m.addItem (2, "Delete track");
         if (! view.st.trackSound (track).empty() && ! view.st.isFullBlendaTrack (track) && view.st.samplerInfo (track).mode < 0)
-            m.addItem (3, "Edit this sound in Blenda (all its controls)...");
+            m.addItem (3, "Replace with Blenda (your plugins)...");
         if (! view.st.trackInfo (track).instrument)
         {
             juce::PopupMenu ins;
@@ -633,11 +633,8 @@ void Lane::showRegionMenu (const Region& r)
         if (res == 5 && view.openPianoRoll) view.openPianoRoll (id);
         if (res == 8)
         {
-            std::string piano;
-            for (auto& snd : Studio::sounds())
-                if (juce::String (snd.category).containsIgnoreCase ("piano")) { piano = snd.path; break; }
             juce::MouseCursor::showWaitCursor();
-            const int nt = view.st.audioToMidi (id, piano);
+            const int nt = view.st.audioToMidi (id);   // onto a new Blenda track: load the instrument you want
             juce::MouseCursor::hideWaitCursor();
             if (nt < 0)
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No melody found",
@@ -1182,7 +1179,8 @@ StudioView::StudioView (Studio& s) : st (s)
         showRoll (id);
     };
     view.isDrums = [this] (int t) {
-        static std::set<std::string> kits;
+        if (st.trackIsDrums (t)) return true;
+        static std::set<std::string> kits;   // songs made with Blenda's old drum kits
         if (kits.empty()) for (auto& s : Studio::sounds()) if (s.category == "Percussion") kits.insert (s.name);
         return kits.count (st.trackSound (t)) > 0;
     };
@@ -1207,7 +1205,18 @@ StudioView::StudioView (Studio& s) : st (s)
     view.openSampler = [this] (int t) { showSampler (t); };
     view.openPads = [this] (int t) { showPads (t); };
     view.openEdition = [this] (int t, int fx) {
-        showEdition (t, fx, (fx < 0 ? juce::String ("Blenda - ") : juce::String ("Lyricore - ")) + juce::String (st.trackInfo (t).name));
+        const auto fxs = st.trackEffects (t);
+        const juce::String what = fx < 0 ? juce::String ("Blenda") : juce::isPositiveAndBelow (fx, (int) fxs.size()) && fxs[(size_t) fx].kind == "plugin"
+                                                                       ? juce::String (fxs[(size_t) fx].name) : juce::String ("Lyricore");
+        if (fx >= 0 && ! st.hostedEdition (t, fx))
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, what,
+                what.contains ("not installed") ? "This plug-in isn't installed on this computer or iPad, so the track plays without it. "
+                                                  "Its settings are kept: install it, scan again and reopen the song."
+                                                : "It's still opening. Try again in a moment.");
+            return;
+        }
+        showEdition (t, fx, what + " - " + (t == Studio::masterTrack ? juce::String ("Master") : juce::String (st.trackInfo (t).name)));
     };
     view.makeSampler = [this] (const std::string& file, const std::string& name) {
         // short sounds play across the keys; longer ones (a loop, a phrase) are sliced at their hits
@@ -1653,53 +1662,44 @@ void StudioView::showAddTrack()
     juce::PopupMenu m;
     m.addSectionHeader ("Add track");
     m.addItem (1, "Voice / Audio  (record or import)");
-    m.addItem (2, "Instrument  (choose a Blenda sound)");
+    m.addItem (2, "Instrument  (Blenda: your VST3 / AUv3 instruments, blended)");
     m.addItem (20, "Instrument with a starter chord part");
-    m.addItem (4, "Drums  (drum kit + step sequencer)");
-    m.addItem (7, "Blenda synth  (the full synth, with its own screen)");
+    m.addItem (4, "Drums  (step sequencer for a drum plugin)");
     m.addItem (6, "Pads  (sample, chop and play - 64 pads)");
     m.addItem (5, "Sampler  (one sound across the keys)");
     m.addItem (3, "Import audio file...");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (top.mixerButton), [this] (int r) {
         if (r == 1) view.selectedTrack = st.addAudioTrack ("Audio " + std::to_string (st.numTracks() + 1));
+        auto newInstrument = [this] (const std::string& name, bool drums) {
+            const int t = st.addFullBlendaTrack (name);
+            if (t < 0) return -1;
+            if (drums) st.setTrackIsDrums (t, true);
+            view.selectedTrack = t;
+            st.setLiveTrack (t);
+            return t;
+        };
         if (r == 2)
         {
-            showSounds ([this] (std::string path) {
-                const auto name = juce::File (path).getFileNameWithoutExtension().toStdString();
-                int t = st.addInstrumentTrack (name, path);
-                const int per = st.timeSigNumerator();
-                st.addMidiRegion (t, std::floor (st.secondsToBeats (st.position()) / per) * per, per * 4.0, {});
-                view.selectedTrack = t;
-                st.setLiveTrack (t);
-                refresh();
-            });
-        }
-        if (r == 4)
-        {
-            std::string kit;
-            for (auto& s : Studio::sounds())
-                if (s.category == "Percussion" && (kit.empty() || s.name == "Tight Dry Kit")) kit = s.path;
-            if (kit.empty()) return;
-            int t = st.addInstrumentTrack ("Drums", kit);
-            const int per = st.timeSigNumerator();
-            const double at = std::floor (st.secondsToBeats (st.position()) / per) * per;
-            st.addMidiRegion (t, at, per * 4.0, DrumPanel::starterBeat (4, per));
-            view.selectedTrack = t;
-            for (auto& rg : st.regions (t)) showDrums (rg.id);
-            refresh();
-        }
-        if (r == 7)
-        {
-            const int t = st.addFullBlendaTrack ("Blenda " + std::to_string (st.numTracks() + 1));
+            const int t = newInstrument ("Instrument " + std::to_string (st.numTracks() + 1), false);
             if (t >= 0)
             {
                 const int per = st.timeSigNumerator();
                 st.addMidiRegion (t, std::floor (st.secondsToBeats (st.position()) / per) * per, per * 4.0, {});
-                view.selectedTrack = t;
-                st.setLiveTrack (t);
                 refresh();
-                if (view.openEdition) view.openEdition (t, -1);
+                if (view.openEdition) view.openEdition (t, -1);   // Blenda opens: load your instruments into its slots
             }
+        }
+        if (r == 4)
+        {
+            const int t = newInstrument ("Drums", true);
+            if (t < 0) return;
+            st.setTrackColour (t, 0xffe8607a);
+            const int per = st.timeSigNumerator();
+            const double at = std::floor (st.secondsToBeats (st.position()) / per) * per;
+            st.addMidiRegion (t, at, per * 4.0, DrumPanel::starterBeat (4, per));   // standard (GM) drum notes
+            for (auto& rg : st.regions (t)) showDrums (rg.id);
+            refresh();
+            if (view.openEdition) view.openEdition (t, -1);
         }
         if (r == 6)
         {
@@ -1718,7 +1718,8 @@ void StudioView::showAddTrack()
             chooseSample ([this] (juce::File f) { if (view.makeSampler) view.makeSampler (f.getFullPathName().toStdString(), f.getFileNameWithoutExtension().toStdString()); });
         if (r == 20)
         {
-            int t = st.addInstrumentTrack ("Synth " + std::to_string (st.numTracks() + 1));
+            int t = newInstrument ("Chords " + std::to_string (st.numTracks() + 1), false);
+            if (t < 0) return;
             // a starter chord region, so the track makes sound (the piano roll comes in the next update)
             const int per = st.timeSigNumerator();
             std::vector<Note> notes;
@@ -1732,7 +1733,8 @@ void StudioView::showAddTrack()
                     notes.push_back ({ r0 + iv, bar * (double) per, per - 0.1, 90 });
             }
             st.addMidiRegion (t, st.secondsToBeats (st.position()), per * 4.0, notes);
-            view.selectedTrack = t;
+            refresh();
+            if (view.openEdition) view.openEdition (t, -1);
         }
         if (r == 3)
         {
@@ -2010,7 +2012,6 @@ void StudioView::showMenu()
     m.addItem (10, "Master the song (mastering on the master)...");
     m.addItem (5, "Export mix (WAV)...");
     m.addItem (6, "Audio settings...");
-    m.addItem (9, "Blenda sample library" + juce::String (Studio::sampleLibrary().empty() ? " (not found)..." : "..."));
     m.addSeparator();
     m.addItem (7, juce::String::fromUTF8 ("\xe2\x98\x95  Support Roomtone"));
     m.addItem (8, "About Roomtone");

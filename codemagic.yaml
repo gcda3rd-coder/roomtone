@@ -1,6 +1,43 @@
 # Codemagic (codemagic.io) Mac builds, used because GitHub's Mac machines never started our jobs.
 # Start a build by hand in Codemagic: Roomtone app > Start new build > pick a workflow.
 workflows:
+  ipad-app:
+    name: Roomtone for iPad (.ipa, unsigned - install with Sideloadly)
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      xcode: latest
+    scripts:
+      - name: CMake
+        script: command -v cmake || brew install cmake
+      - name: Check - iOS SDK installed
+        script: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep -q iphoneos || xcodebuild -downloadPlatform iOS
+          xcodebuild -showsdks | grep -q iphoneos
+      - name: Configure for iPad (arm64, iPadOS 15+)
+        script: |
+          cmake -S . -B build-ipad -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_OSX_ARCHITECTURES=arm64
+      - name: Build the app
+        script: |
+          set -o pipefail
+          xcodebuild -project build-ipad/Roomtone.xcodeproj -target roomtone_app -configuration Release \
+            -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -jobs 8 build | grep -E "error:|BUILD|\*\*" | tail -n 80
+      - name: Package Roomtone.ipa
+        script: |
+          APP=$(find build-ipad -name "Roomtone.app" -type d -path "*iphoneos*" | head -1)
+          echo "app: $APP"
+          test -n "$APP" && test -d "$APP/Sounds" && test -d "$APP/Loops"
+          mkdir -p ipa/Payload out
+          cp -R "$APP" ipa/Payload/
+          (cd ipa && zip -qry ../out/Roomtone.ipa Payload)
+          cp docs/README-iPad.txt out/
+          ls -la out
+    artifacts:
+      - out/Roomtone.ipa
+      - out/README-iPad.txt
+
   ipad:
     name: Roomtone effects for iPad (compile check, unsigned)
     instance_type: mac_mini_m2

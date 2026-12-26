@@ -74,6 +74,7 @@ private:
     int slotAt (int y) const;   // where a dropped effect goes in the chain (0 = first effect)
     int dropSlot = -1;
     void showAddMenu();
+    std::unique_ptr<juce::FileChooser> chooser;
     View& view;
     int selectedItem = 0;
     juce::Label title;

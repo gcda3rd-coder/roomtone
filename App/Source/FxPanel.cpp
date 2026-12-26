@@ -451,14 +451,21 @@ void FxPanel::select (int item)
         eq->setEmbedded();
         editor = std::move (eq);
     }
-    else if (view.st.trackEffects (track)[(size_t) selectedItem - 1].kind == "lyricoreFull")
-    {   // Lyricore's own screen opens in its window; here, a way back to it
+    else if (const auto k = view.st.trackEffects (track)[(size_t) selectedItem - 1]; k.kind == "lyricoreFull" || k.kind == "plugin")
+    {   // Lyricore's (or your plug-in's) own screen opens in its window; here, a way back to it
         struct Open : juce::Component
         {
-            Open (View& v, int t, int fx) : view (v)
+            Open (View& v, int t, int fx, const EffectInfo& k) : view (v)
             {
                 button.onClick = [this, t, fx] { if (view.openEdition) view.openEdition (t, fx); };
                 addAndMakeVisible (button);
+                if (k.kind == "plugin")
+                {
+                    button.setButtonText ("Open " + juce::String (k.name));
+                    text.setText (juce::String (k.name) + " (your plug-in): its own screen opens in a window. Bypass, reorder and "
+                                  "remove it here like any effect; its settings are saved with the song.", juce::dontSendNotification);
+                }
+                else
                 text.setText ("Lyricore's full vocal suite: every module (EQ, de-esser, compressors, saturation, AutoPitch, cleanup, "
                               "delay, reverb), its presets and the Morph Wheel, on its own screen.", juce::dontSendNotification);
                 text.setColour (juce::Label::textColourId, col::dim);
@@ -471,7 +478,7 @@ void FxPanel::select (int item)
             juce::TextButton button { "Open Lyricore" };
             juce::Label text;
         };
-        editor = std::make_unique<Open> (view, track, selectedItem - 1);
+        editor = std::make_unique<Open> (view, track, selectedItem - 1, k);
         if (view.openEdition) view.openEdition (track, selectedItem - 1);
     }
     else
@@ -490,9 +497,39 @@ void FxPanel::showAddMenu()
         groups[kinds[i].group].addItem ((int) i + 1, kinds[i].name);
     for (auto* g : { "Vocal", "Mix", "Mastering", "Dynamics", "Tone", "Character", "Space", "Modulation" })
         if (groups.count (g)) m.addSubMenu (g, groups[g]);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (add), [this] (int r) {
+    // your own plug-ins, by maker
+    std::vector<Studio::UserPlugin> mine;
+    for (auto& u : Studio::userPlugins()) if (! u.instrument) mine.push_back (u);
+    juce::PopupMenu yours;
+    std::map<std::string, juce::PopupMenu> makers;
+    for (size_t i = 0; i < mine.size(); ++i) makers[mine[i].maker.empty() ? "Other" : mine[i].maker].addItem (5000 + (int) i, mine[i].name);
+    for (auto& [mk, sub] : makers) yours.addSubMenu (mk, sub);
+    if (mine.empty()) yours.addItem (-1, "None found yet", false);
+    yours.addSeparator();
+    yours.addItem (4998, Studio::scanningUserPlugins() ? "Scanning..." : "Scan for plug-ins (VST3 / AUv3)", ! Studio::scanningUserPlugins());
+#if ! JUCE_IOS
+    yours.addItem (4999, "Add a VST3 folder and scan...");
+#endif
+    m.addSeparator();
+    m.addSubMenu ("Your plug-ins", yours);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (add), [this, mine] (int r) {
         if (r <= 0) return;
-        const int i = view.st.addTrackEffect (track, fxKinds()[(size_t) r - 1].id);
+        auto done = [sp = juce::Component::SafePointer<FxPanel> (this)] {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Your plug-ins", juce::String (Studio::userPluginScanStatus())
+                + ".\n\nPick effects from + Add > Your plug-ins. Instruments go into Blenda's slots on an Instrument track.");
+        };
+        if (r == 4998) { Studio::scanUserPlugins (done); return; }
+        if (r == 4999)
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Choose a folder with VST3 plug-ins");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [done] (const juce::FileChooser& fc) {
+                if (fc.getResult().isDirectory()) { Studio::addUserPluginFolder (fc.getResult().getFullPathName().toStdString()); Studio::scanUserPlugins (done); }
+            });
+            return;
+        }
+        const int i = r >= 5000 ? view.st.addTrackEffect (track, "plugin:" + mine[(size_t) r - 5000].id)
+                                : view.st.addTrackEffect (track, fxKinds()[(size_t) r - 1].id);
+        if (i < 0) return;
         rebuildList();
         select (i + 1);
         if (view.changed) view.changed();

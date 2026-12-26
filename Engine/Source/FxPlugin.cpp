@@ -1,5 +1,6 @@
 #include "FxPlugin.h"
 #include "HostedPlugin.h"
+#include "UserPlugins.h"
 #include "roomtone/fx/Eq6.h"
 #include "roomtone/fx/Gate6.h"
 #include "roomtone/fx/Limiter6.h"
@@ -129,6 +130,7 @@ const std::vector<FxKind>& fxKinds()
                 T ("songKey", "Tune to the song's key", 1), T ("autoInput", "Auto input level", 0) } });
         }
         k.push_back ({ "lyricoreFull", "Lyricore (full suite)", "Vocal", false, {} });
+        k.push_back ({ "plugin", "Your plug-in (VST3 / AUv3)", "Plugin", false, {} });   // offered by name, from the scan
         k.push_back ({ "voiceclean", "Voice cleaner", "Vocal", false, {
             P ("noise", "Noise reduction", 0, 100, 40, " %"), P ("sense", "Noise sensitivity", 0, 100, 50, " %"),
             P ("smooth", "Smoothness", 0, 100, 50, " %"),
@@ -971,6 +973,72 @@ struct HostedP : FxPlugin::Processor
     juce::AudioProcessor* hosted() override { return p.get(); }
 };
 
+// One of your own plug-ins (VST3 / AU / AUv3). It opens in the background; until then (or if it isn't installed on
+// this computer) the sound passes through unchanged, and its saved settings are kept for when it's back.
+struct ExternalP : FxPlugin::Processor
+{
+    std::unique_ptr<juce::AudioPluginInstance> p;
+    juce::CriticalSection lock;
+    HostedPlayHead head;
+    juce::MidiBuffer midi;
+    juce::AudioBuffer<float> buf;
+    double sr = 0;
+    static constexpr int block = 2048;
+
+    void set (std::unique_ptr<juce::AudioPluginInstance> np)
+    {
+        if (np) np->setPlayHead (&head);
+        std::unique_ptr<juce::AudioPluginInstance> old;
+        {
+            const juce::ScopedLock sl (lock);
+            old = std::move (p);
+            p = std::move (np);
+            if (p && sr > 0) prepareLocked();
+        }
+        if (old) old->releaseResources();
+    }
+    void prepareLocked()
+    {
+        p->enableAllBuses();
+        auto layout = p->getBusesLayout();
+        if (layout.inputBuses.size() > 0) layout.inputBuses.getReference (0) = juce::AudioChannelSet::stereo();
+        if (layout.outputBuses.size() > 0) layout.outputBuses.getReference (0) = juce::AudioChannelSet::stereo();
+        p->setBusesLayout (layout);   // keeps its own if it can't do stereo
+        p->setRateAndBufferSizeDetails (sr, block);
+        p->prepareToPlay (sr, block);
+        buf.setSize (juce::jmax (2, p->getTotalNumInputChannels(), p->getTotalNumOutputChannels()), block);
+    }
+    void prepare (double rate) override
+    {
+        const juce::ScopedLock sl (lock);
+        sr = rate;
+        if (p) { p->releaseResources(); prepareLocked(); }
+    }
+    void update (const std::function<double (const char*)>&, const std::function<double (int, const char*)>&, double bpm) override { head.bpm = bpm; }
+    void process (float* L, float* R, int n) override
+    {
+        const juce::ScopedTryLock sl (lock);
+        if (! sl.isLocked() || ! p) return;   // opening or missing: unchanged
+        const int outs = p->getTotalNumOutputChannels();
+        if (outs == 0) return;
+        for (int i = 0; i < n; i += block)
+        {
+            const int m = juce::jmin (block, n - i);
+            buf.clear (0, m);
+            buf.copyFrom (0, 0, L + i, m);
+            buf.copyFrom (1, 0, R + i, m);
+            juce::AudioBuffer<float> view (buf.getArrayOfWritePointers(), buf.getNumChannels(), m);
+            midi.clear();
+            p->processBlock (view, midi);
+            std::copy (view.getReadPointer (0), view.getReadPointer (0) + m, L + i);
+            if (R != L) std::copy (view.getReadPointer (outs > 1 ? 1 : 0), view.getReadPointer (outs > 1 ? 1 : 0) + m, R + i);
+        }
+    }
+    int latency() const override { const juce::ScopedLock sl (lock); return p ? p->getLatencySamples() : 0; }
+    double tail() const override { const juce::ScopedLock sl (lock); return p ? juce::jmin (30.0, p->getTailLengthSeconds()) : 0.0; }
+    juce::AudioProcessor* hosted() override { return p.get(); }
+};
+
 static void lyricoreDefaults (lyricore::engine::ParamCache& c, double sr)
 {
     for (int i = 0; i < lyricore::params::kNumParams; ++i) c.v[i] = lyricore::params::kParams[i].defaultValue;
@@ -1121,6 +1189,7 @@ std::unique_ptr<FxPlugin::Processor> makeProcessor (const std::string& id)
     if (id == "autopitch") return std::make_unique<AutoPitchP>();
     if (id == "lyricore") return std::make_unique<LyricoreP>();
     if (id == "lyricoreFull") return std::make_unique<HostedP>();
+    if (id == "plugin") return std::make_unique<ExternalP>();
     if (id == "micmod") return std::make_unique<MicModP>();
     if (id == "space") return std::make_unique<SpaceP>();
     if (id == "master") return std::make_unique<MasterP>();
@@ -1157,6 +1226,7 @@ FxPlugin::FxPlugin (te::PluginCreationInfo info) : Plugin (info)
     auto& lay = layoutOf (*kindPtr);
     values = std::vector<std::atomic<double>> (lay.ids.size());
     proc = makeProcessor (kindPtr->id);
+    if (kindPtr->id == "plugin") openUserPlugin();
     if (auto* h = proc->hosted())
     {
         juce::MemoryBlock mb;
@@ -1167,13 +1237,39 @@ FxPlugin::FxPlugin (te::PluginCreationInfo info) : Plugin (info)
     state.addListener (&watch);
 }
 
+void FxPlugin::openUserPlugin()
+{
+    auto* ext = static_cast<ExternalP*> (proc.get());
+    juce::PluginDescription d;
+    if (auto xml = juce::XmlDocument::parse (state["pluginDesc"].toString())) d.loadFromXml (*xml);
+    if (auto known = userplugins::find (d.createIdentifierString())) d = *known;   // its current version and path
+    if (d.name.isEmpty()) { missing = "a plug-in"; return; }
+    missing = d.name + " (opening)";
+    userplugins::open (d, sr, 512, [this, ext, d, alive = std::weak_ptr<int> (alive_)] (std::unique_ptr<juce::AudioPluginInstance> inst, juce::String err) {
+        if (alive.expired()) return;
+        if (! inst) { missing = d.name; DBG ("Couldn't open " + d.name + ": " + err); return; }
+        juce::MemoryBlock mb;
+        if (mb.fromBase64Encoding (state["hostedState"].toString()) && mb.getSize() > 0)
+            inst->setStateInformation (mb.getData(), (int) mb.getSize());
+        ext->set (std::move (inst));
+        missing.clear();
+        edit.restartPlayback();   // its latency is known now
+    });
+}
+
 FxPlugin::~FxPlugin()
 {
+    alive_.reset();
     state.removeListener (&watch);
     notifyListenersOfDeletion();
 }
 
-juce::String FxPlugin::getName() const { return kindPtr ? juce::String (kindPtr->name) : "Effect"; }
+juce::String FxPlugin::getName() const
+{
+    if (kindPtr && kindPtr->id == "plugin")
+        return state["pluginName"].toString() + (missing.isNotEmpty() && ! missing.endsWith ("(opening)") ? " (not installed here)" : "");
+    return kindPtr ? juce::String (kindPtr->name) : "Effect";
+}
 
 
 void FxPlugin::readState()
@@ -1206,7 +1302,7 @@ double FxPlugin::meterDb (int band) const { return proc ? proc->meter (band) : 0
 void FxPlugin::initialise (const te::PluginInitialisationInfo& info)
 {
     sr = info.sampleRate;
-    if (! (proc && proc->hosted()))   // a hosted edition keeps its sound (and its open screen) across restarts
+    if (! (proc && (proc->hosted() || kindPtr->id == "plugin")))   // a hosted edition keeps its sound (and its open screen) across restarts
         proc = makeProcessor (kindPtr->id);
     proc->prepare (sr);
     ++gVersion;

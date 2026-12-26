@@ -94,6 +94,14 @@ public:
     // Blenda: the sounds (preset .json files in <folder>/<Category>/) and the sample library they use
     static bool setSoundsFolder (const std::string& dir);
     static std::vector<SoundInfo> sounds();
+
+    // your own plug-ins (VST3 on Windows/Mac, AU/AUv3 on Mac and iPad); the scan is shared with Blenda
+    struct UserPlugin { std::string id, name, maker, format; bool instrument = false; };
+    static std::vector<UserPlugin> userPlugins();
+    static void scanUserPlugins (std::function<void()> done);
+    static bool scanningUserPlugins();
+    static std::string userPluginScanStatus();
+    static void addUserPluginFolder (const std::string& path);
     static bool setSampleLibrary (const std::string& dir);   // Blenda's library: <dir>/<Category>/*.sfz
     static std::string sampleLibrary();
     // loops: <folder>/loops.json lists them. A loop placed in a song follows its tempo, and (if it has a key) its key
@@ -104,7 +112,9 @@ public:
     // Blenda's full synth (its own screen) as an instrument track; and an instrument's sound opened in it
     int addFullBlendaTrack (const std::string& name);
     bool isFullBlendaTrack (int track) const;
-    bool openInFullBlenda (int track);   // the same sound, now with all of Blenda's controls (one undo step)
+    bool openInFullBlenda (int track);   // an old Blenda-sound track becomes a Blenda host (your plugins), notes kept
+    void setTrackIsDrums (int track, bool);   // a drum track: its clips open in the drum step grid
+    bool trackIsDrums (int track) const;
     // a hosted edition, to show its own screen: fx < 0 = the track's full Blenda; else a "Lyricore (full suite)" effect
     juce::AudioProcessor* hostedEdition (int track, int fx);
     std::string trackSound (int track) const;                        // the sound's name ("" = not a Blenda track)
@@ -174,7 +184,7 @@ public:
     // the track's effects after its EQ, in order (see FxKinds.h for the kinds and their settings)
     std::vector<EffectInfo> trackEffects (int track) const;
     static constexpr int masterTrack = -100;   // the effect calls take this for the master bus (mastering)
-    int addTrackEffect (int track, const std::string& kind);   // returns its index, -1 for an unknown kind
+    int addTrackEffect (int track, const std::string& kind);   // returns its index, -1 for an unknown kind; "plugin:<id>" = yours
     bool removeTrackEffect (int track, int index);
     bool moveTrackEffect (int track, int from, int to);
     bool setTrackEffectBypassed (int track, int index, bool);

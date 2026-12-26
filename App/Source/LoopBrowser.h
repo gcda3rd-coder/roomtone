@@ -33,7 +33,10 @@ private:
     juce::Label hint;
     juce::TextButton looper { "Looper" }, loopsTab { "Loops" }, fxTab { "Effects" };
     bool fxMode = false;
-    std::vector<int> shownFx;   // into fxKinds()
+    std::vector<int> shownFx;   // into fxKinds(); negative: -1 - index into userFx (your plug-ins); kScanRow: "scan"
+    std::vector<Studio::UserPlugin> userFx;
+    static constexpr int kScanRow = -1000000;
+    void scanPlugins();
     void setMode (bool effects);
     // preview player, beside Roomtone's own playback
     juce::AudioFormatManager formats;
