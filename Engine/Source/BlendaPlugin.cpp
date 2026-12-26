@@ -23,6 +23,15 @@ bool BlendaLibrary::setFolder (const std::string& d)
     return n > 0;
 }
 
+bool BlendaLibrary::addFolder (const std::string& d)
+{
+    for (auto& e : extras) if (e == d) return true;
+    if (d == dir || ! juce::File (d).isDirectory()) return false;
+    const int n = bank.scanLibrary (d);
+    if (n > 0) extras.push_back (d);
+    return n > 0;
+}
+
 BlendaPlugin::BlendaPlugin (te::PluginCreationInfo info) : Plugin (info)
 {
     synth.setSampleBank (&BlendaLibrary::get().bank);

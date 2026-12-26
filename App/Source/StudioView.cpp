@@ -1233,7 +1233,7 @@ StudioView::StudioView (Studio& s) : st (s)
     view.isDrums = [this] (int t) {
         if (st.trackIsDrums (t)) return true;
         static std::set<std::string> kits;   // songs made with Blenda's old drum kits
-        if (kits.empty()) for (auto& s : Studio::sounds()) if (s.category == "Percussion") kits.insert (s.name);
+        if (kits.empty()) for (auto& s : Studio::sounds()) if (s.category == "Percussion" || s.category == "Drums") kits.insert (s.name);
         return kits.count (st.trackSound (t)) > 0;
     };
     view.chooseSound = [this] (std::function<void (std::string)> f) { showSounds (std::move (f)); };
@@ -1952,13 +1952,20 @@ void StudioView::showSounds (std::function<void (std::string)> picked)
     }
     juce::PopupMenu m;
     std::map<std::string, juce::PopupMenu> cats;
+    std::map<std::string, std::map<std::string, juce::PopupMenu>> packCats;   // pack > category
     std::vector<std::string> paths;
     for (auto& s : all)
     {
         paths.push_back (s.path);
-        cats[s.category].addItem ((int) paths.size(), s.name);
+        (s.pack.empty() ? cats[s.category] : packCats[s.pack][s.category]).addItem ((int) paths.size(), s.name);
     }
-    m.addSectionHeader (Studio::sampleLibrary().empty() ? "Sounds (sample library not found: Menu > Blenda sample library)" : "Sounds");
+    for (auto& [pack, pc] : packCats)
+    {
+        m.addSectionHeader (pack);
+        for (auto& [c, sub] : pc) m.addSubMenu (c, sub);
+        m.addSeparator();
+    }
+    m.addSectionHeader (Studio::sampleLibrary().empty() ? "Blenda sounds (sample library not found: Menu > Blenda sample library)" : "Blenda sounds");
     for (auto& [c, sub] : cats) m.addSubMenu (c, sub);
     m.showMenuAsync (juce::PopupMenu::Options().withMinimumWidth (220), [paths, picked] (int r) {
         if (r > 0 && r <= (int) paths.size()) picked (paths[(size_t) r - 1]);

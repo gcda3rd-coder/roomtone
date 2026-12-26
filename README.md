@@ -16,6 +16,19 @@ Roomtone is free. If it helps your music, you can support its development at
 anything: every feature stays free for everyone.
 
 
+## Roomtone Sounds
+
+Roomtone's own set of sampled instruments and 74 presets (grand and upright pianos, organs, saxophones, recorder,
+ocarina, harmonica, trombone, muted trumpet and horn, upright and electric basses, folk harp, strumstick, mbira, and
+jazz, rock and metal drum kits). They come as two zips, Roomtone-Sounds-Part1.zip and Part2.zip: put them in
+Documents/Roomtone (or next to Roomtone, or in Downloads) and Roomtone unpacks them by itself; after a restart the
+sounds are at the top of the sounds list. Every recording is free to share: CC0/public domain, or CC-BY (Salamander
+Grand Piano; the DrumGizmo rock and metal kits). Roomtone Sounds/CREDITS.md lists every source and license.
+
+Built with `Tools/build_roomtone_sounds.py` (pitched instruments through Blenda's library builder; drum kits
+rendered through their own SFZ programs with sfizz), `Tools/fix_loop_seams.py`, Blenda's tuning passes,
+`Tools/make_roomtone_presets.py` and Blenda's `level_presets.py`.
+
 ## Licences of what's inside
 Roomtone (GPLv3) uses JUCE and Tracktion Engine (GPLv3 or commercial) Blenda's engine and sounds, and Lyricore's pitch corrector (both AGPLv3, same author). As a combined work Roomtone's builds are distributed under AGPLv3.
 

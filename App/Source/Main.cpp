@@ -82,6 +82,59 @@ public:
                         exeDir.getChildFile ("Blenda Library") })
             if (d.isDirectory() && Studio::setSampleLibrary (d.getFullPathName().toStdString()))
                 break;
+        // Roomtone Sounds (its own instruments and presets): beside the app, or in Documents/Roomtone
+        auto rtDocs = docs.getChildFile ("Roomtone");
+        for (auto d : { exeDir.getChildFile ("Roomtone Sounds"), exeDir.getParentDirectory().getChildFile ("Resources/Roomtone Sounds"),
+                        rtDocs.getChildFile ("Roomtone Sounds") })
+            if (d.isDirectory() && Studio::addSoundPack (d.getFullPathName().toStdString(), "Roomtone Sounds"))
+                break;
+        unpackSoundZips (rtDocs, exeDir);
+    }
+
+    // Roomtone Sounds comes as zips (Roomtone-Sounds-Part1.zip ...). Put them in Documents/Roomtone (or beside the app)
+    // and Roomtone unpacks them into Documents/Roomtone/Roomtone Sounds by itself, in the background
+    struct Unpacker : juce::Thread
+    {
+        Unpacker (juce::Array<juce::File> z, juce::File d) : juce::Thread ("Roomtone Sounds"), zips (z), dest (d) {}
+        void run() override
+        {
+            int done = 0; juce::String err;
+            for (auto& z : zips)
+            {
+                juce::ZipFile zip (z);
+                if (zip.getNumEntries() == 0) { err << z.getFileName() << " isn't a complete zip (download it again)\n"; continue; }
+                auto r = zip.uncompressTo (dest.getParentDirectory(), true);
+                if (r.failed()) { err << z.getFileName() << ": " << r.getErrorMessage() << "\n"; continue; }
+                dest.getChildFile (".unpacked").appendText (stamp (z) + "\n");
+                ++done;
+            }
+            juce::MessageManager::callAsync ([done, err] {
+                juce::AlertWindow::showMessageBoxAsync (err.isEmpty() ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,
+                    "Roomtone Sounds",
+                    (done > 0 ? juce::String ("Roomtone Sounds are installed (") + juce::String (done) + " part" + (done > 1 ? "s" : "")
+                                  + "). Close and reopen Roomtone to use them: they're at the top of the sounds list.\n\n"
+                                  "You can delete the zip files now." : juce::String())
+                    + (err.isEmpty() ? juce::String() : "\nSome parts didn't unpack:\n" + err));
+            });
+        }
+        static juce::String stamp (const juce::File& z) { return z.getFileName() + " " + juce::String (z.getSize()); }
+        juce::Array<juce::File> zips;
+        juce::File dest;
+    };
+    std::unique_ptr<Unpacker> unpacker;
+
+    void unpackSoundZips (const juce::File& rtDocs, const juce::File& exeDir)
+    {
+        auto dest = rtDocs.getChildFile ("Roomtone Sounds");
+        const auto have = dest.getChildFile (".unpacked").loadFileAsString();
+        juce::Array<juce::File> zips;
+        for (auto dir : { rtDocs, exeDir, juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Downloads") })
+            for (auto& z : dir.findChildFiles (juce::File::findFiles, false, "Roomtone-Sounds*.zip"))
+                if (! have.contains (Unpacker::stamp (z))) zips.add (z);
+        if (zips.isEmpty()) return;
+        rtDocs.createDirectory();
+        unpacker = std::make_unique<Unpacker> (zips, dest);
+        unpacker->startThread();
     }
 
    #if JUCE_WINDOWS
@@ -118,6 +171,7 @@ public:
 
     void shutdown() override
     {
+        if (unpacker) unpacker->stopThread (120000);   // let a half-unpacked part finish
         window.reset();
         studio.reset();
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);

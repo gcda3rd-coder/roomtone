@@ -1152,6 +1152,76 @@ int main()
         if (! haveLibrary) std::printf ("  (no sample library here: the piano check was skipped)\n");
     }
 
+    // ---- Roomtone Sounds (its own instruments and presets): listed under the pack, play in tune, drums hit
+    if (juce::File ("/home/claude/RoomtoneSounds/Presets").isDirectory())
+    {
+        auto pitchOf = [] (const juce::AudioBuffer<float>& b, double sr, double from, double len) {
+            const int s0 = (int) (from * sr), n = (int) (len * sr);
+            double best = 0; int bestLag = 0;
+            for (int lag = (int) (sr / 2000); lag < (int) (sr / 100); ++lag)
+            {
+                double c = 0, e1 = 0, e2 = 0;
+                for (int i = 0; i < n; ++i)
+                {
+                    const double a = b.getSample (0, s0 + i), d = b.getSample (0, s0 + i + lag);
+                    c += a * d; e1 += a * a; e2 += d * d;
+                }
+                const double r = c / std::sqrt (e1 * e2 + 1e-20);
+                if (r > best + 1e-9) { best = r; bestLag = lag; }
+                if (best > 0.93 && r < best - 0.2) break;   // first strong peak: the fundamental
+            }
+            return bestLag > 0 ? sr / bestLag : 0.0;
+        };
+        CHECK (roomtone::Studio::addSoundPack ("/home/claude/RoomtoneSounds", "Roomtone Sounds"));
+        CHECK (roomtone::Studio::addSoundPack ("/home/claude/RoomtoneSounds", "Roomtone Sounds"));   // twice: once
+        CHECK (roomtone::Studio::soundPacks().size() == 1);
+        int inPack = 0; std::string piano, kit;
+        for (auto& s : roomtone::Studio::sounds())
+            if (s.pack == "Roomtone Sounds")
+            {
+                ++inPack;
+                if (s.name == "Salamander Concert Grand") piano = s.path;
+                if (s.name == "Rock Kit") kit = s.path;
+            }
+        std::printf ("  Roomtone Sounds: %d presets\n", inPack);
+        CHECK (inPack >= 60 && ! piano.empty() && ! kit.empty());
+        auto renderOne = [&] (const std::string& sound, std::vector<roomtone::Note> notes, juce::AudioBuffer<float>& b) {
+            roomtone::Studio st;
+            st.newProject (dir.getChildFile ("pack.roomtone").getFullPathName().toStdString());
+            st.setTempo (120);
+            const int t = st.addInstrumentTrack ("Inst", sound);
+            CHECK (st.addMidiRegion (t, 0, 4, notes));
+            auto out = dir.getChildFile ("pack.wav");
+            CHECK (st.renderTo (out.getFullPathName().toStdString()));
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out));
+            if (! r) return 0.0;
+            b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            return r->sampleRate;
+        };
+        juce::AudioBuffer<float> b;
+        double sr = renderOne (piano, { { 69, 0, 2, 100 } }, b);
+        const double hz = sr > 0 ? pitchOf (b, sr, 0.3, 0.1) : 0;
+        const double cents = hz > 0 ? 1200 * std::log2 (hz / 440.0) : 9999;
+        std::printf ("  Salamander Concert Grand: level %.3f, pitch %.1f Hz (%+.0f cents from A4)\n",
+                     sr > 0 ? b.getRMSLevel (0, (int) (0.2 * sr), (int) (0.5 * sr)) : 0.f, hz, cents);
+        CHECK (std::abs (std::remainder (cents, 1200.0)) < 25);
+        // re-struck notes don't click: a repeated A4 (each new hit while the last still rings)
+        sr = renderOne (piano, { { 69, 0, 0.5, 110 }, { 69, 0.5, 0.5, 70 }, { 69, 1.0, 0.5, 100 } }, b);
+        double worst = 0;
+        for (double at : { 0.25, 0.5 })   // the 2nd and 3rd hits (beats -> seconds at 120 bpm)
+            for (int i = (int) (at * sr) - 32; i < (int) (at * sr) + 4; ++i)
+                worst = std::max (worst, (double) std::abs (b.getSample (0, i + 1) - b.getSample (0, i)));
+        std::printf ("  repeated piano note: biggest step at a re-strike %.4f\n", worst);
+        CHECK (worst < 0.05);
+        sr = renderOne (kit, { { 36, 0, 0.25, 110 }, { 38, 1, 0.25, 110 }, { 42, 2, 0.25, 100 } }, b);
+        const float kick = sr > 0 ? b.getMagnitude (0, 0, (int) (0.4 * sr)) : 0.f;
+        const float snare = sr > 0 ? b.getMagnitude (0, (int) (0.5 * sr), (int) (0.4 * sr)) : 0.f;
+        std::printf ("  Rock Kit: kick peak %.2f, snare peak %.2f\n", kick, snare);
+        CHECK (kick > 0.05f && snare > 0.05f);
+    }
+
     // ---- the sampler: slices at the hits, chromatic playing, saved with the song
     {
         auto hitsFile = dir.getChildFile ("hits.wav");

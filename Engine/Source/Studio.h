@@ -46,7 +46,7 @@ struct Region
 
 struct Level { float leftDb = -100, rightDb = -100; };
 
-struct SoundInfo { std::string name, category, path; };
+struct SoundInfo { std::string name, category, path, pack; };   // pack: "" (Blenda's sounds) or a sound pack's name
 
 struct LoopEntry
 {
@@ -108,6 +108,10 @@ public:
     static void addUserPluginFolder (const std::string& path);
     static bool setSampleLibrary (const std::string& dir);   // Blenda's library: <dir>/<Category>/*.sfz
     static std::string sampleLibrary();
+    // a sound pack (Roomtone Sounds): <dir>/Instruments/<Category>/*.sfz and <dir>/Presets/<Category>/*.json.
+    // Call before anything plays. True if it has sounds
+    static bool addSoundPack (const std::string& dir, const std::string& name);
+    static std::vector<std::string> soundPacks();   // the folders added
     // loops: <folder>/loops.json lists them. A loop placed in a song follows its tempo, and (if it has a key) its key
     static bool setLoopsFolder (const std::string& dir);
     static std::vector<LoopEntry> loops();

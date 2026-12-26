@@ -18,6 +18,9 @@ struct BlendaLibrary
 {
     static BlendaLibrary& get();
     bool setFolder (const std::string& dir);   // scans <dir>/<Category>/*.sfz; true if anything was found
+    // another library beside the main one (Roomtone Sounds); call before anything plays. True if anything was found
+    bool addFolder (const std::string& dir);
+    std::vector<std::string> extraFolders() const { return extras; }
     std::string folder() const { return dir; }
     int instruments() const { return found; }
     blenda::engine::SampleBank bank;
@@ -25,6 +28,7 @@ struct BlendaLibrary
 private:
     std::string dir;
     int found = 0;
+    std::vector<std::string> extras;
 };
 
 class BlendaPlugin : public tracktion::Plugin

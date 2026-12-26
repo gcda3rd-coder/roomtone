@@ -436,6 +436,39 @@ int Studio::addAudioTrack (const std::string& name)
 
 namespace {
     std::string& soundsDir() { static std::string d; return d; }
+    struct Pack { std::string dir, name; };
+    std::vector<Pack>& packs() { static std::vector<Pack> p; return p; }
+
+    void addSoundsIn (const juce::File& d, const std::string& pack, std::vector<SoundInfo>& out)
+    {
+        auto cats = d.findChildFiles (juce::File::findDirectories, false);
+        cats.sort();
+        for (auto& c : cats)
+        {
+            auto files = c.findChildFiles (juce::File::findFiles, false, "*.json");
+            files.sort();
+            for (auto& f : files)
+                out.push_back ({ f.getFileNameWithoutExtension().toStdString(), c.getFileName().toStdString(),
+                                 f.getFullPathName().toStdString(), pack });
+        }
+    }
+}
+
+bool Studio::addSoundPack (const std::string& dir, const std::string& name)
+{
+    juce::File d (dir);
+    if (! d.getChildFile ("Presets").isDirectory()) return false;
+    for (auto& p : packs()) if (p.dir == dir) return true;
+    BlendaLibrary::get().addFolder (d.getChildFile ("Instruments").getFullPathName().toStdString());
+    packs().push_back ({ dir, name });
+    return true;
+}
+
+std::vector<std::string> Studio::soundPacks()
+{
+    std::vector<std::string> out;
+    for (auto& p : packs()) out.push_back (p.dir);
+    return out;
 }
 
 bool Studio::setSoundsFolder (const std::string& dir)
@@ -449,16 +482,8 @@ std::vector<SoundInfo> Studio::sounds()
 {
     std::vector<SoundInfo> out;
     juce::File d (soundsDir());
-    if (soundsDir().empty() || ! d.isDirectory()) return out;
-    auto cats = d.findChildFiles (juce::File::findDirectories, false);
-    cats.sort();
-    for (auto& c : cats)
-    {
-        auto files = c.findChildFiles (juce::File::findFiles, false, "*.json");
-        files.sort();
-        for (auto& f : files)
-            out.push_back ({ f.getFileNameWithoutExtension().toStdString(), c.getFileName().toStdString(), f.getFullPathName().toStdString() });
-    }
+    if (! soundsDir().empty() && d.isDirectory()) addSoundsIn (d, {}, out);
+    for (auto& p : packs()) addSoundsIn (juce::File (p.dir).getChildFile ("Presets"), p.name, out);
     return out;
 }
 
