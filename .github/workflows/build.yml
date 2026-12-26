@@ -72,3 +72,35 @@ jobs:
           xcodebuild -project build-ios/Roomtone.xcodeproj -target roomtone_fx -configuration Release \
             -sdk iphoneos CODE_SIGNING_ALLOWED=NO build | tail -n 20
           test "${PIPESTATUS[0]}" = 0
+
+  ipad-app:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure for iPad (arm64, iPadOS 15+)
+        run: |
+          cmake -S . -B build-ipad -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_OSX_ARCHITECTURES=arm64
+      - name: Build the app (unsigned; Sideloadly signs it when installing)
+        run: |
+          set -o pipefail
+          xcodebuild -project build-ipad/Roomtone.xcodeproj -target roomtone_app -configuration Release \
+            -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -jobs 4 build | grep -E "error|warning: unused|BUILD|\*\*" | tail -n 60
+      - name: Package Roomtone.ipa
+        run: |
+          APP=$(find build-ipad -name "Roomtone.app" -type d -path "*iphoneos*" | head -1)
+          echo "app: $APP"
+          test -n "$APP"
+          ls "$APP" | head -20
+          test -d "$APP/Sounds" && test -d "$APP/Loops"
+          mkdir -p ipa/Payload
+          cp -R "$APP" ipa/Payload/
+          (cd ipa && zip -qry ../Roomtone.ipa Payload)
+          mkdir -p out && mv Roomtone.ipa out/
+          cp docs/README-iPad.txt out/ 2>/dev/null || true
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Roomtone-iPad
+          path: out

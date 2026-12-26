@@ -30,6 +30,18 @@ juce::Typeface::Ptr interface (bool bold);
 enum class Icon { play, stop, record, toStart, loop, metronome, undo, redo, menu, plus, keys, mixer, loops, snap };
 void drawIcon (juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
 
+// touch screens have no right-click: holding a finger still for half a second does the same
+inline bool isLongPress (const juce::MouseEvent& e)
+{
+    return e.source.isTouch() && e.getLengthOfMousePress() > 450 && e.getDistanceFromDragStart() < 10;
+}
+inline juce::MouseEvent asRightClick (const juce::MouseEvent& e)
+{
+    return juce::MouseEvent (e.source, e.position, e.mods.withFlags (juce::ModifierKeys::rightButtonModifier), e.pressure, e.orientation,
+                             e.rotation, e.tiltX, e.tiltY, e.eventComponent, e.originalComponent, e.eventTime, e.mouseDownPosition,
+                             e.mouseDownTime, 1, false);
+}
+
 struct LookAndFeel : juce::LookAndFeel_V4
 {
     LookAndFeel();

@@ -235,6 +235,11 @@ void TrackHeader::itemDropped (const SourceDetails& d)
     if (view.dropEffect) view.dropEffect (track, LoopBrowser::effectFor (d.description));
 }
 
+void TrackHeader::mouseUp (const juce::MouseEvent& e)
+{
+    if (isLongPress (e)) mouseDown (asRightClick (e));
+}
+
 void TrackHeader::mouseDown (const juce::MouseEvent& e)
 {
     view.selectedTrack = track;
@@ -502,8 +507,14 @@ void Lane::mouseDrag (const juce::MouseEvent& e)
     repaint();
 }
 
-void Lane::mouseUp (const juce::MouseEvent&)
+void Lane::mouseUp (const juce::MouseEvent& e)
 {
+    if (isLongPress (e))   // touch: hold still = the region's menu
+    {
+        drag = Drag::none;
+        mouseDown (asRightClick (e));
+        return;
+    }
     if (drag == Drag::none)
         return;
     const auto d = drag;
@@ -958,6 +969,7 @@ TopBar::TopBar (View& v) : view (v)
     menu.setTooltip ("Menu: songs, export, sharing, mixing tools, audio settings");
     toStart.setTooltip ("Back to the start");
     add.setTooltip ("Add a track: voice/audio, instrument, drums, pads, sampler");
+    mixerButton.setTooltip ("Mixer");
     tempo.setEditable (false, true);
     tempo.setFont (font (15, true));
     tempo.setJustificationType (juce::Justification::centred);
@@ -1076,34 +1088,43 @@ void TopBar::paint (juce::Graphics& g)
         const float h = 14 * hs[i];
         g.fillRoundedRectangle (mark.getX() + 4.5f + i * 3.4f, mark.getCentreY() - h / 2, 2, h, 1);
     }
-    g.setColour (col::text);
-    g.setFont (font (17, true));
-    g.drawText ("Roomtone", 84, 0, 100, getHeight(), juce::Justification::centredLeft);
+    if (getWidth() >= 1420)
+    {
+        g.setColour (col::text);
+        g.setFont (font (17, true));
+        g.drawText ("Roomtone", 84, 0, 100, getHeight(), juce::Justification::centredLeft);
+    }
     g.setColour (juce::Colours::black.withAlpha (0.5f));
     g.drawLine (0, (float) getHeight() - 0.5f, (float) getWidth(), (float) getHeight() - 0.5f);
 }
 
 void TopBar::resized()
 {
+    // narrow screens (an iPad, a small window): the tool buttons show just their icons
+    const bool compact = getWidth() < 1420;
+    const char* words[] = { "Snap", "Track", "Browse", "Keys", "Mixer" };
+    IconButton* tools[] = { &snap, &add, &loopsButton, &keysButton, &mixerButton };
+    for (int i = 0; i < 5; ++i) tools[i]->setButtonText (compact ? juce::String() : juce::String (words[i]));
     auto r = getLocalBounds().reduced (8, 9);
     menu.setBounds (r.removeFromLeft (36));
-    r.removeFromLeft (144);   // the mark and name
+    r.removeFromLeft (compact ? 40 : 144);   // the mark (and name)
     undo.setBounds (r.removeFromLeft (36)); r.removeFromLeft (4);
-    redo.setBounds (r.removeFromLeft (36)); r.removeFromLeft (16);
+    redo.setBounds (r.removeFromLeft (36)); r.removeFromLeft (compact ? 10 : 16);
     toStart.setBounds (r.removeFromLeft (38)); r.removeFromLeft (4);
     play.setBounds (r.removeFromLeft (46)); r.removeFromLeft (4);
     rec.setBounds (r.removeFromLeft (46)); r.removeFromLeft (4);
     loop.setBounds (r.removeFromLeft (38)); r.removeFromLeft (4);
-    click.setBounds (r.removeFromLeft (38)); r.removeFromLeft (12);
-    time.setBounds (r.removeFromLeft (176)); r.removeFromLeft (12);
-    tempo.setBounds (r.removeFromLeft (86)); r.removeFromLeft (6);
-    key.setBounds (r.removeFromLeft (104)); r.removeFromLeft (6);
-    sig.setBounds (r.removeFromLeft (68));
-    mixerButton.setBounds (r.removeFromRight (80)); r.removeFromRight (6);
-    keysButton.setBounds (r.removeFromRight (70)); r.removeFromRight (6);
-    loopsButton.setBounds (r.removeFromRight (84)); r.removeFromRight (6);
-    add.setBounds (r.removeFromRight (80)); r.removeFromRight (6);
-    snap.setBounds (r.removeFromRight (70));
+    click.setBounds (r.removeFromLeft (38)); r.removeFromLeft (compact ? 8 : 12);
+    time.setBounds (r.removeFromLeft (compact ? 150 : 176)); r.removeFromLeft (compact ? 8 : 12);
+    tempo.setBounds (r.removeFromLeft (compact ? 80 : 86)); r.removeFromLeft (6);
+    key.setBounds (r.removeFromLeft (compact ? 98 : 104)); r.removeFromLeft (6);
+    sig.setBounds (r.removeFromLeft (compact ? 62 : 68));
+    const int tw = compact ? 42 : 0;
+    mixerButton.setBounds (r.removeFromRight (compact ? tw : 80)); r.removeFromRight (6);
+    keysButton.setBounds (r.removeFromRight (compact ? tw : 70)); r.removeFromRight (6);
+    loopsButton.setBounds (r.removeFromRight (compact ? tw : 84)); r.removeFromRight (6);
+    add.setBounds (r.removeFromRight (compact ? tw : 80)); r.removeFromRight (6);
+    snap.setBounds (r.removeFromRight (compact ? tw : 70));
 }
 
 // ============================================================================ StudioView

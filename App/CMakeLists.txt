@@ -1,5 +1,31 @@
 # Roomtone Studio app (desktop). JUCE and Tracktion are compiled once into roomtone_engine; the app only adds its UI.
-add_executable(roomtone_app WIN32 MACOSX_BUNDLE Source/Main.cpp Source/StudioView.cpp Source/EqPanel.cpp Source/PianoRoll.cpp Source/KeysPanel.cpp Source/FxPanel.cpp Source/DrumGrid.cpp Source/LoopBrowser.cpp Source/SamplerPanel.cpp Source/LooperPanel.cpp Source/PadsPanel.cpp Source/Theme.cpp)
+set(ROOMTONE_APP_SOURCES Source/Main.cpp Source/StudioView.cpp Source/EqPanel.cpp Source/PianoRoll.cpp Source/KeysPanel.cpp Source/FxPanel.cpp Source/DrumGrid.cpp Source/LoopBrowser.cpp Source/SamplerPanel.cpp Source/LooperPanel.cpp Source/PadsPanel.cpp Source/Theme.cpp)
+if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # the iPad app: Roomtone's sounds and loops inside it; its songs in Files > On My iPad > Roomtone
+    juce_add_gui_app(roomtone_app
+        PRODUCT_NAME "Roomtone"
+        BUNDLE_ID "org.roomtone.studio"
+        VERSION ${PROJECT_VERSION}
+        COMPANY_NAME "Roomtone"
+        MICROPHONE_PERMISSION_ENABLED TRUE
+        MICROPHONE_PERMISSION_TEXT "Roomtone records your voice and instruments."
+        FILE_SHARING_ENABLED TRUE
+        DOCUMENT_BROWSER_ENABLED TRUE
+        BACKGROUND_AUDIO_ENABLED TRUE
+        REQUIRES_FULL_SCREEN TRUE
+        TARGETED_DEVICE_FAMILY "2"
+        IPAD_SCREEN_ORIENTATIONS UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        STATUS_BAR_HIDDEN TRUE
+        DOCUMENT_EXTENSIONS roomtone roomtonepack)
+    target_sources(roomtone_app PRIVATE ${ROOMTONE_APP_SOURCES})
+    set_target_properties(roomtone_app PROPERTIES XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED NO)
+    # Sounds (Blenda presets) and Loops go inside the app (Main.cpp finds them next to the executable)
+    add_custom_command(TARGET roomtone_app POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${ROOMTONE_BLENDA_PRESETS}" "$<TARGET_BUNDLE_DIR:roomtone_app>/Sounds"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/Loops" "$<TARGET_BUNDLE_DIR:roomtone_app>/Loops")
+else()
+    add_executable(roomtone_app WIN32 MACOSX_BUNDLE ${ROOMTONE_APP_SOURCES})
+endif()
 # the interface font: Inter (SIL Open Font License, see Resources/Fonts/Inter-LICENSE.txt)
 juce_add_binary_data(roomtone_fonts HEADER_NAME RoomtoneFonts.h NAMESPACE RoomtoneFonts
     SOURCES Resources/Fonts/Inter-Regular.ttf Resources/Fonts/Inter-SemiBold.ttf)

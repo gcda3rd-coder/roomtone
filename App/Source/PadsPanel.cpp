@@ -107,7 +107,7 @@ PadsPanel::PadsPanel (View& v, int t) : track (t), view (v)
     hint.setFont (font (11.5f));
     hint.setColour (juce::Label::textColourId, col::dim);
     hint.setText ("Tap a pad to play it (higher on the pad = louder) - keys 1-4 / Q-R / A-F / Z-V play the pads too. "
-                  "Drag a sound file onto a pad. Drag the white lines on the waveform to trim. Right-click a pad for more. "
+                  "Drag a sound file onto a pad. Drag the white lines on the waveform to trim. Right-click (or hold, on a touch screen) a pad for more. "
                   "To record a beat: arm this track (R) and press Rec, then play the pads.", juce::dontSendNotification);
     hint.setJustificationType (juce::Justification::topLeft);
     addAndMakeVisible (hint);
@@ -406,6 +406,7 @@ void PadsPanel::Pad::mouseUp (const juce::MouseEvent& e)
     down = false;
     owner.release (index());
     repaint();
+    if (isLongPress (e)) owner.padMenu (index());   // touch: hold a pad for its menu
 }
 
 void PadsPanel::Wave::paint (juce::Graphics& g)

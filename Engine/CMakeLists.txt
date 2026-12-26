@@ -4,7 +4,7 @@ add_library(roomtone_engine STATIC Source/Studio.cpp Source/Studio.h Source/EqPl
 target_compile_features(roomtone_engine PUBLIC cxx_std_20)
 target_include_directories(roomtone_engine PUBLIC Source)
 target_compile_definitions(roomtone_engine PUBLIC
-    JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_MODAL_LOOPS_PERMITTED=1
+    $<IF:$<STREQUAL:${CMAKE_SYSTEM_NAME},iOS>,JUCE_PLUGINHOST_VST3=0,JUCE_PLUGINHOST_VST3=1> JUCE_PLUGINHOST_AU=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_MODAL_LOOPS_PERMITTED=1
     JUCE_STRICT_REFCOUNTEDPOINTER=1 TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1 TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1
     TRACKTION_LOG_DEVICES=0 JUCE_STANDALONE_APPLICATION=1)
 target_link_libraries(roomtone_engine
@@ -29,6 +29,9 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(roomtone_engine PUBLIC atomic)
 endif()
 
+if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    return()   # the iPad build is just the app
+endif()
 add_executable(roomtone_engine_check ../Tests/EngineCheck.cpp)
 target_compile_definitions(roomtone_engine_check PRIVATE ROOMTONE_BLENDA_PRESETS="${ROOMTONE_BLENDA_PRESETS}" ROOMTONE_LOOPS="${CMAKE_SOURCE_DIR}/Loops")
 target_link_libraries(roomtone_engine_check PRIVATE roomtone_engine)

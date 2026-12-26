@@ -9,12 +9,19 @@ public:
     MainWindow (Studio& st)
         : DocumentWindow ("Roomtone", col::bg, DocumentWindow::allButtons)
     {
-        setUsingNativeTitleBar (true);
         view = new StudioView (st);
         setContentOwned (view, true);
+       #if JUCE_IOS || JUCE_ANDROID
+        setTitleBarHeight (0);
+        setFullScreen (true);   // the whole screen, like any iPad app
+       #else
+        setUsingNativeTitleBar (true);
         setResizable (true, true);
         setResizeLimits (980, 600, 10000, 10000);
         centreWithSize (getWidth(), getHeight());
+        if (juce::SystemStats::getEnvironmentVariable ("ROOMTONE_FULLSCREEN", {}) == "1")   // screen-size checks
+            if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) setBounds (d->userArea);
+       #endif
         setVisible (true);
     }
 

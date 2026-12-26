@@ -57,6 +57,7 @@ public:
     void itemDragEnter (const SourceDetails&) override;
     void itemDragExit (const SourceDetails&) override;
     void itemDropped (const SourceDetails&) override;
+    void mouseUp (const juce::MouseEvent&) override;
     bool dropHover = false;
     void update();
     void paint (juce::Graphics&) override;
