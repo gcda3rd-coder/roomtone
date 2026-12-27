@@ -333,6 +333,11 @@ void download (const juce::String& bucket, const juce::String& path, const juce:
     }, std::move (done));
 }
 
+void removeFile (const juce::String& bucket, const juce::String& path, Done done)
+{
+    run ([=] { return authed ("DELETE", "/storage/v1/object/" + bucket + "/" + path, nullptr, {}); }, std::move (done));
+}
+
 juce::File cacheFolder()
 {
     auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Roomtone").getChildFile ("Community");

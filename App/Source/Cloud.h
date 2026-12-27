@@ -52,6 +52,7 @@ void rpc (const juce::String& function, const juce::var& args, Done);
 void upload (const juce::String& bucket, const juce::String& path, const juce::File& file, const juce::String& mime,
              Done, std::function<void (float)> progress = {});
 void download (const juce::String& bucket, const juce::String& path, const juce::File& dest, Done);
+void removeFile (const juce::String& bucket, const juce::String& path, Done);
 juce::File cacheFolder();   // downloaded songs, in Roomtone's app data
 
 juce::String uuid();

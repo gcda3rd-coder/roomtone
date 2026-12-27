@@ -61,7 +61,7 @@ public:
     void refresh();
     void showUser (const juce::String& id, const juce::String& name);   // someone's songs
 
-    enum Page { feedAll, feedFollowing, mySongs, shared, invites, profile, numPages };
+    enum Page { feedAll, feedFollowing, videos, mySongs, shared, invites, profile, numPages };
 
     Studio& st;
     CommunityHost host;
@@ -73,6 +73,10 @@ private:
     void loadFeed (bool following, bool mine);
     void loadFeedRows (bool following, bool mine);   // the songs (after Heat of the Day on the home screen)
     void loadShared();
+    void loadVideos();
+    void postVideo();
+    void reviewVideos();   // the admin: reported and waiting videos
+    std::unique_ptr<juce::FileChooser> chooser;
     void loadInvites();
     void loadProfile();
     void setStatus (const juce::String&, bool error = false);

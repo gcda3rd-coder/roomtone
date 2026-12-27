@@ -547,3 +547,171 @@ language sql stable security definer set search_path = public as $$
 $$;
 grant execute on function public.heat_of_the_day (int) to authenticated;
 grant execute on function public.count_play (uuid) to authenticated;
+
+-- ---------------------------------------------------------------- short videos
+-- Up to 30 seconds and 8 MB each (the app compresses them first), kept for 30 days. A report hides a video at once
+-- until the admin looks at it. To stay inside the free plan, uploads pause by themselves when the videos' storage
+-- or this month's estimated streaming gets near the limits (the admin can also pause them, or make new members'
+-- videos wait for approval).
+create table if not exists public.community_settings (
+    key   text primary key,
+    value jsonb not null
+);
+insert into public.community_settings (key, value) values
+    ('videos_paused', 'false'), ('videos_need_approval', 'false'),
+    ('video_storage_limit_mb', '700'), ('video_month_limit_mb', '3500')
+on conflict (key) do nothing;
+alter table public.community_settings enable row level security;
+drop policy if exists "settings read" on public.community_settings;
+drop policy if exists "settings admin" on public.community_settings;
+create policy "settings read" on public.community_settings for select to authenticated using (true);
+create policy "settings admin" on public.community_settings for update to authenticated using (public.am_admin ()) with check (public.am_admin ());
+grant select, update on public.community_settings to authenticated;
+
+create table if not exists public.videos (
+    id          uuid primary key default gen_random_uuid (),
+    owner       uuid not null references public.profiles (id) on delete cascade,
+    title       text not null check (length (title) between 1 and 100),
+    description text not null default '' check (length (description) <= 500),
+    video_path  text not null,                 -- in the "videos" bucket: <owner>/<file>.mp4
+    duration_s  real not null check (duration_s > 0 and duration_s <= 31),
+    size_bytes  int not null check (size_bytes > 0 and size_bytes <= 8388608),
+    song_id     uuid references public.songs (id) on delete set null,   -- the song it's for, if any
+    approved    boolean not null default true,
+    hidden      boolean not null default false,  -- reported (hidden until the admin decides) or hidden by the admin
+    views       int not null default 0,
+    created_at  timestamptz not null default now (),
+    expires_at  timestamptz not null default now () + interval '30 days'
+);
+create index if not exists videos_created_idx on public.videos (created_at desc);
+alter table public.videos enable row level security;
+
+create table if not exists public.video_views (   -- for the month's streaming estimate: one row per view
+    video_id uuid references public.videos (id) on delete cascade,
+    bytes    int not null,
+    at       timestamptz not null default now ()
+);
+create index if not exists video_views_at_idx on public.video_views (at);
+alter table public.video_views enable row level security;   -- only the functions below touch it
+revoke all on public.video_views from authenticated;
+
+alter table public.reports add column if not exists video_id uuid references public.videos (id) on delete cascade;
+
+-- how much the videos use: storage now, and streaming this month (each view counts the video's size once; the app
+-- keeps a watched video on the device, so replays aren't counted)
+create or replace function public.video_usage ()
+returns table (storage_mb real, month_mb real, storage_limit_mb real, month_limit_mb real, paused boolean, uploads_open boolean)
+language sql stable security definer set search_path = public as $$
+    with s as (select coalesce (sum (size_bytes), 0) / 1048576.0 as st from public.videos),
+         m as (select coalesce (sum (bytes), 0) / 1048576.0 as mo from public.video_views where at >= date_trunc ('month', now ())),
+         c as (select (select (value #>> '{}')::real from public.community_settings where key = 'video_storage_limit_mb') as sl,
+                      (select (value #>> '{}')::real from public.community_settings where key = 'video_month_limit_mb') as ml,
+                      (select (value #>> '{}')::boolean from public.community_settings where key = 'videos_paused') as p)
+    select s.st::real, m.mo::real, c.sl, c.ml, c.p, (not c.p and s.st < c.sl and m.mo < c.ml) from s, m, c;
+$$;
+
+create or replace function public.videos_open () returns boolean
+language sql stable security definer set search_path = public as $$
+    select uploads_open from public.video_usage ();
+$$;
+
+-- new members' videos wait for the admin when that's switched on (members invited by the admin count as known)
+create or replace function public.video_defaults () returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+    new.views := 0; new.hidden := false; new.created_at := now (); new.expires_at := now () + interval '30 days';
+    new.approved := not coalesce ((select (value #>> '{}')::boolean from public.community_settings where key = 'videos_need_approval'), false)
+                    or public.am_admin ();
+    return new;
+end $$;
+drop trigger if exists video_defaults on public.videos;
+create trigger video_defaults before insert on public.videos for each row execute function public.video_defaults ();
+
+-- a report on a video hides it straight away
+create or replace function public.report_hides_video () returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+    if new.video_id is not null then
+        perform set_config ('roomtone.reporting', '1', true);
+        update public.videos set hidden = true where id = new.video_id;
+        perform set_config ('roomtone.reporting', '', true);
+    end if;
+    return new;
+end $$;
+drop trigger if exists report_hides_video on public.reports;
+create trigger report_hides_video after insert on public.reports for each row execute function public.report_hides_video ();
+
+-- the owner may change the words only; the admin decides about hidden / approved
+create or replace function public.guard_videos () returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+    if auth.uid () is null then return new; end if;                                       -- maintenance, not a member
+    if coalesce (current_setting ('roomtone.reporting', true), '') = '1' then return new; end if;   -- a report hiding it
+    if not public.am_admin () then
+        new.hidden := old.hidden; new.approved := old.approved;
+    end if;
+    new.owner := old.owner; new.video_path := old.video_path; new.size_bytes := old.size_bytes; new.duration_s := old.duration_s;
+    new.views := old.views; new.created_at := old.created_at; new.expires_at := old.expires_at;
+    return new;
+end $$;
+drop trigger if exists guard_videos on public.videos;
+create trigger guard_videos before update on public.videos for each row execute function public.guard_videos ();
+
+drop policy if exists "videos read" on public.videos;
+drop policy if exists "videos post" on public.videos;
+drop policy if exists "videos edit" on public.videos;
+drop policy if exists "videos delete" on public.videos;
+create policy "videos read" on public.videos for select to authenticated
+    using (owner = auth.uid () or public.am_admin ()
+           or (approved and not hidden and expires_at > now () and not public.blocked_between (owner, auth.uid ())));
+create policy "videos post" on public.videos for insert to authenticated
+    with check (owner = auth.uid () and video_path like auth.uid ()::text || '/%' and public.videos_open ());
+create policy "videos edit" on public.videos for update to authenticated
+    using (owner = auth.uid () or public.am_admin ()) with check (owner = auth.uid () or public.am_admin ());
+create policy "videos delete" on public.videos for delete to authenticated using (owner = auth.uid () or public.am_admin ());
+grant select, insert, update, delete on public.videos to authenticated;
+
+create or replace function public.count_video_view (video uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare sz int;
+begin
+    update public.videos set views = views + 1 where id = video and approved and not hidden returning size_bytes into sz;
+    if sz is not null then insert into public.video_views (video_id, bytes) values (video, sz); end if;
+    delete from public.video_views where at < date_trunc ('month', now ()) - interval '1 month';
+end $$;
+
+-- expired videos (and their files, which the app removes from storage): the owner's or, for the admin, everyone's
+create or replace function public.expired_videos ()
+returns table (id uuid, video_path text)
+language sql stable security definer set search_path = public as $$
+    select v.id, v.video_path from public.videos v
+     where v.expires_at <= now () and (v.owner = auth.uid () or public.am_admin ());
+$$;
+
+-- the admin's list: reported or waiting videos
+create or replace function public.videos_to_review ()
+returns table (id uuid, owner uuid, username text, title text, video_path text, hidden boolean, approved boolean,
+               reasons text, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+    select v.id, v.owner, p.username, v.title, v.video_path, v.hidden, v.approved,
+           (select string_agg (r.reason, ' | ') from public.reports r where r.video_id = v.id and not r.resolved), v.created_at
+      from public.videos v join public.profiles p on p.id = v.owner
+     where public.am_admin () and (v.hidden or not v.approved) and v.expires_at > now ()
+     order by v.created_at;
+$$;
+
+grant execute on function public.video_usage (), public.videos_open (), public.count_video_view (uuid),
+      public.expired_videos (), public.videos_to_review () to authenticated;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('videos', 'videos', false, 8388608, array['video/mp4'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "roomtone read videos" on storage.objects;
+drop policy if exists "roomtone write own videos" on storage.objects;
+drop policy if exists "roomtone delete videos" on storage.objects;
+create policy "roomtone read videos" on storage.objects for select to authenticated using (bucket_id = 'videos');
+create policy "roomtone write own videos" on storage.objects for insert to authenticated
+    with check (bucket_id = 'videos' and (storage.foldername (name))[1] = auth.uid ()::text and public.videos_open ());
+create policy "roomtone delete videos" on storage.objects for delete to authenticated
+    using (bucket_id = 'videos' and ((storage.foldername (name))[1] = auth.uid ()::text or public.am_admin ()));

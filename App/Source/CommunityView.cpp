@@ -1,4 +1,5 @@
 #include "CommunityView.h"
+#include "VideoTools.h"
 #include "Studio.h"
 #include <set>
 
@@ -675,7 +676,7 @@ struct TextRow : juce::Component
 
 CommunityView::CommunityView (Studio& s, CommunityHost h) : st (s), host (std::move (h)), player (s)
 {
-    const char* names[] = { "Everyone", "Following", "My songs", "Shared songs", "Invites", "Profile" };
+    const char* names[] = { "Everyone", "Following", "Videos", "My songs", "Shared songs", "Invites", "Profile" };
     for (int i = 0; i < numPages; ++i)
         button (*this, nav, names[i], [this, i] { showPage (i); })->setClickingTogglesState (false);
     addAndMakeVisible (back);
@@ -938,6 +939,7 @@ void CommunityView::refresh()
         case feedFollowing: loadFeed (true, false); break;
         case mySongs: loadFeed (false, true); break;
         case shared: loadShared(); break;
+        case videos: loadVideos(); break;
         case invites: loadInvites(); break;
         case profile: loadProfile(); break;
         default: break;
@@ -1341,6 +1343,233 @@ void CommunityView::loadProfile()
                  });
     });
     setStatus ({});
+}
+
+
+// ============================================================================ short videos
+
+namespace {
+    juce::String mmssShort (double s) { return juce::String ((int) s / 60) + ":" + juce::String ((int) s % 60).paddedLeft ('0', 2); }
+    juce::File videoCache (const juce::String& id) { return cacheFolder().getChildFile ("videos").getChildFile (id + ".mp4"); }
+
+    // watched once, kept on this computer: replays don't use the server's monthly allowance
+    void watchVideo (const juce::String& id, const juce::String& path)
+    {
+        auto f = videoCache (id);
+        if (f.existsAsFile() && f.getSize() > 0) { video::play (f); return; }
+        download ("videos", path, f, [id, f] (const Result& r) {
+            if (! r.ok()) { f.deleteFile(); problem ("Couldn't get the video", r.error); return; }
+            rpc ("count_video_view", obj ({ { "video", id } }), [] (const Result&) {});
+            video::play (f);
+        });
+    }
+
+    void removeVideo (const juce::String& id, const juce::String& path, std::function<void()> then)
+    {
+        removeFile ("videos", path, [id, then] (const Result&) {
+            del ("videos?id=eq." + id, [id, then] (const Result& r) {
+                if (! r.ok()) problem ("Couldn't remove it", r.error);
+                videoCache (id).deleteFile();
+                if (then) then();
+            });
+        });
+    }
+}
+
+void CommunityView::loadVideos()
+{
+    title.setText ("Videos", juce::dontSendNotification);
+    juce::Component::SafePointer<CommunityView> sp (this);
+    const int gen = generation;
+    // expired ones (yours, or everyone's for the admin): their files go from the server
+    rpc ("expired_videos", {}, [] (const Result& r) {
+        if (auto* a = r.ok() ? r.json.getArray() : nullptr)
+            for (auto& v : *a) removeVideo (v["id"].toString(), v["video_path"].toString(), {});
+    });
+    rpc ("video_usage", {}, [sp, gen] (const Result& u) {
+        if (! sp || sp->generation != gen) return;
+        const auto row0 = u.ok() && u.json.size() > 0 ? u.json[0] : juce::var();
+        const bool open = row0.isObject() && (bool) row0["uploads_open"];
+        auto top = std::make_unique<TextRow> ("Short videos",
+            "Up to 30 seconds. They're kept for 30 days. Anything reported is hidden right away until the admin looks at it."
+            + juce::String (open ? "" : "\nPosting is paused for now (the community's free allowance is nearly used up this month)."));
+        auto* b = top->add ("Post a video...", [sp] { if (sp) sp->postVideo(); }, 140);
+        b->setEnabled (open);
+        sp->addRow (std::move (top), 84);
+        if (me().admin && row0.isObject())
+        {
+            const float st = (float) (double) row0["storage_mb"], sl = (float) (double) row0["storage_limit_mb"];
+            const float mo = (float) (double) row0["month_mb"], ml = (float) (double) row0["month_limit_mb"];
+            const bool paused = (bool) row0["paused"];
+            auto adm = std::make_unique<TextRow> ("Admin: videos",
+                "Stored: " + juce::String (st, 0) + " of " + juce::String (sl, 0) + " MB.   Streamed this month: about " + juce::String (mo, 0)
+                + " of " + juce::String (ml, 0) + " MB.   Uploads pause by themselves near either limit, so the free plan never runs out.");
+            adm->add (paused ? "Resume uploads" : "Pause uploads", [sp, paused] {
+                patch ("community_settings?key=eq.videos_paused", obj ({ { "value", ! paused } }), [sp] (const Result& r) {
+                    if (! r.ok()) problem ("Couldn't change it", r.error); if (sp) sp->refresh(); });
+            }, 130);
+            adm->add ("Approval...", [sp] {
+                get ("community_settings?key=eq.videos_need_approval&select=value", [sp] (const Result& r) {
+                    const bool on = r.ok() && r.json.size() > 0 && (bool) r.json[0]["value"];
+                    Ask::show ("New videos", "Should new videos wait for you to approve them before others see them?",
+                               { { "on", "New videos wait for my approval", on ? "1" : "", false, false, true } }, "Save", [sp] (auto f) {
+                        patch ("community_settings?key=eq.videos_need_approval", obj ({ { "value", f["on"] == "1" } }), [sp] (const Result& r2) {
+                            if (! r2.ok()) problem ("Couldn't change it", r2.error); if (sp) sp->refresh(); });
+                    });
+                });
+            }, 110);
+            adm->add ("Review...", [sp] { if (sp) sp->reviewVideos(); }, 100);
+            sp->addRow (std::move (adm), 84);
+        }
+        get ("videos?select=id,owner,title,description,video_path,duration_s,views,created_at,expires_at,approved,hidden,profiles(username)"
+             "&order=created_at.desc&limit=60", [sp, gen] (const Result& r) {
+            if (! sp || sp->generation != gen) return;
+            if (! r.ok()) { sp->setStatus (r.error, true); return; }
+            sp->setStatus (juce::String (r.json.size()) + (r.json.size() == 1 ? " video" : " videos"));
+            if (r.json.size() == 0)
+            {
+                auto e = std::make_unique<TextRow> ("No videos yet", "Post the first one: a clip of you playing, singing, or a sneak peek of a song.");
+                e->card = false;
+                sp->addRow (std::move (e), 70);
+            }
+            if (auto* a = r.json.getArray())
+                for (auto& v : *a)
+                {
+                    const auto id = v["id"].toString(), path = v["video_path"].toString();
+                    const bool mine = v["owner"].toString() == me().id;
+                    const double daysLeft = (juce::Time::fromISO8601 (v["expires_at"].toString()) - juce::Time::getCurrentTime()).inDays();
+                    juce::String line = "@" + v["profiles"]["username"].toString() + "  -  " + mmssShort ((double) v["duration_s"]) + "  -  "
+                                      + v["views"].toString() + " views  -  " + ago (v["created_at"]) + "  -  "
+                                      + juce::String (juce::jmax (0, (int) std::ceil (daysLeft))) + " days left";
+                    if (! (bool) v["approved"]) line << "  -  waiting for approval";
+                    if ((bool) v["hidden"]) line << "  -  hidden (reported)";
+                    if (v["description"].toString().isNotEmpty()) line << "\n" << v["description"].toString();
+                    auto row = std::make_unique<TextRow> (v["title"].toString(), line);
+                    row->add ("Watch", [id, path] { watchVideo (id, path); }, 90);
+                    if (mine || me().admin)
+                        row->add ("Delete", [sp, id, path] {
+                            juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Delete this video?", "It's removed for everyone.",
+                                "Delete", "Cancel", nullptr, juce::ModalCallbackFunction::create ([sp, id, path] (int ok) {
+                                    if (ok) removeVideo (id, path, [sp] { if (sp) sp->refresh(); }); }));
+                        }, 80);
+                    if (! mine)
+                        row->add ("Report", [sp, id] {
+                            Ask::show ("Report this video", "What's wrong with it? It's hidden right away until the admin looks.",
+                                       { { "why", "Reason", "" } }, "Report", [sp, id] (auto f) {
+                                const auto why = f["why"].trim().isEmpty() ? juce::String ("Reported") : f["why"].trim();
+                                post ("reports", obj ({ { "reporter", me().id }, { "video_id", id }, { "reason", why } }), [sp] (const Result& r2) {
+                                    if (! r2.ok()) problem ("Couldn't report it", r2.error);
+                                    else info ("Thanks", "It's hidden now, and the admin will look at it.");
+                                    if (sp) sp->refresh();
+                                }, false);
+                            });
+                        }, 80);
+                    sp->addRow (std::move (row), v["description"].toString().isNotEmpty() ? 92 : 74);
+                }
+        });
+    });
+}
+
+void CommunityView::postVideo()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Choose a video (up to 30 seconds)",
+                                                   juce::File::getSpecialLocation (juce::File::userMoviesDirectory), "*.mp4;*.mov;*.m4v");
+    juce::Component::SafePointer<CommunityView> sp (this);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [sp] (const juce::FileChooser& fc) {
+        const auto f = fc.getResult();
+        if (! sp || ! f.existsAsFile()) return;
+        const double secs = video::durationSeconds (f);
+        if (secs <= 0) { problem ("Can't use this video", "Roomtone reads MP4 and MOV videos (from phones and most cameras)."); return; }
+        if (secs > video::kMaxSeconds)
+        {
+            problem ("That's " + mmssShort (secs) + " long", "Videos can be up to 30 seconds. Trim it first (the Photos app or your phone can), then post it.");
+            return;
+        }
+        Ask::show ("Post a video", mmssShort (secs) + " long. It's kept for 30 days.",
+                   { { "title", "Title", f.getFileNameWithoutExtension() }, { "about", "About it (optional)", "", false, true } }, "Post",
+                   [sp, f, secs] (auto fields) {
+            if (! sp) return;
+            const auto titleText = fields["title"].trim().isEmpty() ? f.getFileNameWithoutExtension() : fields["title"].trim();
+            const auto about = fields["about"].trim();
+            auto send = [sp, titleText, about, secs] (const juce::File& clip, bool temporary) {
+                if (! sp) return;
+                if (clip.getSize() > video::kMaxBytes)
+                {
+                    if (temporary) clip.deleteFile();
+                    problem ("Still too big", "It needs to be under 8 MB. Export it at 720p (or smaller) and try again.");
+                    return;
+                }
+                const auto path = me().id + "/" + uuid() + ".mp4";
+                sp->setStatus ("Uploading the video...");
+                upload ("videos", path, clip, "video/mp4", [sp, clip, temporary, path, titleText, about, secs] (const Result& u) {
+                    if (temporary) clip.deleteFile();
+                    if (! u.ok()) { if (sp) sp->setStatus ({}); problem ("Couldn't upload it", u.error); return; }
+                    post ("videos", obj ({ { "owner", me().id }, { "title", titleText.substring (0, 100) }, { "description", about.substring (0, 500) },
+                                           { "video_path", path }, { "duration_s", secs }, { "size_bytes", (int) clip.getSize() } }),
+                          [sp, path] (const Result& r) {
+                        if (! r.ok()) { removeFile ("videos", path, [] (const Result&) {}); problem ("Couldn't post it", r.error); }
+                        if (sp) { sp->setStatus ({}); sp->refresh(); }
+                    }, false);
+                }, [sp] (float p) { if (sp) sp->setStatus ("Uploading the video... " + juce::String (juce::roundToInt (p * 100)) + "%"); });
+            };
+            const bool small = f.getSize() <= video::kMaxBytes && f.hasFileExtension ("mp4");
+            if (small && f.getSize() <= 5 * 1024 * 1024) { send (f, false); return; }
+            if (! video::canCompress())
+            {
+                if (small) send (f, false);
+                else problem ("Too big to post", "Videos need to be MP4 and under 8 MB. Export it at 720p (or smaller) as MP4 and try again.");
+                return;
+            }
+            sp->setStatus ("Making the video smaller to share...");
+            auto out = juce::File::createTempFile (".mp4");
+            video::compress (f, out, [sp, send, out, f, small] (juce::String err) {
+                if (sp) sp->setStatus ({});
+                if (err.isNotEmpty())
+                {
+                    out.deleteFile();
+                    if (small) send (f, false);
+                    else problem ("Couldn't make it smaller", err + ". Export it at 720p as MP4 and try again.");
+                    return;
+                }
+                send (out, true);
+            });
+        });
+    });
+}
+
+void CommunityView::reviewVideos()
+{
+    clearRows();
+    ++generation;
+    title.setText ("Review videos", juce::dontSendNotification);
+    juce::Component::SafePointer<CommunityView> sp (this);
+    auto back = std::make_unique<TextRow> ("Reported and waiting videos", "Watch each one, then show it again or remove it for good.");
+    back->add ("Back to videos", [sp] { if (sp) sp->refresh(); }, 140);
+    addRow (std::move (back), 70);
+    rpc ("videos_to_review", {}, [sp, gen = generation] (const Result& r) {
+        if (! sp || sp->generation != gen) return;
+        if (! r.ok()) { sp->setStatus (r.error, true); return; }
+        sp->setStatus (r.json.size() == 0 ? juce::String ("Nothing to review") : juce::String (r.json.size()) + " to review");
+        if (auto* a = r.json.getArray())
+            for (auto& v : *a)
+            {
+                const auto id = v["id"].toString(), path = v["video_path"].toString();
+                auto row = std::make_unique<TextRow> (v["title"].toString(), "@" + v["username"].toString() + "  -  "
+                    + ((bool) v["hidden"] ? "Reported: " + v["reasons"].toString() : juce::String ("Waiting for approval")));
+                row->add ("Watch", [id, path] { watchVideo (id, path); }, 80);
+                row->add ("Show it", [sp, id] {
+                    patch ("videos?id=eq." + id, obj ({ { "hidden", false }, { "approved", true } }), [sp, id] (const Result& r2) {
+                        if (! r2.ok()) problem ("Couldn't", r2.error);
+                        patch ("reports?video_id=eq." + id, obj ({ { "resolved", true } }), [sp] (const Result&) { if (sp) sp->reviewVideos(); });
+                    });
+                }, 90);
+                row->add ("Remove", [sp, id, path] {
+                    patch ("reports?video_id=eq." + id, obj ({ { "resolved", true } }), [sp, id, path] (const Result&) {
+                        removeVideo (id, path, [sp] { if (sp) sp->reviewVideos(); }); });
+                }, 90);
+                sp->addRow (std::move (row), 74);
+            }
+    });
 }
 
 } // namespace roomtone::ui
