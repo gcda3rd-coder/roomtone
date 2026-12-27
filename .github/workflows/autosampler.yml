@@ -1,0 +1,40 @@
+# Builds Roomtone AutoSampler (the separate sampling app) as a Windows .exe and puts it on the
+# "autosampler-downloads" branch. Run by hand, or on changes to AutoSampler/.
+name: autosampler
+on:
+  workflow_dispatch:
+  push:
+    paths: ["AutoSampler/**", ".github/workflows/autosampler.yml"]
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the exe
+        shell: bash
+        run: |
+          pip install pyinstaller numpy soundfile mido python-rtmidi sounddevice pyautogui
+          cd AutoSampler
+          python autosampler.py test test-output
+          test -f "test-output/Instruments/My Instruments/Test Tone A.sfz"
+          pyinstaller --noconfirm --onefile --windowed --name "Roomtone AutoSampler" --icon ../App/Resources/RoomtoneIcon.ico autosampler_app.py || \
+          pyinstaller --noconfirm --onefile --windowed --name "Roomtone AutoSampler" autosampler_app.py
+          mkdir -p ../out
+          cp "dist/Roomtone AutoSampler.exe" README.md example-config.json ../out/
+      - name: Publish to the autosampler-downloads branch
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          cd out
+          sha256sum ./* > SHA256SUMS.txt
+          git init -q -b autosampler-downloads
+          git config user.name "build bot"; git config user.email "bot@users.noreply.github.com"
+          git add -A && git commit -qm "AutoSampler from ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" autosampler-downloads
