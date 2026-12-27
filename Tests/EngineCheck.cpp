@@ -1204,7 +1204,9 @@ int main()
             st.newProject (dir.getChildFile ("pack.roomtone").getFullPathName().toStdString());
             st.setTempo (120);
             const int t = st.addInstrumentTrack ("Inst", sound);
-            CHECK (st.addMidiRegion (t, 0, 4, notes));
+            double endBeat = 4;
+            for (auto& n : notes) endBeat = std::max (endBeat, n.startBeat + n.lengthBeats + 1);
+            CHECK (st.addMidiRegion (t, 0, endBeat, notes));
             auto out = dir.getChildFile ("pack.wav");
             CHECK (st.renderTo (out.getFullPathName().toStdString()));
             juce::AudioFormatManager fm; fm.registerBasicFormats();
@@ -1234,6 +1236,34 @@ int main()
         const float snare = sr > 0 ? b.getMagnitude (0, (int) (0.5 * sr), (int) (0.4 * sr)) : 0.f;
         std::printf ("  Rock Kit: kick peak %.2f, snare peak %.2f\n", kick, snare);
         CHECK (kick > 0.05f && snare > 0.05f);
+
+        // Roomtone Instruments (the instruments pack that ships with the app): listed, in tune, kits hit, pads hold
+        if (juce::File ("/home/claude/RoomtoneInstruments/Presets").isDirectory())
+        {
+            CHECK (roomtone::Studio::addSoundPack ("/home/claude/RoomtoneInstruments", "Roomtone Instruments"));
+            std::map<std::string, std::string> ri;
+            for (auto& s : roomtone::Studio::sounds()) if (s.pack == "Roomtone Instruments") ri[s.name] = s.path;
+            std::printf ("  Roomtone Instruments: %d\n", (int) ri.size());
+            CHECK (ri.size() >= 60);
+            for (auto [name, note] : { std::pair { "Upright Piano", 62 }, std::pair { "Reverb Grand", 69 }, std::pair { "Double Bass", 50 }, std::pair { "Plucked Guitar", 64 },
+                                       std::pair { "Violin Section", 72 }, std::pair { "Flute", 76 }, std::pair { "FM Strings", 60 }, std::pair { "Harmonium", 57 } })
+            {
+                juce::AudioBuffer<float> bb;
+                const double r = renderOne (ri[name], { { note, 0, 1.5, 100 } }, bb);
+                const double want = 440.0 * std::pow (2.0, (note - 69) / 12.0);
+                const double got = r > 0 ? pitchOf (bb, r, 0.25, note < 50 ? 0.15 : 0.08) : 0;
+                const double c = got > 0 ? 1200 * std::log2 (got / want) : 9999;
+                std::printf ("    %-16s note %d: %.1f Hz (%+.0f cents)\n", name, note, got, c);
+                CHECK (std::abs (std::remainder (c, 1200.0)) < 30);
+            }
+            juce::AudioBuffer<float> bb;
+            double r = renderOne (ri["LM-1 Kit"], { { 36, 0, 0.25, 110 }, { 38, 1, 0.25, 110 } }, bb);
+            CHECK (r > 0 && bb.getMagnitude (0, 0, (int) (0.4 * r)) > 0.05f && bb.getMagnitude (0, (int) (0.5 * r), (int) (0.4 * r)) > 0.05f);
+            r = renderOne (ri["Bell Pad"], { { 60, 0, 16, 100 } }, bb);   // held 8 s: twice as long as it was recorded
+            const float late = r > 0 ? bb.getRMSLevel (0, (int) (7.0 * r), (int) (0.4 * r)) : 0.f, early = r > 0 ? bb.getRMSLevel (0, (int) (1.0 * r), (int) (0.4 * r)) : 0.f;
+            std::printf ("    Bell Pad held: %.3f at 1 s, %.3f at 7 s\n", early, late);
+            CHECK (late > early * 0.4f);
+        }
 
         // editing the sound and the morph wheel: saved with the song, undoable, the centre = the sound itself
         {

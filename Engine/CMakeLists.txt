@@ -33,7 +33,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     return()   # the iPad build is just the app
 endif()
 add_executable(roomtone_engine_check ../Tests/EngineCheck.cpp)
-target_compile_definitions(roomtone_engine_check PRIVATE ROOMTONE_BLENDA_PRESETS="${ROOMTONE_BLENDA_PRESETS}" ROOMTONE_LOOPS="${CMAKE_SOURCE_DIR}/Loops")
+target_compile_definitions(roomtone_engine_check PRIVATE ROOMTONE_BLENDA_PRESETS="${ROOMTONE_BLENDA_PRESETS}" ROOMTONE_LOOPS="${CMAKE_SOURCE_DIR}/Loops" ROOMTONE_INSTRUMENTS="${CMAKE_SOURCE_DIR}/Instruments")
 target_link_libraries(roomtone_engine_check PRIVATE roomtone_engine)
 
 # the community code against a local stand-in server (Community/tests/local_server.py)

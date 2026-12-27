@@ -23,7 +23,8 @@ if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # Sounds (Blenda presets) and Loops go inside the app (Main.cpp finds them next to the executable)
     add_custom_command(TARGET roomtone_app POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${ROOMTONE_BLENDA_PRESETS}" "$<TARGET_BUNDLE_DIR:roomtone_app>/Sounds"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/Loops" "$<TARGET_BUNDLE_DIR:roomtone_app>/Loops")
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/Loops" "$<TARGET_BUNDLE_DIR:roomtone_app>/Loops"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/Instruments" "$<TARGET_BUNDLE_DIR:roomtone_app>/Instruments")
 else()
     # the logo: the .exe's icon (so the desktop and Start-menu shortcuts show it) and the Mac app's icon
     set(ROOMTONE_ICON_FILES)
@@ -46,7 +47,7 @@ target_link_libraries(roomtone_app PRIVATE roomtone_engine roomtone_fx roomtone_
 set(ROOMTONE_COMMUNITY_URL "" CACHE STRING "Roomtone Community server (Supabase project URL)")
 set(ROOMTONE_COMMUNITY_KEY "" CACHE STRING "Roomtone Community public anon key")
 target_compile_definitions(roomtone_app PRIVATE ROOMTONE_COMMUNITY_URL="${ROOMTONE_COMMUNITY_URL}" ROOMTONE_COMMUNITY_KEY="${ROOMTONE_COMMUNITY_KEY}")
-target_compile_definitions(roomtone_app PRIVATE ROOMTONE_VERSION="${PROJECT_VERSION}" ROOMTONE_BLENDA_PRESETS="${ROOMTONE_BLENDA_PRESETS}" ROOMTONE_LOOPS="${CMAKE_SOURCE_DIR}/Loops")
+target_compile_definitions(roomtone_app PRIVATE ROOMTONE_VERSION="${PROJECT_VERSION}" ROOMTONE_BLENDA_PRESETS="${ROOMTONE_BLENDA_PRESETS}" ROOMTONE_LOOPS="${CMAKE_SOURCE_DIR}/Loops" ROOMTONE_INSTRUMENTS="${CMAKE_SOURCE_DIR}/Instruments")
 set_target_properties(roomtone_app PROPERTIES
     OUTPUT_NAME "Roomtone"
     MACOSX_BUNDLE_BUNDLE_NAME "Roomtone"

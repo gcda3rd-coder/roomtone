@@ -1952,6 +1952,7 @@ void StudioView::showAddTrack()
     juce::PopupMenu m;
     m.addSectionHeader ("Add track");
     m.addItem (1, "Voice / Audio  (record or import)");
+    m.addItem (7, "Roomtone instrument  (pianos, strings, synths, drum kits...)");
     m.addItem (2, "Instrument  (Blenda: your VST3 / AUv3 instruments, blended)");
     m.addItem (20, "Instrument with a starter chord part");
     m.addItem (4, "Drums  (step sequencer for a drum plugin)");
@@ -1968,6 +1969,20 @@ void StudioView::showAddTrack()
             st.setLiveTrack (t);
             return t;
         };
+        if (r == 7)
+            showSounds ([this] (std::string path) {
+                const auto f = juce::File (juce::String (path));
+                const bool drums = f.getParentDirectory().getFileName() == "Drums";
+                const int t = st.addInstrumentTrack (f.getFileNameWithoutExtension().toStdString(), path);
+                if (t < 0) return;
+                if (drums) { st.setTrackIsDrums (t, true); st.setTrackColour (t, 0xffe8607a); }
+                const int per = st.timeSigNumerator();
+                const double at = std::floor (st.secondsToBeats (st.position()) / per) * per;
+                st.addMidiRegion (t, at, per * 4.0, drums ? DrumPanel::starterBeat (4, per) : std::vector<Note> {});
+                view.selectedTrack = t;
+                st.setLiveTrack (t);
+                refresh();
+            });
         if (r == 2)
         {
             const int t = newInstrument ("Instrument " + std::to_string (st.numTracks() + 1), false);
@@ -2138,10 +2153,9 @@ void StudioView::showSounds (std::function<void (std::string)> picked)
     auto all = Studio::sounds();
     if (all.empty())
     {
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "No sounds found",
-            "Roomtone's Blenda sounds weren't found. They're in the \"Sounds\" folder that comes in the download, next to Roomtone.exe.\n\n"
-            "If you opened Roomtone straight from inside the zip, Windows runs only the .exe without its folders: right-click the zip > "
-            "Extract All..., then run Roomtone.exe from the extracted Roomtone folder. Keep Sounds and Loops beside it.");
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "No instruments yet",
+            "Roomtone's instruments come as Roomtone-Instruments zip files. Put them in Documents\\Roomtone (or leave them in "
+            "Downloads) and reopen Roomtone: it unpacks them by itself and they appear here.");
         return;
     }
     juce::PopupMenu m;
@@ -2159,8 +2173,11 @@ void StudioView::showSounds (std::function<void (std::string)> picked)
         for (auto& [c, sub] : pc) m.addSubMenu (c, sub);
         m.addSeparator();
     }
-    m.addSectionHeader (Studio::sampleLibrary().empty() ? "Roomtone sounds (sample library not found: Menu > Sample library)" : "Roomtone sounds");
-    for (auto& [c, sub] : cats) m.addSubMenu (c, sub);
+    if (! cats.empty())
+    {
+        m.addSectionHeader (Studio::sampleLibrary().empty() ? "Blenda sounds (sample library not found: Menu > Sample library)" : "Blenda sounds");
+        for (auto& [c, sub] : cats) m.addSubMenu (c, sub);
+    }
     m.showMenuAsync (juce::PopupMenu::Options().withMinimumWidth (220), [paths, picked] (int r) {
         if (r > 0 && r <= (int) paths.size()) picked (paths[(size_t) r - 1]);
     });

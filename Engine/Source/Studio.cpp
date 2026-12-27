@@ -476,6 +476,17 @@ bool Studio::addSoundPack (const std::string& dir, const std::string& name)
     return true;
 }
 
+bool Studio::addHiddenSoundPack (const std::string& dir)
+{
+    juce::File d (dir);
+    if (! d.getChildFile ("Instruments").isDirectory()) return false;
+    BlendaLibrary::get().addFolder (d.getChildFile ("Instruments").getFullPathName().toStdString());
+    return true;
+}
+
+namespace { bool& listBlenda() { static bool b = true; return b; } }
+void Studio::setListBlendaSounds (bool on) { listBlenda() = on; }
+
 std::vector<std::string> Studio::soundPacks()
 {
     std::vector<std::string> out;
@@ -494,7 +505,7 @@ std::vector<SoundInfo> Studio::sounds()
 {
     std::vector<SoundInfo> out;
     juce::File d (soundsDir());
-    if (! soundsDir().empty() && d.isDirectory()) addSoundsIn (d, {}, out);
+    if (listBlenda() && ! soundsDir().empty() && d.isDirectory()) addSoundsIn (d, {}, out);
     for (auto& p : packs()) addSoundsIn (juce::File (p.dir).getChildFile ("Presets"), p.name, out);
     return out;
 }

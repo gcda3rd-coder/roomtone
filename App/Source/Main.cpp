@@ -82,20 +82,27 @@ public:
                         exeDir.getChildFile ("Blenda Library") })
             if (d.isDirectory() && Studio::setSampleLibrary (d.getFullPathName().toStdString()))
                 break;
-        // Roomtone Sounds (its own instruments and presets): beside the app, or in Documents/Roomtone
+        // Roomtone's instruments (made from the sounds its loops are played with) are the only ones listed.
+        // Blenda's sounds and Roomtone Sounds still load, so songs that use them keep playing.
+        Studio::setListBlendaSounds (false);
         auto rtDocs = docs.getChildFile ("Roomtone");
+        for (auto d : { rtDocs.getChildFile ("Roomtone Instruments"), exeDir.getChildFile ("Roomtone Instruments"), exeDir.getChildFile ("Instruments"),
+                        exeDir.getParentDirectory().getChildFile ("Resources/Instruments"), juce::File (ROOMTONE_INSTRUMENTS) })
+            if (d.getChildFile ("Presets").isDirectory() && Studio::addSoundPack (d.getFullPathName().toStdString(), "Roomtone Instruments"))
+                break;
+        unpackInstrumentZips (rtDocs, exeDir);
         for (auto d : { exeDir.getChildFile ("Roomtone Sounds"), exeDir.getParentDirectory().getChildFile ("Resources/Roomtone Sounds"),
                         rtDocs.getChildFile ("Roomtone Sounds") })
-            if (d.isDirectory() && Studio::addSoundPack (d.getFullPathName().toStdString(), "Roomtone Sounds"))
+            if (d.isDirectory() && Studio::addHiddenSoundPack (d.getFullPathName().toStdString()))
                 break;
-        unpackSoundZips (rtDocs, exeDir);
     }
 
-    // Roomtone Sounds comes as zips (Roomtone-Sounds-Part1.zip ...). Put them in Documents/Roomtone (or beside the app)
-    // and Roomtone unpacks them into Documents/Roomtone/Roomtone Sounds by itself, in the background
+    // Roomtone Instruments comes as zips (Roomtone-Instruments-Part1.zip ...). Put them in Documents/Roomtone (or beside
+    // the app, or leave them in Downloads) and Roomtone unpacks them into Documents/Roomtone/Roomtone Instruments by
+    // itself, in the background; they're in the sounds list as soon as that's done
     struct Unpacker : juce::Thread
     {
-        Unpacker (juce::Array<juce::File> z, juce::File d) : juce::Thread ("Roomtone Sounds"), zips (z), dest (d) {}
+        Unpacker (juce::Array<juce::File> z, juce::File d) : juce::Thread ("Roomtone Instruments"), zips (z), dest (d) {}
         void run() override
         {
             int done = 0; juce::String err;
@@ -108,11 +115,13 @@ public:
                 dest.getChildFile (".unpacked").appendText (stamp (z) + "\n");
                 ++done;
             }
-            juce::MessageManager::callAsync ([done, err] {
+            const auto dir = dest.getFullPathName().toStdString();
+            juce::MessageManager::callAsync ([done, err, dir] {
+                if (done > 0) Studio::addSoundPack (dir, "Roomtone Instruments");
                 juce::AlertWindow::showMessageBoxAsync (err.isEmpty() ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,
-                    "Roomtone Sounds",
-                    (done > 0 ? juce::String ("Roomtone Sounds are installed (") + juce::String (done) + " part" + (done > 1 ? "s" : "")
-                                  + "). Close and reopen Roomtone to use them: they're at the top of the sounds list.\n\n"
+                    "Roomtone Instruments",
+                    (done > 0 ? juce::String ("Roomtone's instruments are installed (") + juce::String (done) + " part" + (done > 1 ? "s" : "")
+                                  + "). They're in the sounds list now (Add track > Instrument, or a track's sound button).\n\n"
                                   "You can delete the zip files now." : juce::String())
                     + (err.isEmpty() ? juce::String() : "\nSome parts didn't unpack:\n" + err));
             });
@@ -123,13 +132,13 @@ public:
     };
     std::unique_ptr<Unpacker> unpacker;
 
-    void unpackSoundZips (const juce::File& rtDocs, const juce::File& exeDir)
+    void unpackInstrumentZips (const juce::File& rtDocs, const juce::File& exeDir)
     {
-        auto dest = rtDocs.getChildFile ("Roomtone Sounds");
+        auto dest = rtDocs.getChildFile ("Roomtone Instruments");
         const auto have = dest.getChildFile (".unpacked").loadFileAsString();
         juce::Array<juce::File> zips;
         for (auto dir : { rtDocs, exeDir, juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Downloads") })
-            for (auto& z : dir.findChildFiles (juce::File::findFiles, false, "Roomtone-Sounds*.zip"))
+            for (auto& z : dir.findChildFiles (juce::File::findFiles, false, "Roomtone-Instruments*.zip"))
                 if (! have.contains (Unpacker::stamp (z))) zips.add (z);
         if (zips.isEmpty()) return;
         rtDocs.createDirectory();
