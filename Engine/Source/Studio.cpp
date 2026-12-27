@@ -148,9 +148,18 @@ struct Studio::Impl : private juce::ChangeListener
     }
 
     // a track's effects chain, or the master's (track Studio::masterTrack)
+    // one region's own effects: the effect calls take a key (clipKey) in place of a track index
+    std::map<int, uint64_t> clipKeys;
     te::PluginList* plugins (int ti) const
     {
         if (ti == Studio::masterTrack) return &edit->getMasterPluginList();
+        if (ti <= Studio::firstClipKey)
+        {
+            auto it = clipKeys.find (ti);
+            if (it == clipKeys.end()) return nullptr;
+            auto* c = dynamic_cast<te::AudioClipBase*> (clip (it->second));
+            return c ? c->getPluginList() : nullptr;
+        }
         auto* t = track (ti);
         return t ? &t->pluginList : nullptr;
     }
@@ -1339,6 +1348,21 @@ int Studio::addTrackEffect (int ti, const std::string& kindIn)
     if (ti == masterTrack && kind == "master" && std::abs (masterVolumeDb() + 3.0f) < 0.05f)
         setMasterVolumeDb (0.0f);
     return (int) impl->effects (list).size() - 1;
+}
+
+int Studio::clipEffectsKey (uint64_t region)
+{
+    if (! dynamic_cast<te::AudioClipBase*> (impl->clip (region))) return 0;
+    for (auto& [k, id] : impl->clipKeys) if (id == region) return k;
+    const int k = firstClipKey - (int) impl->clipKeys.size();
+    impl->clipKeys[k] = region;
+    return k;
+}
+
+int Studio::numClipEffects (uint64_t region) const
+{
+    auto* c = dynamic_cast<te::AudioClipBase*> (impl->clip (region));
+    return c ? (int) impl->effects (c->getPluginList()).size() : 0;
 }
 
 bool Studio::removeTrackEffect (int ti, int index)

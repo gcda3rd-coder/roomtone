@@ -1,4 +1,5 @@
 #include "StudioView.h"
+#include "Tour.h"
 #include "RoomtoneFonts.h"
 #include "FxPanel.h"
 #include "LiveSession.h"
@@ -915,6 +916,8 @@ void Lane::showRegionMenu (const Region& r)
     m.addItem (1, "Split at playhead", ph > r.start && ph < r.start + r.length);
     m.addItem (2, "Duplicate");
     m.addItem (3, "Delete");
+    if (! r.midi) m.addItem (12, "Effects on this clip only" + juce::String (view.st.numClipEffects (r.id) > 0
+                                 ? " (" + juce::String (view.st.numClipEffects (r.id)) + ")..." : juce::String ("...")));
     m.addSeparator();
     m.addItem (4, "Play from here");
     if (r.midi) m.addItem (5, "Edit notes (piano roll)");
@@ -937,6 +940,7 @@ void Lane::showRegionMenu (const Region& r)
         if (res == 4) view.st.setPosition (start);
         if (res == 5 && view.openPianoRoll) view.openPianoRoll (id);
         if (res == 9) ch = view.st.bakeLivePlay (id);
+        if (res == 12) { const int key = view.st.clipEffectsKey (id); if (key != 0 && view.openEq) view.openEq (key); }
         if (res == 11) ch = view.st.warpRegion (id, 0, 0);
         if (res == 10)
             for (auto& rg : view.st.regions (track))
@@ -1669,6 +1673,16 @@ void TopBar::resized()
 StudioView::StudioView (Studio& s) : st (s)
 {
     setLookAndFeel (nullptr);
+    // the first time: offer the tour (once; it's in the menu after that)
+    juce::Timer::callAfterDelay (1500, [sp = juce::Component::SafePointer<StudioView> (this)] {
+        if (! sp || appSettings().getBoolValue ("tourSeen", false) || std::getenv ("ROOMTONE_NO_TOUR")) return;
+        appSettings().setValue ("tourSeen", true);
+        appSettings().saveIfNeeded();
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::NoIcon, "Welcome to Roomtone",
+            "Want a quick tour of the studio? It takes about a minute, and it's always in Menu > Tutorial.",
+            "Show me around", "Not now", sp.getComponent(),
+            juce::ModalCallbackFunction::create ([sp] (int yes) { if (yes && sp) sp->startTour(); }));
+    });
     addAndMakeVisible (top);
     addAndMakeVisible (ruler);
     scroller.setViewedComponent (&tracks, false);
@@ -2234,6 +2248,7 @@ void StudioView::showCommunity()
 
 void StudioView::resized()
 {
+    if (tour) tour->setBounds (getLocalBounds());
     auto r = getLocalBounds();
     top.setBounds (r.removeFromTop (54));
     if (community) community->setBounds (getLocalBounds().withTrimmedTop (54));
@@ -2724,6 +2739,60 @@ void StudioView::openMastering()
     refresh();
 }
 
+juce::Component* TopBar::part (const juce::String& n)
+{
+    if (n == "add") return &add;
+    if (n == "rec") return &rec;
+    if (n == "recMode") return &recMode;
+    if (n == "play") return &play;
+    if (n == "tempo") return &tempo;
+    if (n == "tap") return &tap;
+    if (n == "key") return &key;
+    if (n == "menu") return &menu;
+    if (n == "undo") return &undo;
+    return nullptr;
+}
+
+void StudioView::startTour()
+{
+    closePanels();
+    auto t = [this] (const char* n) { return std::function<juce::Component*()> ([this, n] { return top.part (n); }); };
+    auto b = [] (juce::Component& c) { return std::function<juce::Component*()> ([&c] { return &c; }); };
+    std::vector<Tour::Step> steps {
+        { {}, "Welcome to Roomtone", "A quick look around: about a minute. Skip it any time; it's in Menu > Tutorial whenever you want it again." },
+        { t ("add"), "Add a track", "Voice / audio to record or import, a Roomtone instrument (pianos, strings, drum kits...), Blenda with your own VST3 "
+                                    "instruments, drums, pads or a sampler. You can also drag an audio file straight onto the timeline." },
+        { t ("rec"), "Record", "Arm a track with its R button, pick its input (mono or stereo) and press record. The meter under its fader shows your "
+                               "mic is coming in, and the take draws as you go." },
+        { t ("recMode"), "How it records", "Overdub (layer takes) or Replace, Punch in / out with pre-roll and post-roll, auto crossfades, "
+                                           "low-latency monitoring, and writing automation while you play." },
+        { t ("play"), "Play, loop, metronome", "Space plays and stops. The loop button repeats the range on the ruler; drag on the ruler to set it." },
+        { t ("tempo"), "Tempo and key", "Set the song's tempo (or press Tap to the beat, or the T key) and its key. Loops and samples you drag in "
+                                        "follow both, and stretched samples stay on tempo when you change their key." },
+        { b (top.loopsButton), "Browse", "Loops, Transitions (risers, builds, impacts, whooshes: double-click a riser and it ends right on the next bar) "
+                                         "and Effects to drag onto tracks. Click the star to keep favourites." },
+        { b (top.keysButton), "Keys", "Play the selected instrument with your computer keyboard, the on-screen keys or a MIDI keyboard. "
+                                      "Note repeat (down to 1/64, dotted and triplet) and chords (even chords that fit your key) are here." },
+        { b (top.samplerButton), "Sampler", "Drop in any sound: Roomtone finds its key. Play it across the keys or chop it into slices; the Tune knob "
+                                            "shows the note you land on." },
+        { b (top.mixerButton), "Mixer", "Every track's fader, pan, EQ and effects, plus mastering and Auto-mix for a quick starting balance." },
+        { b (scroller), "Tracks", "Right-click a track for Automation (draw volume, pan or any plug-in knob over time), Duplicate, Input, Colour, "
+                                "note repeat and chords. Alt+drag a region to copy it; double-click an instrument region for its piano roll." },
+        { b (top.communityButton), "Community", "Publish songs, see Heat of the Day, enter the Weekly Challenge, post short videos, follow people, "
+                                                "remix and make songs together live." },
+        { t ("menu"), "Menu", "New, open, save, share a song as one file, export a WAV, audio settings, and this tutorial again. Have fun!" },
+    };
+    tour = std::make_unique<Tour> (*this, steps);
+    tour->onFinished = [this] {
+        appSettings().setValue ("tourSeen", true);
+        appSettings().saveIfNeeded();
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] { if (sp) sp->tour.reset(); });
+    };
+    addAndMakeVisible (*tour);
+    tour->setBounds (getLocalBounds());
+    tour->toFront (true);
+}
+
 void StudioView::showMenu()
 {
     juce::PopupMenu m;
@@ -2747,6 +2816,7 @@ void StudioView::showMenu()
         m.addSubMenu ("Samples dragged in", sm);
     }
     m.addSeparator();
+    m.addItem (14, "Tutorial (a quick tour of the studio)");
     m.addItem (7, juce::String::fromUTF8 ("\xe2\x98\x95  Support Roomtone"));
     m.addItem (8, "About Roomtone");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (top), [this] (int r) {
@@ -2762,6 +2832,7 @@ void StudioView::showMenu()
             case 10: openMastering(); break;
             case 12: sharePack(); break;
             case 13: showCommunity(); break;
+            case 14: startTour(); break;
             case 30: case 31: case 32:
                 appSettings().setValue ("stretchDropped", r == 30 ? "ask" : r == 31 ? "always" : "never");
                 appSettings().saveIfNeeded();

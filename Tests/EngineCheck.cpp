@@ -82,6 +82,33 @@ int main()
         }
 
         {
+            // effects on one region only: the first copy goes through the effect, the second doesn't
+            roomtone::Studio ce;
+            ce.newProject (dir.getChildFile ("ce.roomtone").getFullPathName().toStdString());
+            const int t = ce.addAudioTrack ("Loops");
+            auto tone = writeSine (dir.getChildFile ("ce440.wav"), 440, 2.0);
+            CHECK (ce.addAudioRegion (t, tone.getFullPathName().toStdString(), 0.0) && ce.addAudioRegion (t, tone.getFullPathName().toStdString(), 3.0));
+            const auto rs = ce.regions (t);
+            const int key = rs.size() == 2 ? ce.clipEffectsKey (rs[0].id) : 0;
+            CHECK (key <= roomtone::Studio::firstClipKey);
+            CHECK (ce.addTrackEffect (key, "tremolo") == 0 && ce.numClipEffects (rs[0].id) == 1 && ce.numClipEffects (rs[1].id) == 0);
+            CHECK (ce.trackEffects (t).empty());   // the track itself has none
+            auto o = dir.getChildFile ("ce.wav");
+            CHECK (ce.renderTo (o.getFullPathName().toStdString()));
+            juce::AudioFormatManager f2; f2.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rr (f2.createReaderFor (o));
+            juce::AudioBuffer<float> b (2, (int) rr->lengthInSamples);
+            rr->read (&b, 0, (int) rr->lengthInSamples, 0, true, true);
+            const int sr = (int) rr->sampleRate;
+            auto wobble = [&] (double at) {   // how much the level moves over a second (tremolo makes it move)
+                float lo = 1e9f, hi = 0;
+                for (int k = 0; k < 20; ++k) { const float v = b.getRMSLevel (0, (int) ((at + k * 0.05) * sr), sr / 50); lo = std::min (lo, v); hi = std::max (hi, v); }
+                return hi > 0 ? (hi - lo) / hi : 0.0f; };
+            std::printf ("  clip effect: level moves %.2f on the first copy, %.2f on the second\n", wobble (0.4), wobble (3.4));
+            CHECK (wobble (0.4) > 0.2f && wobble (3.4) < 0.05f);
+        }
+
+        {
             // automation: volume drawn down to silence halfway, pan hard left; saved; Blenda's knobs are listed
             const auto song = dir.getChildFile ("auto.roomtone");
             auto tone = writeSine (dir.getChildFile ("auto440.wav"), 440, 4.0);

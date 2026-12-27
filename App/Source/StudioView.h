@@ -233,6 +233,7 @@ public:
     void resized() override;
     std::function<void()> onMenu, onAddTrack, onToggleMixer, onRecord, onToggleKeys, onToggleLoops, onOpenSampler, onOpenCommunity, onLive;
     juce::TextButton liveButton { "LIVE" };   // shown while in a live session
+    juce::Component* part (const juce::String& name);   // for the tour: "add", "rec", "play", "tempo", "menu"...
     IconButton mixerButton { Icon::mixer, "Mixer" }, keysButton { Icon::keys, "Keys" }, loopsButton { Icon::loops, "Browse" },
                samplerButton { Icon::sampler, "Sampler" }, communityButton { Icon::community, "Community" };
 private:
@@ -249,6 +250,7 @@ private:
 };
 
 class FxPanel;
+class Tour;
 class PianoRoll;
 class KeysPanel;
 class DrumPanel;
@@ -291,6 +293,10 @@ private:
     Studio& st;
     View view { st };
     TopBar top { view };
+    std::unique_ptr<Tour> tour;
+public:
+    void startTour();
+private:
     Ruler ruler { view };
     TracksArea tracks { view };
     juce::Viewport scroller;

@@ -241,6 +241,11 @@ public:
     // the track's effects after its EQ, in order (see FxKinds.h for the kinds and their settings)
     std::vector<EffectInfo> trackEffects (int track) const;
     static constexpr int masterTrack = -100;   // the effect calls take this for the master bus (mastering)
+    // effects on one audio region only (an intro with a filter, one loop pass with reverb...): the effect calls take
+    // this key in place of a track index. 0 = not an audio region. The effects move and copy with the region.
+    static constexpr int firstClipKey = -1000;
+    int clipEffectsKey (uint64_t region);
+    int numClipEffects (uint64_t region) const;
     int addTrackEffect (int track, const std::string& kind);   // returns its index, -1 for an unknown kind; "plugin:<id>" = yours
     bool removeTrackEffect (int track, int index);
     bool moveTrackEffect (int track, int from, int to);
