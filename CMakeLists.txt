@@ -40,7 +40,7 @@ add_subdirectory(${ROOMTONE_TE_DIR}/modules tracktion)
 # Blenda (the instruments): its engine core only. A local checkout (ROOMTONE_BLENDA_DIR) or the pinned commit.
 set(ROOMTONE_BLENDA_DIR "" CACHE PATH "Local Blenda checkout (optional)")
 if (NOT ROOMTONE_BLENDA_DIR)
-    FetchContent_Declare(blenda GIT_REPOSITORY https://github.com/gcda3rd-coder/blenda.git GIT_TAG a21fd94734a85d653325a9931987fd185f69aa10)
+    FetchContent_Declare(blenda GIT_REPOSITORY https://github.com/gcda3rd-coder/blenda.git GIT_TAG 37b2b95e314da7e4fa044c301edf5745eaed614c)
     FetchContent_Populate(blenda)
     set(ROOMTONE_BLENDA_DIR ${blenda_SOURCE_DIR})
 endif()

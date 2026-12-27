@@ -63,7 +63,10 @@ Result send (const juce::String& method, const juce::String& path, const juce::M
         token = session.access;
     }
     juce::String headers = "apikey: " + serverKey() + "\r\n";
-    headers << "Authorization: Bearer " << (auth && token.isNotEmpty() ? token : serverKey()) << "\r\n";
+    // signed in: the user's token. Signed out: the anon key, except Supabase's newer publishable keys (sb_publishable_...),
+    // which aren't tokens and go in the apikey header only
+    if (auth && token.isNotEmpty()) headers << "Authorization: Bearer " << token << "\r\n";
+    else if (! serverKey().startsWith ("sb_")) headers << "Authorization: Bearer " << serverKey() << "\r\n";
     if (mime.isNotEmpty()) headers << "Content-Type: " << mime << "\r\n";
     for (auto& k : extra.getAllKeys()) headers << k << ": " << extra[k] << "\r\n";
     auto url = juce::URL::createWithoutParsing (serverUrl() + path);

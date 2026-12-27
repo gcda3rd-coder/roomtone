@@ -489,3 +489,61 @@ grant execute on function public.live_ping (uuid, boolean) to authenticated;
 grant select, insert on public.project_ops to authenticated;
 grant usage, select on sequence public.project_ops_id_seq to authenticated;
 grant select on public.project_presence to authenticated;
+
+-- ---------------------------------------------------------------- Heat of the Day
+-- the songs most listened to over the last 24 hours, counted by the hour: each listener counts once per song per
+-- hour (replaying doesn't pump it up), and the ranking moves on at the top of every hour. Rows older than two days
+-- are cleared as plays come in, so this stays tiny.
+create table if not exists public.song_listens (
+    song_id uuid not null references public.songs (id) on delete cascade,
+    user_id uuid not null references public.profiles (id) on delete cascade,
+    hour    timestamptz not null,
+    primary key (song_id, user_id, hour)
+);
+create index if not exists song_listens_hour_idx on public.song_listens (hour);
+alter table public.song_listens enable row level security;   -- no policies: only the functions below touch it
+revoke all on public.song_listens from authenticated;
+
+create or replace function public.count_play (song uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+    update public.songs set plays = plays + 1 where id = song and not hidden;
+    if auth.uid () is not null and found then
+        insert into public.song_listens (song_id, user_id, hour) values (song, auth.uid (), date_trunc ('hour', now ()))
+        on conflict do nothing;
+        delete from public.song_listens where hour < now () - interval '2 days';
+    end if;
+end $$;
+
+drop function if exists public.heat_of_the_day (int);
+create or replace function public.heat_of_the_day (n int default 5)
+returns table (id uuid, owner uuid, username text, display_name text, title text, description text, tags text[],
+               audio_path text, duration_s real, bpm real, song_key text, allow_remix boolean, project_path text,
+               remix_of uuid, remix_of_title text, remix_of_username text, plays int, created_at timestamptz,
+               likes bigint, comments bigint, liked boolean, listens bigint, since timestamptz, until timestamptz)
+language sql stable security definer set search_path = public as $$
+    with w as (select date_trunc ('hour', now ()) as until),
+    heat as (
+        select l.song_id, count (*) as listens
+          from public.song_listens l, w
+         where l.hour >= w.until - interval '24 hours' and l.hour < w.until
+         group by l.song_id
+    )
+    select s.id, s.owner, p.username, p.display_name, s.title, s.description, s.tags, s.audio_path, s.duration_s, s.bpm,
+           s.song_key, s.allow_remix, s.project_path, s.remix_of, o.title, op.username, s.plays, s.created_at,
+           (select count (*) from public.likes l where l.song_id = s.id),
+           (select count (*) from public.comments c where c.song_id = s.id),
+           exists (select 1 from public.likes l where l.song_id = s.id and l.user_id = auth.uid ()),
+           h.listens, w.until - interval '24 hours', w.until
+      from heat h
+      join public.songs s on s.id = h.song_id
+      join public.profiles p on p.id = s.owner
+      left join public.songs o on o.id = s.remix_of
+      left join public.profiles op on op.id = o.owner
+      cross join w
+     where not s.hidden and not public.blocked_between (auth.uid (), s.owner)
+     order by h.listens desc, s.plays desc, s.created_at desc
+     limit least (greatest (n, 1), 20);
+$$;
+grant execute on function public.heat_of_the_day (int) to authenticated;
+grant execute on function public.count_play (uuid) to authenticated;

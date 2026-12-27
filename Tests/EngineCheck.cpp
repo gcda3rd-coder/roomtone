@@ -2,6 +2,7 @@
 // renders it offline and checks the result is real audio of the right length and level. Exit code 0 = pass.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Studio.h"
+#include "HostedPlugin.h"
 #include "BlendaPlugin.h"
 #include "LiveSync.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -53,6 +54,53 @@ int main()
         st.setTrackPan (vox, 0.3f);
         CHECK (st.numTracks() == 2);
         CHECK (st.lengthSeconds() >= 3.9);
+
+        {
+            // automation: volume drawn down to silence halfway, pan hard left; saved; Blenda's knobs are listed
+            const auto song = dir.getChildFile ("auto.roomtone");
+            auto tone = writeSine (dir.getChildFile ("auto440.wav"), 440, 4.0);
+            {
+                roomtone::Studio a;
+                a.newProject (song.getFullPathName().toStdString());
+                const int t = a.addAudioTrack ("Auto");
+                CHECK (a.addAudioRegion (t, tone.getFullPathName().toStdString(), 0.0));
+                const auto ps = a.automationParams (t);
+                CHECK (ps.size() >= 2 && ps[0].id == "volume" && ps[1].id == "pan");
+                const float unity = a.automationValue (t, "volume");
+                CHECK (a.addAutomationPoint (t, "volume", 1.5, unity) >= 0);
+                CHECK (a.addAutomationPoint (t, "volume", 2.0, 0.0f) >= 0);
+                CHECK (a.automation (t, "volume").size() == 3);   // a start point where the fader was, then the two
+                std::printf ("  automation: volume at 0 = %s, at the end = %s\n", a.automationText (t, "volume", unity).c_str(),
+                             a.automationText (t, "volume", 0.0f).c_str());
+                CHECK (a.addAutomationPoint (t, "pan", 0.0, 0.0f) >= 0);   // 0 = hard left
+                a.showAutomation (t, "volume");
+                CHECK (a.automationParams (t)[0].hasPoints);
+                const int moved = a.moveAutomationPoint (t, "volume", 1, 1.4, unity);
+                CHECK (moved == 1 && std::abs (a.automation (t, "volume")[1].time - 1.4) < 0.01);
+                const int bt = a.addFullBlendaTrack ("Blenda");
+                int blendaKnobs = 0;
+                for (auto& p : a.automationParams (bt)) if (p.group == "Blenda") ++blendaKnobs;
+                std::printf ("  automation: %d of Blenda's knobs can be automated\n", blendaKnobs);
+                CHECK (blendaKnobs > 50);
+                CHECK (a.save());
+            }
+            roomtone::Studio a;
+            CHECK (a.openProject (song.getFullPathName().toStdString()));
+            CHECK (a.automation (0, "volume").size() == 3 && a.shownAutomation (0) == "volume");
+            auto o = dir.getChildFile ("auto.wav");
+            CHECK (a.renderTo (o.getFullPathName().toStdString()));
+            juce::AudioFormatManager f2; f2.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rr (f2.createReaderFor (o));
+            juce::AudioBuffer<float> b (2, (int) rr->lengthInSamples);
+            rr->read (&b, 0, (int) rr->lengthInSamples, 0, true, true);
+            const int sr = (int) rr->sampleRate;
+            const float l1 = b.getRMSLevel (0, sr / 2, sr / 2), r1 = b.getRMSLevel (1, sr / 2, sr / 2), l3 = b.getRMSLevel (0, 3 * sr, sr / 2);
+            std::printf ("  automation plays: left %.3f right %.3f at 0.5 s, left %.4f at 3 s\n", l1, r1, l3);
+            CHECK (l1 > 0.05f && r1 < l1 * 0.1f && l3 < l1 * 0.01f);
+            a.clearAutomation (0, "volume");
+            CHECK (a.automation (0, "volume").empty());
+            CHECK (a.undo() && a.automation (0, "volume").size() == 3);
+        }
 
         {
             // overdub: two takes over each other on one track both play
@@ -1450,6 +1498,34 @@ int main()
             const float late = r > 0 ? bb.getRMSLevel (0, (int) (7.0 * r), (int) (0.4 * r)) : 0.f, early = r > 0 ? bb.getRMSLevel (0, (int) (1.0 * r), (int) (0.4 * r)) : 0.f;
             std::printf ("    Bell Pad held: %.3f at 1 s, %.3f at 7 s\n", early, late);
             CHECK (late > early * 0.4f);
+
+            // the same sounds in a slot of Blenda's full edition (which otherwise only hosts plugins)
+            {
+                std::unique_ptr<juce::AudioProcessor> bp (roomtone::makeFullBlenda());
+                const int listed = roomtone::blendaPackSoundsForTests (bp.get());
+                std::printf ("    in Blenda's slots: %d sounds listed\n", listed);
+                CHECK (listed >= 60);
+                bp->setPlayConfigDetails (0, 2, 48000, 512);
+                bp->prepareToPlay (48000, 512);
+                CHECK (roomtone::blendaLoadSoundForTests (bp.get(), 0, juce::File (ri["Upright Piano"])));
+                juce::Thread::sleep (1500);   // its recordings load in the background
+                juce::AudioBuffer<float> ob (2, 512);
+                float peak = 0, silentPeak = 0;
+                for (int blk = 0; blk < 94; ++blk)   // 1 s
+                {
+                    juce::MidiBuffer mb;
+                    if (blk == 0) mb.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+                    if (blk == 60) mb.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+                    ob.clear();
+                    bp->processBlock (ob, mb);
+                    peak = std::max (peak, ob.getMagnitude (0, 512));
+                }
+                CHECK (roomtone::blendaLoadSoundForTests (bp.get(), 0, juce::File()) == false);   // not a sound: nothing changes
+                std::printf ("    Upright Piano in slot 1: peak %.3f\n", peak);
+                CHECK (peak > 0.02f);
+                (void) silentPeak;
+                bp->releaseResources();
+            }
         }
 
         // editing the sound and the morph wheel: saved with the song, undoable, the centre = the sound itself

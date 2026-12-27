@@ -319,6 +319,25 @@ public:
     void setMetronome (bool);
     bool metronome() const;
 
+    // automation: a track's volume, pan and its plug-ins' knobs (Blenda's, Lyricore's, your VST3 effects') change over
+    // the song along a curve of points. Values are 0..1 (the knob's range); times in seconds.
+    struct AutoParam { std::string id, name, group; bool hasPoints = false; };
+    struct AutoPoint { double time = 0; float value = 0; };
+    std::vector<AutoParam> automationParams (int track) const;            // volume and pan first
+    std::vector<AutoPoint> automation (int track, const std::string& id) const;
+    int addAutomationPoint (int track, const std::string& id, double time, float value);   // its index; one undo step
+    int moveAutomationPoint (int track, const std::string& id, int index, double time, float value);   // new index
+    void removeAutomationPoint (int track, const std::string& id, int index);
+    void clearAutomation (int track, const std::string& id);
+    float automationValue (int track, const std::string& id) const;        // now (follows the curve while playing)
+    std::string automationText (int track, const std::string& id, float value) const;   // "-6.0 dB", "L 20" ...
+    // the lane shown over the track's regions ("" = none); saved with the song
+    void showAutomation (int track, const std::string& id);
+    std::string shownAutomation (int track) const;
+    // writing: while playing, moving a fader, a pan knob or a plug-in's knob records its moves as points
+    void setAutomationWrite (bool);
+    bool automationWrite() const;
+
     // undo
     // live co-editing (LiveSync): the song's state tree and where the song lives
     juce::ValueTree liveState();

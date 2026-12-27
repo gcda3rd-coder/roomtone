@@ -71,6 +71,7 @@ private:
     void showServerSetup();
     void showSignIn();
     void loadFeed (bool following, bool mine);
+    void loadFeedRows (bool following, bool mine);   // the songs (after Heat of the Day on the home screen)
     void loadShared();
     void loadInvites();
     void loadProfile();

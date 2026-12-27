@@ -170,6 +170,15 @@ struct SongRow : juce::Component
         g.setFont (font (17, true));
         g.drawText (song["title"].toString(), t.removeFromTop (24), juce::Justification::centredLeft, true);
         t.removeFromTop (24);   // the @name button lives here
+        if (! song["listens"].isVoid())   // in Heat of the Day: its place and how many listened
+        {
+            const int rank = (int) song["heatRank"];
+            const juce::String badge = juce::String::fromUTF8 ("\xf0\x9f\x94\xa5 #") + juce::String (rank) + "  -  "
+                                     + song["listens"].toString() + ((int) song["listens"] == 1 ? " listener today" : " listeners today");
+            g.setColour (rank == 1 ? juce::Colour (0xfff2a65a) : col::accent2);
+            g.setFont (font (12.5f, true));
+            g.drawText (badge, r.reduced (16, 10).removeFromTop (24), juce::Justification::centredRight, true);
+        }
         g.setColour (col::dim);
         g.setFont (font (12.5f));
         juce::String line = ago (song["created_at"]) + "  -  " + mmss ((double) song["duration_s"]) + "  -  " + song["plays"].toString() + " plays";
@@ -968,6 +977,40 @@ void CommunityView::loadFeed (bool following, bool mine)
         addRow (std::move (follow), 64);
     }
     setStatus ("Loading...");
+    juce::Component::SafePointer<CommunityView> hsp (this);
+    if (page == feedAll && ! mine)   // the home screen opens with Heat of the Day
+    {
+        const int hgen = generation;
+        rpc ("heat_of_the_day", obj ({ { "n", 3 } }), [hsp, hgen, following, mine] (const Result& r) {
+            if (! hsp || hsp->generation != hgen) return;
+            if (r.ok() && r.json.size() > 0)
+            {
+                auto head = std::make_unique<TextRow> (juce::String::fromUTF8 ("\xf0\x9f\x94\xa5 Heat of the Day"),
+                                                       "The most listened-to songs over the last 24 hours. Updated every hour.");
+                head->card = false;
+                hsp->addRow (std::move (head), 56);
+                int rank = 0;
+                if (auto* a = r.json.getArray())
+                    for (auto s : *a)
+                    {
+                        if (auto* o = s.getDynamicObject()) o->setProperty ("heatRank", ++rank);
+                        hsp->addRow (std::make_unique<SongRow> (*hsp, s), 116);
+                    }
+                auto newest = std::make_unique<TextRow> ("Newest", "Everyone's latest songs.");
+                newest->card = false;
+                hsp->addRow (std::move (newest), 50);
+            }
+            hsp->loadFeedRows (following, mine);
+        });
+        return;
+    }
+    loadFeedRows (following, mine);
+}
+
+void CommunityView::loadFeedRows (bool following, bool mine)
+{
+    const auto who = mine ? (userFilter.isNotEmpty() ? userFilter : me().id) : juce::String();
+    const bool own = mine && who == me().id;
     auto args = obj ({ { "following_only", following }, { "n", 30 } });
     if (who.isNotEmpty()) args.getDynamicObject()->setProperty ("only_user", who);
     juce::Component::SafePointer<CommunityView> sp (this);

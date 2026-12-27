@@ -46,6 +46,12 @@ target_link_libraries(roomtone_app PRIVATE roomtone_engine roomtone_fx roomtone_
 # the community server this build talks to (set in CI from the repository's variables; can be changed in the app)
 set(ROOMTONE_COMMUNITY_URL "" CACHE STRING "Roomtone Community server (Supabase project URL)")
 set(ROOMTONE_COMMUNITY_KEY "" CACHE STRING "Roomtone Community public anon key")
+# Roomtone's own community server (its publishable key is public by design: the database's row-level security rules
+# decide what anyone may do). Another server can be set at build time or in the app (Community > Server settings).
+if (ROOMTONE_COMMUNITY_URL STREQUAL "")
+    set(ROOMTONE_COMMUNITY_URL "https://iewpxvqxlwnpxyiznyph.supabase.co")
+    set(ROOMTONE_COMMUNITY_KEY "sb_publishable_awQEI2mdZqpLziFA2uYNTQ_wyfGm48O")
+endif()
 target_compile_definitions(roomtone_app PRIVATE ROOMTONE_COMMUNITY_URL="${ROOMTONE_COMMUNITY_URL}" ROOMTONE_COMMUNITY_KEY="${ROOMTONE_COMMUNITY_KEY}")
 target_compile_definitions(roomtone_app PRIVATE ROOMTONE_VERSION="${PROJECT_VERSION}" ROOMTONE_BLENDA_PRESETS="${ROOMTONE_BLENDA_PRESETS}" ROOMTONE_LOOPS="${CMAKE_SOURCE_DIR}/Loops" ROOMTONE_INSTRUMENTS="${CMAKE_SOURCE_DIR}/Instruments")
 set_target_properties(roomtone_app PROPERTIES

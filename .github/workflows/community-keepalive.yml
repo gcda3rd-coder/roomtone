@@ -7,12 +7,11 @@ on:
 jobs:
   ping:
     runs-on: ubuntu-latest
-    if: ${{ vars.ROOMTONE_COMMUNITY_URL != '' }}
     steps:
       - name: Visit the server
         env:
-          URL: ${{ vars.ROOMTONE_COMMUNITY_URL }}
-          KEY: ${{ vars.ROOMTONE_COMMUNITY_KEY }}
+          URL: ${{ vars.ROOMTONE_COMMUNITY_URL || 'https://iewpxvqxlwnpxyiznyph.supabase.co' }}
+          KEY: ${{ vars.ROOMTONE_COMMUNITY_KEY || 'sb_publishable_awQEI2mdZqpLziFA2uYNTQ_wyfGm48O' }}
         run: |
           code=$(curl -s -o /dev/null -w "%{http_code}" -H "apikey: $KEY" "$URL/rest/v1/profiles?select=id&limit=1")
           echo "server answered $code"

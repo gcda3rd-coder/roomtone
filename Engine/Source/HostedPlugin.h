@@ -6,6 +6,10 @@
 namespace roomtone {
 
 juce::AudioProcessor* makeFullBlenda();     // defined in Hosted/ (Blenda's desktop edition)
+// a sound pack whose instruments Blenda's slots can play (presets/<Category>/*.json, instruments/<Category>/*.sfz)
+void addBlendaSoundPack (const juce::String& name, const juce::File& presets, const juce::File& instruments);
+int blendaPackSoundsForTests (juce::AudioProcessor*);
+bool blendaLoadSoundForTests (juce::AudioProcessor*, int slot, const juce::File& preset);
 juce::AudioProcessor* makeFullLyricore();   // defined in Hosted/ (Lyricore's desktop edition)
 
 // a host play head for the hosted editions: the song's tempo and where it is

@@ -294,6 +294,7 @@ struct Studio::Impl : private juce::ChangeListener
 
     void opened()
     {
+        edit->getAutomationRecordManager().setWritingAutomation (false);   // drawing only, until writing is switched on
         edit->getUndoManager().addChangeListener (this);
         edit->editFileRetriever = [this] { return file; };
         for (auto* t : te::getAudioTracks (*edit))   // songs made before the EQ get one
@@ -481,6 +482,7 @@ bool Studio::addSoundPack (const std::string& dir, const std::string& name)
     if (! d.getChildFile ("Presets").isDirectory()) return false;
     for (auto& p : packs()) if (p.dir == dir) return true;
     BlendaLibrary::get().addFolder (d.getChildFile ("Instruments").getFullPathName().toStdString());
+    addBlendaSoundPack (name, d.getChildFile ("Presets"), d.getChildFile ("Instruments"));   // and in Blenda's slots
     packs().push_back ({ dir, name });
     return true;
 }
@@ -2669,5 +2671,129 @@ std::string Studio::importPack (const std::string& packPath, const std::string& 
     song.deleteFile();
     return openProject (named.getFullPathName().toStdString()) ? named.getFullPathName().toStdString() : std::string();
 }
+
+
+// ============================================================================ automation
+
+namespace {
+    const juce::Identifier kShownAuto ("roomtoneShownAuto");
+    float toNorm (juce::Range<float> r, float v) { return r.getLength() > 0 ? juce::jlimit (0.0f, 1.0f, (v - r.getStart()) / r.getLength()) : 0.0f; }
+    float fromNorm (juce::Range<float> r, float n) { return r.getStart() + r.getLength() * n; }
+
+    te::AutomatableParameter* findParam (te::AudioTrack* t, const std::string& id)
+    {
+        if (! t) return nullptr;
+        const juce::String s (id);
+        if (s == "volume" || s == "pan")
+            if (auto vp = t->getVolumePlugin())
+                return s == "volume" ? vp->volParam.get() : vp->panParam.get();
+        const auto item = s.upToFirstOccurrenceOf ("|", false, false);
+        const auto pid = s.fromFirstOccurrenceOf ("|", false, false);
+        for (auto* p : t->pluginList)
+            if (p->itemID.toString() == item)
+                return p->getAutomatableParameterByID (pid).get();
+        return nullptr;
+    }
+}
+
+std::vector<Studio::AutoParam> Studio::automationParams (int ti) const
+{
+    std::vector<AutoParam> out;
+    auto* t = impl->track (ti);
+    if (! t) return out;
+    if (auto vp = t->getVolumePlugin())
+    {
+        out.push_back ({ "volume", "Volume", "Track", vp->volParam->hasAutomationPoints() });
+        out.push_back ({ "pan", "Pan", "Track", vp->panParam->hasAutomationPoints() });
+    }
+    for (auto* p : t->pluginList)
+    {
+        if (dynamic_cast<te::VolumeAndPanPlugin*> (p) || dynamic_cast<te::LevelMeterPlugin*> (p)) continue;
+        for (auto* ap : p->getAutomatableParameters())
+            out.push_back ({ (p->itemID.toString() + "|" + ap->paramID).toStdString(), ap->getParameterName().toStdString(),
+                             p->getName().toStdString(), ap->hasAutomationPoints() });
+    }
+    return out;
+}
+
+std::vector<Studio::AutoPoint> Studio::automation (int ti, const std::string& id) const
+{
+    std::vector<AutoPoint> out;
+    if (auto* ap = findParam (impl->track (ti), id))
+    {
+        auto& c = ap->getCurve();
+        const auto range = ap->getValueRange();
+        for (int i = 0; i < c.getNumPoints(); ++i)
+            out.push_back ({ c.getPointTime (i).inSeconds(), toNorm (range, c.getPointValue (i)) });
+    }
+    return out;
+}
+
+int Studio::addAutomationPoint (int ti, const std::string& id, double time, float value)
+{
+    auto* ap = findParam (impl->track (ti), id);
+    if (! ap) return -1;
+    impl->undo().beginNewTransaction();
+    auto& c = ap->getCurve();
+    if (c.getNumPoints() == 0 && time > 0.01)   // the curve starts where the knob is now
+        c.addPoint (te::TimePosition(), ap->getCurrentValue(), 0.0f, &impl->undo());
+    const float v = fromNorm (ap->getValueRange(), juce::jlimit (0.0f, 1.0f, value));
+    return c.addPoint (te::TimePosition::fromSeconds (juce::jmax (0.0, time)), v, 0.0f, &impl->undo());
+}
+
+int Studio::moveAutomationPoint (int ti, const std::string& id, int index, double time, float value)
+{
+    auto* ap = findParam (impl->track (ti), id);
+    if (! ap || ! juce::isPositiveAndBelow (index, ap->getCurve().getNumPoints())) return -1;
+    const float v = fromNorm (ap->getValueRange(), juce::jlimit (0.0f, 1.0f, value));
+    return ap->getCurve().movePoint (*ap, index, te::TimePosition::fromSeconds (juce::jmax (0.0, time)), v, false, &impl->undo());
+}
+
+void Studio::removeAutomationPoint (int ti, const std::string& id, int index)
+{
+    auto* ap = findParam (impl->track (ti), id);
+    if (! ap || ! juce::isPositiveAndBelow (index, ap->getCurve().getNumPoints())) return;
+    impl->undo().beginNewTransaction();
+    ap->getCurve().removePoint (index, &impl->undo());
+}
+
+void Studio::clearAutomation (int ti, const std::string& id)
+{
+    if (auto* ap = findParam (impl->track (ti), id))
+    {
+        impl->undo().beginNewTransaction();
+        ap->getCurve().clear (&impl->undo());
+    }
+}
+
+float Studio::automationValue (int ti, const std::string& id) const
+{
+    auto* ap = findParam (impl->track (ti), id);
+    return ap ? toNorm (ap->getValueRange(), ap->getCurrentValue()) : 0.0f;
+}
+
+std::string Studio::automationText (int ti, const std::string& id, float value) const
+{
+    auto* ap = findParam (impl->track (ti), id);
+    if (! ap) return {};
+    const float v = fromNorm (ap->getValueRange(), juce::jlimit (0.0f, 1.0f, value));
+    if (id == "volume") return (juce::String (te::volumeFaderPositionToDB (v), 1) + " dB").toStdString();
+    if (id == "pan") return std::abs (v) < 0.01f ? "Centre" : ((v < 0 ? "L " : "R ") + juce::String (juce::roundToInt (std::abs (v) * 100))).toStdString();
+    return (ap->valueToString (v) + " " + ap->getLabel()).trim().toStdString();
+}
+
+void Studio::showAutomation (int ti, const std::string& id)
+{
+    if (auto* t = impl->track (ti)) t->state.setProperty (kShownAuto, juce::String (id), nullptr);
+}
+
+std::string Studio::shownAutomation (int ti) const
+{
+    auto* t = impl->track (ti);
+    return t ? t->state[kShownAuto].toString().toStdString() : std::string();
+}
+
+void Studio::setAutomationWrite (bool on) { impl->edit->getAutomationRecordManager().setWritingAutomation (on); }
+bool Studio::automationWrite() const { return impl->edit->getAutomationRecordManager().isWritingAutomation(); }
 
 } // namespace roomtone

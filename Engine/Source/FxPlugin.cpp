@@ -1,5 +1,6 @@
 #include "FxPlugin.h"
 #include "HostedPlugin.h"
+#include "HostedParams.h"
 #include "UserPlugins.h"
 #include "ClassicTune.h"
 #include "roomtone/fx/Eq6.h"
@@ -1286,6 +1287,7 @@ FxPlugin::FxPlugin (te::PluginCreationInfo info) : Plugin (info)
         juce::MemoryBlock mb;
         if (mb.fromBase64Encoding (state["hostedState"].toString()) && mb.getSize() > 0)
             h->setStateInformation (mb.getData(), (int) mb.getSize());
+        for (auto& hp : makeHostedParams (*this, *h)) addAutomatableParameter (hp);   // its knobs can be automated
     }
     readState();
     state.addListener (&watch);
@@ -1306,6 +1308,7 @@ void FxPlugin::openUserPlugin()
         if (mb.fromBase64Encoding (state["hostedState"].toString()) && mb.getSize() > 0)
             inst->setStateInformation (mb.getData(), (int) mb.getSize());
         ext->set (std::move (inst));
+        if (auto* h = ext->hosted()) for (auto& hp : makeHostedParams (*this, *h)) addAutomatableParameter (hp);   // its knobs can be automated
         missing.clear();
         edit.restartPlayback();   // its latency is known now
     });
@@ -1314,6 +1317,7 @@ void FxPlugin::openUserPlugin()
 FxPlugin::~FxPlugin()
 {
     alive_.reset();
+    removeHostedParams (*this);
     state.removeListener (&watch);
     notifyListenersOfDeletion();
 }

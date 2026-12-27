@@ -106,7 +106,16 @@ public:
     std::function<void (int track, double start, double length, bool on)> ghost;   // drag preview on other lanes
     void setGhost (double start, double length, bool on) { ghostOn = on; ghostStart = start; ghostLen = length; repaint(); }
 private:
-    enum class Drag { none, move, trimLeft, trimRight };
+    enum class Drag { none, move, trimLeft, trimRight, autoPoint };
+    // automation lane (shown over the regions when the track shows one): points, their y <-> value
+    std::string autoId;
+    std::vector<Studio::AutoPoint> autoPts;
+    int autoDrag = -1;
+    float autoY (float v) const { return 8.0f + (1.0f - v) * ((float) getHeight() - 16.0f); }
+    float autoV (float y) const { return juce::jlimit (0.0f, 1.0f, 1.0f - (y - 8.0f) / juce::jmax (1.0f, (float) getHeight() - 16.0f)); }
+    int autoPointAt (juce::Point<float>) const;
+    void paintAutomation (juce::Graphics&);
+    bool autoMouseDown (const juce::MouseEvent&);
     const Region* regionAt (float x) const;
     Drag zoneOf (const Region&, float x) const;
     void showRegionMenu (const Region&);
@@ -134,6 +143,7 @@ public:
     void resized() override;
     static constexpr int headerW = 230, rowH = 88;
     std::function<void()> addTrackMenu;
+    void repaintAutomation() { for (auto* l : lanes) if (! l->autoId.empty()) l->repaint(); }
 private:
     View& view;
     juce::OwnedArray<TrackHeader> headers;

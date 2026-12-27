@@ -1,4 +1,5 @@
 #include "HostedPlugin.h"
+#include "HostedParams.h"
 
 namespace roomtone {
 
@@ -13,10 +14,12 @@ BlendaFullPlugin::BlendaFullPlugin (te::PluginCreationInfo info) : Plugin (info)
     juce::MemoryBlock mb;
     if (mb.fromBase64Encoding (state[kHostedState].toString()) && mb.getSize() > 0)
         proc->setStateInformation (mb.getData(), (int) mb.getSize());
+    for (auto& hp : makeHostedParams (*this, *proc)) addAutomatableParameter (hp);   // Blenda's knobs can be automated
 }
 
 BlendaFullPlugin::~BlendaFullPlugin()
 {
+    removeHostedParams (*this);
     notifyListenersOfDeletion();
     if (proc) proc->releaseResources();
 }

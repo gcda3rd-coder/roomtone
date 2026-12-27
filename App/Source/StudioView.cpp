@@ -352,6 +352,33 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
             m.addSubMenu ("Note repeat", rp);
             m.addSubMenu ("Chords", ch);
         }
+        // automation: which lane is shown over the regions
+        juce::PopupMenu am;
+        const auto aps = view.st.automationParams (track);
+        const auto shown = view.st.shownAutomation (track);
+        am.addItem (600, "Hide automation", ! shown.empty());
+        am.addSeparator();
+        std::map<std::string, std::map<std::string, juce::PopupMenu>> groups;   // plug-in > first word > knobs
+        std::map<std::string, int> groupSize;
+        for (auto& p : aps) ++groupSize[p.group];
+        for (size_t i = 0; i < aps.size(); ++i)
+        {
+            const auto& p = aps[i];
+            const juce::String label = juce::String (p.name) + (p.hasPoints ? "  *" : "");
+            if (p.group == "Track") { am.addItem (601 + (int) i, label, true, shown == p.id); continue; }
+            const auto sub = groupSize[p.group] > 40 ? juce::String (p.name).upToFirstOccurrenceOf (" ", false, false).toStdString() : std::string();
+            groups[p.group][sub].addItem (601 + (int) i, label, true, shown == p.id);
+        }
+        for (auto& [g, subs] : groups)
+        {
+            if (subs.size() == 1 && subs.begin()->first.empty()) { am.addSubMenu (g, subs.begin()->second); continue; }
+            juce::PopupMenu gm;
+            for (auto& [s, sm] : subs) gm.addSubMenu (s.empty() ? juce::String ("Other") : juce::String (s), sm);
+            am.addSubMenu (g, gm);
+        }
+        am.addSeparator();
+        am.addItem (599, "Write automation while playing (moves of faders and knobs)", true, view.st.automationWrite());
+        m.addSubMenu ("Automation", am);
         m.addItem (4, "Duplicate track");
         m.addItem (2, "Delete track");
         if (! view.st.trackSound (track).empty() && ! view.st.isFullBlendaTrack (track) && view.st.samplerInfo (track).mode < 0)
@@ -370,8 +397,11 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
         for (int i = 0; i < 8; ++i)
             colours.addColouredItem (10 + i, "Colour " + juce::String (i + 1), juce::Colour (pal[i]));
         m.addSubMenu ("Colour", colours);
-        m.showMenuAsync ({}, [this, pal = std::vector<uint32_t> (pal, pal + 8)] (int r) {
+        m.showMenuAsync ({}, [this, aps, pal = std::vector<uint32_t> (pal, pal + 8)] (int r) {
             if (r == 1) name.showEditor();
+            else if (r == 599) view.st.setAutomationWrite (! view.st.automationWrite());
+            else if (r == 600) view.st.showAutomation (track, {});
+            else if (r >= 601 && r < 601 + (int) aps.size()) view.st.showAutomation (track, aps[(size_t) (r - 601)].id);
             else if (r == 3) { if (view.st.openInFullBlenda (track) && view.openEdition) view.openEdition (track, -1); }
             else if (r == 2) { view.st.deleteTrack (track); view.selectedTrack = -1; }
             else if (r == 4) { const int t = view.st.duplicateTrack (track); if (t >= 0) view.selectedTrack = t; }
@@ -571,12 +601,104 @@ void Lane::paint (juce::Graphics& g)
         g.setFont (font (12));
         g.drawText ("Drop to import here", (int) view.timeToX (dropTime) + 6, 6, 200, 18, juce::Justification::centredLeft);
     }
+    paintAutomation (g);
     g.setColour (col::line);
     g.drawLine (0, h - 0.5f, w, h - 0.5f);
 }
 
+int Lane::autoPointAt (juce::Point<float> p) const
+{
+    for (int i = (int) autoPts.size() - 1; i >= 0; --i)
+        if (p.getDistanceFrom ({ view.timeToX (autoPts[(size_t) i].time), autoY (autoPts[(size_t) i].value) }) < 7.0f) return i;
+    return -1;
+}
+
+void Lane::paintAutomation (juce::Graphics& g)
+{
+    autoId = view.st.shownAutomation (track);
+    if (autoId.empty()) { autoPts.clear(); return; }
+    if (autoDrag < 0) autoPts = view.st.automation (track, autoId);
+    const float w = (float) getWidth(), h = (float) getHeight();
+    g.setColour (juce::Colours::black.withAlpha (0.35f));   // the regions stay visible underneath
+    g.fillRect (getLocalBounds());
+    const auto c = col::accent.brighter (0.4f);
+    std::string name = autoId;
+    for (auto& p : view.st.automationParams (track)) if (p.id == autoId) { name = p.name; break; }
+    juce::Path line;
+    if (autoPts.empty())
+    {
+        const float y = autoY (view.st.automationValue (track, autoId));
+        line.startNewSubPath (0, y); line.lineTo (w, y);
+    }
+    else
+    {
+        line.startNewSubPath (0, autoY (autoPts.front().value));
+        for (auto& p : autoPts) line.lineTo (view.timeToX (p.time), autoY (p.value));
+        line.lineTo (w, autoY (autoPts.back().value));
+    }
+    g.setColour (c.withAlpha (0.12f));
+    juce::Path fill (line);
+    fill.lineTo (w, h); fill.lineTo (0, h); fill.closeSubPath();
+    g.fillPath (fill);
+    g.setColour (c);
+    g.strokePath (line, juce::PathStrokeType (2.0f));
+    for (size_t i = 0; i < autoPts.size(); ++i)
+    {
+        const float x = view.timeToX (autoPts[i].time);
+        if (x < -8 || x > w + 8) continue;
+        g.setColour ((int) i == autoDrag ? juce::Colours::white : c);
+        g.fillEllipse (x - 4.5f, autoY (autoPts[i].value) - 4.5f, 9, 9);
+        g.setColour (col::bg);
+        g.drawEllipse (x - 4.5f, autoY (autoPts[i].value) - 4.5f, 9, 9, 1.2f);
+    }
+    const float v = autoDrag >= 0 && autoDrag < (int) autoPts.size() ? autoPts[(size_t) autoDrag].value : view.st.automationValue (track, autoId);
+    g.setFont (font (11.5f, true));
+    g.setColour (c);
+    const juce::String label = juce::String (name) + "   " + view.st.automationText (track, autoId, v)
+                             + (view.st.automationWrite() ? "   - writing" : "");
+    g.drawText (label, 8, 3, (int) w - 16, 15, juce::Justification::centredLeft);
+}
+
+bool Lane::autoMouseDown (const juce::MouseEvent& e)
+{
+    if (autoId.empty()) return false;
+    const auto p = e.position;
+    const int hit = autoPointAt (p);
+    if (e.mods.isPopupMenu())
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "Delete point", hit >= 0);
+        m.addItem (2, "Clear this lane");
+        m.addItem (3, "Hide automation");
+        m.showMenuAsync ({}, [this, hit] (int r) {
+            if (r == 1) view.st.removeAutomationPoint (track, autoId, hit);
+            if (r == 2) view.st.clearAutomation (track, autoId);
+            if (r == 3) view.st.showAutomation (track, {});
+            if (r && view.changed) view.changed();
+            repaint();
+        });
+        return true;
+    }
+    if (hit >= 0 && e.getNumberOfClicks() > 1) { view.st.removeAutomationPoint (track, autoId, hit); autoDrag = -1; repaint(); return true; }
+    if (hit >= 0) autoDrag = hit;
+    else
+    {
+        const double t = view.snap ? view.snapTime (view.xToTime (p.x)) : juce::jmax (0.0, view.xToTime (p.x));
+        autoDrag = view.st.addAutomationPoint (track, autoId, t, autoV (p.y));
+        autoPts = view.st.automation (track, autoId);
+    }
+    drag = Drag::autoPoint;
+    repaint();
+    return true;
+}
+
 void Lane::mouseMove (const juce::MouseEvent& e)
 {
+    if (! autoId.empty())
+    {
+        setMouseCursor (autoPointAt (e.position) >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::CrosshairCursor);
+        return;
+    }
     auto* r = regionAt ((float) e.x);
     const auto z = r ? zoneOf (*r, (float) e.x) : Drag::none;
     setMouseCursor (z == Drag::trimLeft || z == Drag::trimRight ? juce::MouseCursor::LeftRightResizeCursor
@@ -586,6 +708,7 @@ void Lane::mouseMove (const juce::MouseEvent& e)
 void Lane::mouseDown (const juce::MouseEvent& e)
 {
     view.selectedTrack = track;
+    if (autoMouseDown (e)) return;   // the automation lane is shown: clicks edit its points
     auto* r = regionAt ((float) e.x);
     if (! r)
     {
@@ -617,6 +740,17 @@ void Lane::mouseDrag (const juce::MouseEvent& e)
 {
     if (drag == Drag::none)
         return;
+    if (drag == Drag::autoPoint)
+    {
+        if (autoDrag < 0 || autoDrag >= (int) autoPts.size()) return;
+        double t = view.snap && ! e.mods.isShiftDown() ? view.snapTime (view.xToTime (e.position.x)) : juce::jmax (0.0, view.xToTime (e.position.x));
+        float v = autoV (e.position.y);
+        if (e.mods.isShiftDown()) t = autoPts[(size_t) autoDrag].time;   // Shift: only up and down
+        autoDrag = view.st.moveAutomationPoint (track, autoId, autoDrag, t, v);
+        autoPts = view.st.automation (track, autoId);
+        repaint();
+        return;
+    }
     const double t = view.xToTime ((float) e.x);
     if (drag == Drag::move)
     {
@@ -658,6 +792,7 @@ void Lane::mouseUp (const juce::MouseEvent& e)
     }
     if (drag == Drag::none)
         return;
+    if (drag == Drag::autoPoint) { drag = Drag::none; autoDrag = -1; repaint(); if (view.changed) view.changed(); return; }
     const auto d = drag;
     drag = Drag::none;
     if (ghost && previewTrack != track) ghost (previewTrack, 0, 0, false);
@@ -676,6 +811,7 @@ void Lane::mouseUp (const juce::MouseEvent& e)
 
 void Lane::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (! autoId.empty()) return;   // points: handled in mouseDown
     if (auto* r = regionAt ((float) e.x))
     {
         if (r->midi && view.openPianoRoll) view.openPianoRoll (r->id);   // instrument region: its piano roll
@@ -1231,6 +1367,8 @@ TopBar::TopBar (View& v) : view (v)
         m.addSeparator();
         m.addItem (4, "Auto crossfades  (no clicks where takes meet)", true, st.autoCrossfade());
         m.addItem (5, "Low-latency monitoring  (bypass delaying plug-ins while recording)", true, st.lowLatencyMonitoring());
+        m.addSeparator();
+        m.addItem (6, "Write automation  (moving faders and knobs while playing records them)", true, st.automationWrite());
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&recMode), [this, rolls] (int r) {
             auto& st = view.st;
             if (r == 1) st.setOverdub (true);
@@ -1240,6 +1378,7 @@ TopBar::TopBar (View& v) : view (v)
             if (r >= 20 && r < 26) st.setPostRoll (rolls[r - 20].first);
             if (r == 4) st.setAutoCrossfade (! st.autoCrossfade());
             if (r == 5) st.setLowLatencyMonitoring (! st.lowLatencyMonitoring());
+            if (r == 6) st.setAutomationWrite (! st.automationWrite());
             update();
             if (view.changed) view.changed();
         });
@@ -2106,6 +2245,8 @@ void StudioView::timerCallback()
     if (drumPanel && st.isPlaying()) drumPanel->tick();
     static int n = 0;
     if (st.isRecording() && ++n % 15 == 0) tracks.update();   // recorded regions grow
+    if (st.isPlaying() && n % 3 == 0) tracks.repaintAutomation();   // the lanes' values follow (and grow while writing)
+    if (st.isPlaying()) ++n;
 }
 
 bool StudioView::keyPressed (const juce::KeyPress& k, juce::Component*)

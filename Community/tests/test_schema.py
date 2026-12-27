@@ -82,6 +82,14 @@ def main():
         ok(q("select count(*) from public.feed(false, null, 30, %s)", mia)[0][0] == 1 and q("select count(*) from public.feed(false, null, 30, %s)", jay)[0][0] == 0, "one person's songs")
         as_user(admin); ok(q("select count(*) from public.feed(true)")[0][0] == 0, "not following: following-only feed is empty")
         q("select public.count_play(%s)", song); as_admin_db(); cur.execute("select plays from public.songs"); ok(cur.fetchone()[0] == 1, "plays count")
+        # Heat of the Day: listens from the last full 24 hours, one per listener per hour
+        as_user(jay); q("select public.count_play(%s)", song); q("select public.count_play(%s)", song)
+        as_admin_db(); cur.execute("select count(*) from public.song_listens"); ok(cur.fetchone()[0] == 2, "a replay in the same hour isn't counted twice")
+        cur.execute("update public.song_listens set hour = hour - interval '1 hour'")   # as if those were last hour
+        as_user(jay)
+        h = q("select title, listens from public.heat_of_the_day()")
+        ok(h == [("First", 2)], f"heat of the day: {h}")
+        ok(str(q("select * from public.song_listens")).startswith("ERR"), "listens aren't readable directly")
         as_user(mia)
         ok(q("insert into public.blocks (blocker, blocked) values (%s, %s)", mia, jay) == 1, "block")
         as_user(jay)
