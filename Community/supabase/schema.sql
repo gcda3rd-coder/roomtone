@@ -418,13 +418,18 @@ begin
     return public.is_member (substr (topic, 9)::uuid, editing);
 end $$;
 grant execute on function public.is_member_topic (text, boolean) to authenticated;
+-- (Supabase keeps row-level security on realtime.messages already; on projects where this role may not change it, the
+-- live session still works: it uses the polling tables below.)
 do $$ begin
     if exists (select 1 from information_schema.tables where table_schema = 'realtime' and table_name = 'messages') then
-        execute 'alter table realtime.messages enable row level security';
-        execute 'drop policy if exists "roomtone live members" on realtime.messages';
-        execute $p$create policy "roomtone live members" on realtime.messages for all to authenticated
-                   using (public.is_member_topic (realtime.topic ()))
-                   with check (public.is_member_topic (realtime.topic (), true))$p$;
+        begin
+            execute 'drop policy if exists "roomtone live members" on realtime.messages';
+            execute $p$create policy "roomtone live members" on realtime.messages for all to authenticated
+                       using (public.is_member_topic (realtime.topic ()))
+                       with check (public.is_member_topic (realtime.topic (), true))$p$;
+        exception when insufficient_privilege then
+            raise notice 'realtime.messages: no permission to add the policy (not needed: live sessions use project_ops)';
+        end;
     end if;
 end $$;
 
