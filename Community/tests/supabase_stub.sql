@@ -13,6 +13,7 @@ create table if not exists storage.objects (id uuid primary key default gen_rand
 create or replace function storage.foldername (name text) returns text[] language sql immutable as $$ select (string_to_array (name, '/'))[1:array_length (string_to_array (name, '/'), 1) - 1] $$;
 alter table storage.objects enable row level security;
 create table if not exists realtime.messages (id serial primary key, topic text, payload jsonb);
+alter table realtime.messages enable row level security;   -- as on Supabase
 create or replace function realtime.topic () returns text language sql stable as $$ select current_setting ('realtime.topic', true) $$;
 grant usage on schema auth, storage, realtime, public to anon, authenticated;
 grant execute on function auth.uid () to anon, authenticated;
