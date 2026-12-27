@@ -9,6 +9,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 #include <map>
 #include <set>
+#include <mutex>
 
 namespace te = tracktion;
 using namespace std::literals;
@@ -71,6 +72,12 @@ struct Studio::Impl : private juce::ChangeListener
     std::map<te::InputDevice*, std::pair<juce::uint32, Level>> inputReadings;
     te::InputDeviceInstance* inputFor (te::Track*);
     void applyMonitoring();
+    void applyRecordMode();   // overdub or replace, for every input
+    void applyLowLatency (bool recordingNow);
+    void tidyNewTakes();
+    double barSeconds() const;
+    std::set<uint64_t> clipsBefore;
+    bool wasRecording = false;
     // the audio inputs can be swapped for new ones when the audio device changes: their meter hooks are let go
     // without touching the (maybe gone) inputs
     void dropInputMeters() { for (auto& [d, m] : inputMeters) (void) m.release(); inputMeters.clear(); inputReadings.clear(); }
@@ -86,6 +93,7 @@ struct Studio::Impl : private juce::ChangeListener
         engine.getPluginManager().createBuiltInType<BlendaPlugin>();
         engine.getPluginManager().createBuiltInType<PadPlugin>();
         engine.getPluginManager().createBuiltInType<BlendaFullPlugin>();
+        engine.getPluginManager().createBuiltInType<LivePlayPlugin>();
         auto& dm = engine.getDeviceManager();
         (void) dm.createVirtualMidiDevice (kKeyboardName);   // fails harmlessly once it exists (it is remembered)
         dm.rescanMidiDeviceList();                            // the list is rebuilt on the next message-loop tick
@@ -727,12 +735,65 @@ bool Studio::setSamplerFile (int ti, const std::string& path)
     return b->setSampler (path, b->samplerMode(), &impl->undo());
 }
 
+bool Studio::setSamplerTune (int ti, int semis)
+{
+    auto* b = impl->blenda (impl->track (ti));
+    if (! b || ! b->isSampler()) return false;
+    beginEdit();
+    return b->setSamplerTune (semis, &impl->undo());
+}
+
+const SampleAnalysis& Studio::analysis (const std::string& file)
+{
+    static std::map<std::string, SampleAnalysis> cache;
+    static std::mutex m;
+    std::lock_guard<std::mutex> l (m);
+    const auto key = file + "|" + std::to_string (juce::File (file).getLastModificationTime().toMilliseconds());
+    auto it = cache.find (key);
+    if (it == cache.end()) it = cache.emplace (key, analyseSample (file)).first;
+    return it->second;
+}
+
+bool Studio::warpRegion (uint64_t id, double bpm, double beats)
+{
+    auto* w = dynamic_cast<te::WaveAudioClip*> (impl->clip (id));
+    if (! w) return false;
+    beginEdit();
+    if (bpm <= 0)
+    {
+        w->setAutoTempo (false);
+        w->state.removeProperty ("roomtoneBpm", nullptr);
+        return true;
+    }
+    const auto start = w->getPosition().getStart().inSeconds();
+    auto& li = w->getLoopInfo();
+    li.setBpm (bpm, w->getAudioFile().getInfo());
+    li.setNumBeats (beats);
+    w->setTimeStretchMode (te::TimeStretcher::signalsmithDefault);
+    w->setAutoTempo (true);
+    w->state.setProperty ("roomtoneBpm", bpm, nullptr);
+    const double len = beatsToSeconds (secondsToBeats (start) + beats) - start;   // its beats at the song's tempo
+    w->setPosition ({ { impl->tp (start), impl->tp (start + len) }, {} });
+    return true;
+}
+
+void Studio::setRegionAnalysis (uint64_t id, const SampleAnalysis& a)
+{
+    auto* c = impl->clip (id);
+    if (! c) return;
+    c->state.setProperty ("roomtoneKeyRoot", a.keyRoot, nullptr);
+    c->state.setProperty ("roomtoneKeyMinor", a.minor, nullptr);
+    c->state.setProperty ("roomtoneNote", a.note, nullptr);
+}
+
 Studio::SamplerInfo Studio::samplerInfo (int ti) const
 {
     SamplerInfo s;
     auto* b = impl->blenda (impl->track (ti));
     if (! b || ! b->isSampler()) return s;
     s.file = b->samplerFile().toStdString();
+    s.tune = b->samplerTune();
+    s.analysis = analysis (s.file);
     s.mode = b->samplerMode();
     s.length = b->samplerLength();
     s.slices = b->sliceStarts();
@@ -809,6 +870,17 @@ void Studio::deleteTrack (int ti)
         impl->meters.erase (t->itemID.getRawID());
         impl->edit->deleteTrack (t);
     }
+}
+
+int Studio::duplicateTrack (int ti)
+{
+    auto* t = impl->track (ti);
+    if (! t) return -1;
+    beginEdit();
+    auto copy = impl->edit->copyTrack (t, te::TrackInsertPoint (t->getParentTrack(), t));
+    if (! copy) return -1;
+    copy->setName (t->getName() + " copy");
+    return impl->indexOf (copy.get());
 }
 
 int Studio::numTracks() const { return impl->edit ? te::getAudioTracks (*impl->edit).size() : 0; }
@@ -1383,6 +1455,10 @@ std::vector<Region> Studio::regions (int ti) const
             r.fadeOut = w->getFadeOut().inSeconds();
             r.reversed = w->getIsReversed();
             r.transpose = w->getPitchChange();
+            r.keyRoot = (int) w->state.getProperty ("roomtoneKeyRoot", -1);
+            r.minor = (bool) w->state.getProperty ("roomtoneKeyMinor", false);
+            r.note = (int) w->state.getProperty ("roomtoneNote", -1);
+            r.bpm = (double) w->state.getProperty ("roomtoneBpm", 0.0);
             if (w->getAutoTempo() && w->getLoopInfo().getNumBeats() > 0)
             {
                 auto info = w->getAudioFile().getInfo();
@@ -1474,6 +1550,83 @@ bool Studio::removeNote (uint64_t id, int index)
     return true;
 }
 
+namespace {
+LivePlayPlugin* livePlayOf (te::AudioTrack* t)
+{
+    if (t) for (auto* p : t->pluginList) if (auto* l = dynamic_cast<LivePlayPlugin*> (p)) return l;
+    return nullptr;
+}
+}
+
+static LivePlayPlugin* ensureLivePlay (te::Edit& edit, te::AudioTrack* t)
+{
+    if (auto* l = livePlayOf (t)) return l;
+    auto p = edit.getPluginCache().createNewPlugin (LivePlayPlugin::xmlTypeName, {});
+    if (! p) return nullptr;
+    t->pluginList.insertPlugin (p, 0, nullptr);   // first: it changes the notes before the instrument hears them
+    return dynamic_cast<LivePlayPlugin*> (p.get());
+}
+
+bool Studio::setNoteRepeat (int ti, int r)
+{
+    auto* t = impl->track (ti);
+    if (! t || ! impl->isInstrument (t)) return false;
+    beginEdit();
+    auto* l = ensureLivePlay (*impl->edit, t);
+    if (! l) return false;
+    l->setRepeat (r, &impl->undo());
+    return true;
+}
+
+bool Studio::setChordType (int ti, int c)
+{
+    auto* t = impl->track (ti);
+    if (! t || ! impl->isInstrument (t)) return false;
+    beginEdit();
+    auto* l = ensureLivePlay (*impl->edit, t);
+    if (! l) return false;
+    l->setChord (c, &impl->undo());
+    return true;
+}
+
+int Studio::noteRepeat (int ti) const { auto* l = livePlayOf (impl->track (ti)); return l ? l->repeat() : 0; }
+int Studio::chordType (int ti) const { auto* l = livePlayOf (impl->track (ti)); return l ? l->chord() : 0; }
+
+bool Studio::bakeLivePlay (uint64_t id)
+{
+    auto* m = dynamic_cast<te::MidiClip*> (impl->clip (id));
+    if (! m) return false;
+    auto* l = livePlayOf (dynamic_cast<te::AudioTrack*> (m->getTrack()));
+    if (! l || (l->repeat() == 0 && l->chord() == 0)) return false;
+    beginEdit();
+    const auto notes = regionNotes (id);
+    const double step = l->repeat() > 0 ? divisions()[(size_t) l->repeat() - 1].beats : 0.0;
+    std::vector<Note> out;
+    for (auto& n : notes)
+    {
+        const auto chord = l->chordFor (n.pitch);
+        if (step <= 0)
+            for (int c : chord) out.push_back ({ c, n.startBeat, n.lengthBeats, n.velocity });
+        else
+        {
+            // the first at once, then on the grid while the key is held
+            std::vector<double> at { n.startBeat };
+            for (double b = (std::floor (n.startBeat / step + 1e-6) + 1) * step; b < n.startBeat + n.lengthBeats - 1e-6; b += step) at.push_back (b);
+            for (double a : at)
+                for (int c : chord) out.push_back ({ c, a, step * l->gate(), n.velocity });
+        }
+    }
+    auto& seq = m->getSequence();
+    seq.clear (&impl->undo());
+    const double off = offsetBeats (*m);
+    for (auto& n : out)
+        seq.addNote (juce::jlimit (0, 127, n.pitch), te::BeatPosition::fromBeats (juce::jmax (0.0, n.startBeat) + off),
+                     te::BeatDuration::fromBeats (n.lengthBeats), juce::jlimit (1, 127, n.velocity), 0, &impl->undo());
+    l->setRepeat (0, &impl->undo());
+    l->setChord (0, &impl->undo());
+    return true;
+}
+
 bool Studio::quantizeNotes (uint64_t id, double grid)
 {
     auto* m = dynamic_cast<te::MidiClip*> (impl->clip (id));
@@ -1548,6 +1701,20 @@ bool Studio::duplicateRegion (uint64_t id)
         return false;
     copy->setStart (c->getPosition().getEnd(), false, true);
     return true;
+}
+
+uint64_t Studio::copyRegion (uint64_t id, double start, int ti)
+{
+    auto* c = impl->clip (id);
+    auto* dest = impl->track (ti);
+    if (! c || ! dest) return 0;
+    beginEdit();
+    auto state = c->state.createCopy();
+    te::EditItemID::remapIDs (state, nullptr, *impl->edit);
+    auto copy = dest->insertClipWithState (state);
+    if (! copy) return 0;
+    copy->setStart (impl->tp (juce::jmax (0.0, start)), false, true);
+    return copy->itemID.getRawID();
 }
 
 bool Studio::deleteRegion (uint64_t id)
@@ -1657,8 +1824,160 @@ void Studio::play()
 
 void Studio::stop() { impl->edit->getTransport().stop (false, false); }
 
+bool Studio::overdub() const { return ! impl->edit || (bool) impl->edit->state.getProperty ("roomtoneOverdub", true); }
+
+void Studio::setOverdub (bool on)
+{
+    if (! impl->edit) return;
+    impl->edit->state.setProperty ("roomtoneOverdub", on, nullptr);
+    impl->applyRecordMode();
+}
+
+void Studio::Impl::applyRecordMode()
+{
+    if (! edit) return;
+    const bool on = (bool) edit->state.getProperty ("roomtoneOverdub", true);
+    auto& dm = engine.getDeviceManager();
+    for (int i = 0; i < dm.getNumWaveInDevices(); ++i)
+        if (auto* w = dm.getWaveInDevice (i))
+        {
+            const auto mode = te::WaveInputDevice::getMergeModes()[on ? 0 : 1];
+            if (w->getMergeMode() != mode) w->setMergeMode (mode);
+        }
+    for (auto& m : dm.getMidiInDevices())
+        if (m)
+        {
+            m->mergeRecordings = on;
+            m->replaceExistingClips = ! on;
+        }
+}
+
+bool Studio::punch() const { return impl->edit && impl->edit->recordingPunchInOut; }
+void Studio::setPunch (bool on)
+{
+    if (! impl->edit) return;
+    auto& tr = impl->edit->getTransport();
+    if (on)
+    {
+        tr.looping = false;   // punch and loop recording can't both be on
+        if (! (loopEnd() > loopStart() + 0.05))   // no range yet: 2 bars from the playhead's bar
+        {
+            const double bar = beatsToSeconds (timeSigNumerator() * 4.0 / timeSigDenominator());
+            const double a = std::floor (position() / bar) * bar;
+            tr.setLoopRange ({ impl->tp (a), impl->tp (a + 2 * bar) });
+        }
+    }
+    impl->edit->recordingPunchInOut = on;
+}
+double Studio::preRoll() const { return impl->edit ? (double) impl->edit->state.getProperty ("roomtonePreRoll", 1.0) : 1.0; }
+void Studio::setPreRoll (double b) { if (impl->edit) impl->edit->state.setProperty ("roomtonePreRoll", juce::jlimit (0.0, 4.0, b), nullptr); }
+double Studio::postRoll() const { return impl->edit ? (double) impl->edit->state.getProperty ("roomtonePostRoll", 1.0) : 1.0; }
+void Studio::setPostRoll (double b) { if (impl->edit) impl->edit->state.setProperty ("roomtonePostRoll", juce::jlimit (0.0, 4.0, b), nullptr); }
+bool Studio::autoCrossfade() const { return ! impl->edit || (bool) impl->edit->state.getProperty ("roomtoneAutoXfade", true); }
+void Studio::setAutoCrossfade (bool on) { if (impl->edit) impl->edit->state.setProperty ("roomtoneAutoXfade", on, nullptr); }
+bool Studio::lowLatencyMonitoring() const { return ! impl->edit || (bool) impl->edit->state.getProperty ("roomtoneLowLatency", true); }
+void Studio::setLowLatencyMonitoring (bool on)
+{
+    if (! impl->edit) return;
+    impl->edit->state.setProperty ("roomtoneLowLatency", on, nullptr);
+    impl->applyLowLatency (impl->edit->getTransport().isRecording());
+}
+
+void Studio::Impl::applyLowLatency (bool active)
+{
+    if (! edit) return;
+    const bool want = active && (bool) edit->state.getProperty ("roomtoneLowLatency", true);
+    juce::Array<te::EditItemID> delayers;
+    if (want)
+        for (int i = 0; i < owner.numTracks(); ++i)
+            if (auto* t = track (i); t && (bool) t->state.getProperty ("roomtoneArmed", false))
+                for (auto* p : t->pluginList.getPlugins())
+                    if (p->getLatencySeconds() > 0.0005) delayers.add (p->itemID);
+    if (want != edit->getLowLatencyMonitoring() || want)
+        edit->setLowLatencyMonitoring (want && ! delayers.isEmpty(), delayers);
+}
+
+double Studio::Impl::barSeconds() const
+{
+    auto& ts = edit->tempoSequence;
+    const auto* sig = ts.getTimeSig (0);
+    const double beats = sig ? sig->numerator * 4.0 / juce::jmax (1, sig->denominator.get()) : 4.0;
+    return ts.toTime (te::BeatPosition::fromBeats (beats)).inSeconds();
+}
+
+void Studio::tidyNewRecordings (const std::vector<uint64_t>& before)
+{
+    impl->clipsBefore = std::set<uint64_t> (before.begin(), before.end());
+    impl->tidyNewTakes();
+}
+
+void Studio::tick()
+{
+    if (! impl->edit) return;
+    auto& tr = impl->edit->getTransport();
+    const bool rec = tr.isRecording();
+    if (rec && punch() && position() > loopEnd() + postRoll() * impl->barSeconds())
+        tr.stop (false, false);
+    if (impl->wasRecording && ! tr.isRecording())
+    {
+        impl->applyLowLatency (false);
+        impl->tidyNewTakes();
+    }
+    impl->wasRecording = tr.isRecording();
+}
+
+void Studio::Impl::tidyNewTakes()
+{
+    if (! edit || ! (bool) edit->state.getProperty ("roomtoneAutoXfade", true)) { clipsBefore.clear(); return; }
+    const bool replace = ! (bool) edit->state.getProperty ("roomtoneOverdub", true) || edit->recordingPunchInOut;
+    const auto xf = te::TimeDuration::fromSeconds (0.010), edge = te::TimeDuration::fromSeconds (0.004);
+    for (auto* t : te::getAudioTracks (*edit))
+        for (auto* c : t->getClips())
+        {
+            auto* n = dynamic_cast<te::WaveAudioClip*> (c);
+            if (! n || clipsBefore.count (n->itemID.getRawID())) continue;
+            // a new recording: no click at either end
+            n->setFadeIn (std::max (n->getFadeIn(), edge));
+            n->setFadeOut (std::max (n->getFadeOut(), edge));
+            if (! replace) continue;
+            const auto ns = n->getPosition().getStart(), ne = n->getPosition().getEnd();
+            for (auto* o : t->getClips())
+            {
+                auto* w = dynamic_cast<te::WaveAudioClip*> (o);
+                if (! w || w == n || ! clipsBefore.count (w->itemID.getRawID())) continue;
+                auto pos = w->getPosition();
+                const double srcLen = w->getSourceLength().inSeconds();
+                // the older take that stops where the new one starts: it carries on 10 ms, fading out while the new one fades in
+                if (std::abs ((pos.getEnd() - ns).inSeconds()) < 0.002
+                    && (srcLen <= 0 || (pos.getOffset() + pos.getLength() + xf).inSeconds() <= srcLen))
+                {
+                    w->setEnd (ns + xf, false);
+                    w->setFadeOut (xf);
+                    n->setFadeIn (xf);
+                }
+                // the older take that starts where the new one stops: it starts 10 ms sooner, fading in under the new one's fade out
+                else if (std::abs ((pos.getStart() - ne).inSeconds()) < 0.002 && pos.getOffset() >= xf)
+                {
+                    w->setPosition ({ { pos.getStart() - xf, pos.getEnd() }, pos.getOffset() - xf });
+                    w->setFadeIn (xf);
+                    n->setFadeOut (xf);
+                }
+            }
+        }
+    clipsBefore.clear();
+}
+
 void Studio::record()
 {
+    impl->applyRecordMode();
+    // which recordings were already there (what's new afterwards gets tidied: fades and crossfades)
+    impl->clipsBefore.clear();
+    for (auto* t : te::getAudioTracks (*impl->edit))
+        for (auto* c : t->getClips()) impl->clipsBefore.insert (c->itemID.getRawID());
+    if (punch() && ! isPlaying())   // start a little before the punch range: the pre-roll
+        setPosition (juce::jmax (0.0, loopStart() - preRoll() * impl->barSeconds()));
+    impl->applyLowLatency (true);
+    impl->wasRecording = true;
     auto& tr = impl->edit->getTransport();
     tr.ensureContextAllocated();
     tr.record (false);
@@ -1674,6 +1993,7 @@ void Studio::setLoop (bool on, double a, double b)
     auto& tr = impl->edit->getTransport();
     if (b > a + 0.01)
         tr.setLoopRange ({ impl->tp (a), impl->tp (b) });
+    if (on) impl->edit->recordingPunchInOut = false;   // looping turns punch off (they can't both be on)
     tr.looping = on;
 }
 

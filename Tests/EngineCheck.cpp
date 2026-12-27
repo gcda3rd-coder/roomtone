@@ -54,6 +54,193 @@ int main()
         CHECK (st.numTracks() == 2);
         CHECK (st.lengthSeconds() >= 3.9);
 
+        {
+            // overdub: two takes over each other on one track both play
+            roomtone::Studio od;
+            od.newProject (dir.getChildFile ("od.roomtone").getFullPathName().toStdString());
+            const int t = od.addAudioTrack ("Takes");
+            auto a440 = writeSine (dir.getChildFile ("od440.wav"), 440, 2.0), a660 = writeSine (dir.getChildFile ("od660.wav"), 660, 2.0);
+            CHECK (od.addAudioRegion (t, a440.getFullPathName().toStdString(), 0.0) && od.addAudioRegion (t, a660.getFullPathName().toStdString(), 0.5));
+            auto o = dir.getChildFile ("od.wav");
+            CHECK (od.renderTo (o.getFullPathName().toStdString()));
+            juce::AudioFormatManager f2; f2.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rr (f2.createReaderFor (o));
+            juce::AudioBuffer<float> b (2, (int) rr->lengthInSamples);
+            rr->read (&b, 0, (int) rr->lengthInSamples, 0, true, true);
+            auto tone = [&] (double hz, double at) {   // the strength of one frequency around a time
+                const int s0 = (int) (at * rr->sampleRate), n = 4096; double re = 0, im = 0;
+                for (int i = 0; i < n; ++i) { const double w = 2 * juce::MathConstants<double>::pi * hz * i / rr->sampleRate; re += b.getSample (0, s0 + i) * std::cos (w); im += b.getSample (0, s0 + i) * std::sin (w); }
+                return std::sqrt (re * re + im * im) / n; };
+            std::printf ("  overlapping takes at 1 s: 440 Hz %.3f, 660 Hz %.3f\n", tone (440, 1.0), tone (660, 1.0));
+            CHECK (tone (440, 1.0) > 0.03 && tone (660, 1.0) > 0.03);
+            // copies: Alt+drag a region, duplicate a track
+            const auto regs = od.regions (t);
+            CHECK (regs.size() == 2);
+            const int t2 = od.addAudioTrack ("Other");
+            const auto cp = od.copyRegion (regs[0].id, 4.0, t2);
+            CHECK (cp != 0 && od.regions (t2).size() == 1 && std::abs (od.regions (t2)[0].start - 4.0) < 1e-6 && od.regions (t).size() == 2);
+            od.setTrackVolumeDb (t, -3.0f);
+            const int t3 = od.duplicateTrack (t);
+            CHECK (t3 == t + 1 && od.numTracks() == 3 && od.trackInfo (t3).name == "Takes copy" && od.regions (t3).size() == 2
+                   && std::abs (od.trackInfo (t3).volumeDb + 3.0f) < 0.05f);
+            {
+                // replace / punch: where a new take meets an older one, they crossfade over 10 ms
+                const int pt = od.addAudioTrack ("Punch");
+                auto longTone = writeSine (dir.getChildFile ("od_long.wav"), 330, 6.0);
+                CHECK (od.addAudioRegion (pt, longTone.getFullPathName().toStdString(), 0.0));
+                const auto old = od.regions (pt)[0].id;
+                CHECK (od.splitRegion (old, 2.0));
+                auto rs = od.regions (pt);
+                CHECK (rs.size() == 2);
+                CHECK (od.splitRegion (rs[1].id, 3.0));
+                rs = od.regions (pt);   // 0-2, 2-3, 3-6: the middle one is "the new take"
+                CHECK (rs.size() == 3);
+                od.setOverdub (false);
+                od.tidyNewRecordings ({ rs[0].id, rs[2].id });
+                auto after = od.regions (pt);
+                std::sort (after.begin(), after.end(), [] (auto& x, auto& y) { return x.start < y.start; });
+                std::printf ("  punch crossfades: before %.3f-%.3f, take %.3f-%.3f, after %.3f-%.3f\n", after[0].start, after[0].start + after[0].length,
+                             after[1].start, after[1].start + after[1].length, after[2].start, after[2].start + after[2].length);
+                CHECK (std::abs (after[0].start + after[0].length - 2.010) < 0.002 && std::abs (after[2].start - 2.990) < 0.002);
+                od.setOverdub (true);
+            }
+            od.setPreRoll (2); od.setPostRoll (0.5);
+            CHECK (od.preRoll() == 2 && od.postRoll() == 0.5 && ! od.punch());
+            od.setPunch (true);
+            CHECK (od.punch() && ! od.looping() && od.loopEnd() > od.loopStart());
+            od.setLoop (true, od.loopStart(), od.loopEnd());
+            CHECK (! od.punch() && od.looping());   // looping turns punch off
+            od.setLoop (false, od.loopStart(), od.loopEnd());
+            // what a sample is: a loop's tempo and key, a one-shot's note
+            {
+                const double sr = 48000, bpm = 100;
+                const int n = (int) (sr * 60.0 / bpm * 8);   // 8 beats
+                juce::AudioBuffer<float> lb (1, n);
+                lb.clear();
+                const int chord[] { 57, 60, 64 };   // A minor
+                for (int i = 0; i < n; ++i)
+                {
+                    float v = 0;
+                    for (int k : chord) v += 0.12f * (float) std::sin (2 * juce::MathConstants<double>::pi * 440.0 * std::pow (2.0, (k - 69) / 12.0) * i / sr);
+                    const int beatLen = (int) (sr * 60.0 / bpm), inBeat = i % beatLen;
+                    v += (inBeat < 2000 ? 0.7f * (float) std::exp (-inBeat / 300.0) * (float) std::sin (inBeat * 0.05) : 0.f);   // a kick on each beat
+                    lb.setSample (0, i, v);
+                }
+                auto lf = dir.getChildFile ("aminor100.wav");
+                {
+                    juce::WavAudioFormat wf;
+                    std::unique_ptr<juce::AudioFormatWriter> w (wf.createWriterFor (lf.createOutputStream().release(), sr, 1, 16, {}, 0));
+                    w->writeFromAudioSampleBuffer (lb, 0, n);
+                }
+                const auto& la = roomtone::Studio::analysis (lf.getFullPathName().toStdString());
+                std::printf ("  sample analysis: %.1f BPM, %.2f beats, loop %d, key %s\n", la.bpm, la.beats, (int) la.loop, roomtone::keyName (la.keyRoot, la.minor).c_str());
+                CHECK (std::abs (la.bpm - 100) < 1.5 && la.loop && std::abs (la.beats - 8) < 0.1);
+                CHECK (la.keyRoot == 9 && la.minor);
+                CHECK (roomtone::transposedName (la, 2).rfind ("B minor", 0) == 0);
+                // real loops (Roomtone's own, whose tempo and key are known)
+                roomtone::Studio::setLoopsFolder (ROOMTONE_LOOPS);
+                int right = 0, tried = 0, keys = 0;
+                for (auto& l : roomtone::Studio::loops())
+                {
+                    if (tried >= 50) break;
+                    ++tried;
+                    const auto& ra = roomtone::Studio::analysis (l.path);
+                    const bool ok = std::abs (ra.bpm - l.bpm) < 1.0 || std::abs (ra.bpm - l.bpm * 2) < 2 || std::abs (ra.bpm * 2 - l.bpm) < 2;
+                    right += ok;
+                    const bool keyOk = l.root < 0 || (ra.keyRoot == l.root && ra.minor == l.minor)
+                                       || (ra.orRelative && ra.keyRoot == (l.minor ? (l.root + 3) % 12 : (l.root + 9) % 12) && ra.minor != l.minor);
+                    keys += keyOk;
+                    std::printf ("    %-40s %5.1f BPM (is %5.1f) %s  key %-8s (is %s) %s\n", l.name.c_str(), ra.bpm, l.bpm, ok ? "ok" : "--",
+                                 roomtone::transposedName (ra, 0).c_str(), roomtone::keyName (l.root, l.minor).c_str(), keyOk ? "ok" : "--");
+                }
+                std::printf ("  tempo right %d of %d, key right %d of %d\n", right, tried, keys, tried);
+                CHECK (tried > 0 && right >= tried * 3 / 4);
+                auto one = writeSine (dir.getChildFile ("a3.wav"), 220, 1.0);
+                const auto& oa = roomtone::Studio::analysis (one.getFullPathName().toStdString());
+                std::printf ("  one-shot: note %s (%d)\n", roomtone::noteName (oa.note).c_str(), oa.note);
+                CHECK (oa.note == 57 && oa.bpm == 0 && roomtone::transposedName (oa, 3) == "C4");
+                // matched to the song's tempo (120): 8 beats = 4 s; transposed it keeps that length
+                const int wt = od.addAudioTrack ("Warped");
+                CHECK (od.addAudioRegion (wt, lf.getFullPathName().toStdString(), 8.0));
+                const auto wid = od.regions (wt)[0].id;
+                CHECK (od.warpRegion (wid, la.bpm, la.beats));
+                od.setRegionAnalysis (wid, la);
+                auto wr = od.regions (wt)[0];
+                std::printf ("  warped: %.2f s long at %.0f BPM (was %.2f s)\n", wr.length, od.tempo(), la.seconds);
+                CHECK (std::abs (wr.length - 4.0) < 0.02 && wr.keyRoot == 9 && wr.minor && std::abs (wr.bpm - la.bpm) < 0.01);
+                CHECK (od.setRegionTranspose (wid, 2));
+                wr = od.regions (wt)[0];
+                CHECK (std::abs (wr.length - 4.0) < 0.02 && std::abs (wr.transpose - 2) < 0.01);
+                od.deleteTrack (wt);
+            }
+            {
+                // note repeat and chords: one held note becomes a major chord, repeating every 1/8
+                auto one = dir.getChildFile ("a3.wav");
+                roomtone::Studio lp;
+                lp.newProject (dir.getChildFile ("lp.roomtone").getFullPathName().toStdString());
+                lp.setTempo (120);
+                const int s = lp.addSamplerTrack ("S", one.getFullPathName().toStdString(), 0);
+                CHECK (lp.addMidiRegion (s, 0, 4, { { 60, 0, 2, 100 } }));   // C4 held 2 beats (1 s)
+                CHECK (lp.setChordType (s, 1) && lp.chordType (s) == 1 && lp.setNoteRepeat (s, 4) && lp.noteRepeat (s) == 4);   // Major, 1/8
+                CHECK (roomtone::divisions()[3].beats == 0.5 && roomtone::divisions().size() == 15);
+                auto o4 = dir.getChildFile ("lp.wav");
+                CHECK (lp.renderTo (o4.getFullPathName().toStdString()));
+                juce::AudioFormatManager f4; f4.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> r4 (f4.createReaderFor (o4));
+                juce::AudioBuffer<float> b4 (2, (int) r4->lengthInSamples);
+                r4->read (&b4, 0, (int) r4->lengthInSamples, 0, true, true);
+                const double sr4 = r4->sampleRate;
+                auto strength = [&] (double hz, double at) {
+                    const int s0 = (int) (at * sr4), n = 4096; double re = 0, im = 0;
+                    for (int i = 0; i < n; ++i) { const double w = 2 * juce::MathConstants<double>::pi * hz * i / sr4; re += b4.getSample (0, s0 + i) * std::cos (w); im += b4.getSample (0, s0 + i) * std::sin (w); }
+                    return std::sqrt (re * re + im * im) / n; };
+                const double root = strength (220.0, 0.02), third = strength (220.0 * std::pow (2.0, 4 / 12.0), 0.02), fifth = strength (220.0 * std::pow (2.0, 7 / 12.0), 0.02);
+                // the repeats: loud at each 1/8 (0, 0.25, 0.5, 0.75 s), quiet in the gaps (gate: half the step)
+                auto rms = [&] (double a, double l) { return b4.getRMSLevel (0, (int) (a * sr4), (int) (l * sr4)); };
+                const float hit = rms (0.30, 0.05), gap = rms (0.43, 0.04), hit2 = rms (0.80, 0.05), after = rms (1.3, 0.1);
+                std::printf ("  chord + repeat: C %.3f E %.3f G %.3f; hit %.3f gap %.3f hit %.3f after release %.4f\n", root, third, fifth, hit, gap, hit2, after);
+                CHECK (root > 0.01 && third > 0.01 && fifth > 0.01);
+                CHECK (hit > gap * 3 && hit2 > gap * 3 && after < hit * 0.1);
+                // made into notes: 4 repeats x 3 chord notes, and repeat / chords off
+                const auto rid = lp.regions (s)[0].id;
+                CHECK (lp.bakeLivePlay (rid));
+                const auto baked = lp.regionNotes (rid);
+                CHECK (baked.size() == 12 && lp.noteRepeat (s) == 0 && lp.chordType (s) == 0);
+                lp.setChordType (s, (int) roomtone::chordTypes().size() - 1);   // in key (C major): D -> D F A
+                CHECK (lp.addMidiRegion (s, 8, 4, { { 62, 0, 1, 100 } }));
+                // (in-key chords are checked without rendering: the plug-in is what decides)
+            }
+            {
+                // the sampler's tune knob: a 220 Hz one-shot on C4, tuned +2, plays 2 semitones higher (B3: 246.9 Hz)
+                auto one = dir.getChildFile ("a3.wav");
+                for (int tune : { 0, 2, -5 })
+                {
+                    roomtone::Studio sp;
+                    sp.newProject (dir.getChildFile ("sp.roomtone").getFullPathName().toStdString());
+                    const int s = sp.addSamplerTrack ("S", one.getFullPathName().toStdString(), 0);
+                    CHECK (s >= 0 && sp.setSamplerTune (s, tune) && sp.samplerInfo (s).tune == tune && sp.samplerInfo (s).analysis.note == 57);
+                    CHECK (sp.addMidiRegion (s, 0, 2, { { 60, 0, 1.5, 100 } }));
+                    auto o2 = dir.getChildFile ("sp.wav");
+                    CHECK (sp.renderTo (o2.getFullPathName().toStdString()));
+                    juce::AudioFormatManager f3; f3.registerBasicFormats();
+                    std::unique_ptr<juce::AudioFormatReader> r3 (f3.createReaderFor (o2));
+                    juce::AudioBuffer<float> b3 (2, (int) r3->lengthInSamples);
+                    r3->read (&b3, 0, (int) r3->lengthInSamples, 0, true, true);
+                    // count zero crossings over 0.4 s
+                    int zc = 0; const int s0 = (int) (0.2 * r3->sampleRate), len = (int) (0.4 * r3->sampleRate);
+                    for (int i = s0 + 1; i < s0 + len; ++i) if ((b3.getSample (0, i - 1) < 0) != (b3.getSample (0, i) < 0)) ++zc;
+                    const double hz = zc / 2.0 / 0.4, want = 220.0 * std::pow (2.0, tune / 12.0);
+                    std::printf ("  sampler tune %+d: %.1f Hz (want %.1f)\n", tune, hz, want);
+                    CHECK (std::abs (hz - want) < want * 0.02);
+                }
+            }
+            CHECK (od.overdub());   // the default
+            od.setOverdub (false);
+            CHECK (! od.overdub());
+            CHECK (od.save());
+            roomtone::Studio od2;
+            CHECK (od2.openProject (dir.getChildFile ("od.roomtone").getFullPathName().toStdString()) && ! od2.overdub());
+        }
         CHECK (st.save());
         auto out = dir.getChildFile ("mix.wav");
         CHECK (st.renderTo (out.getFullPathName().toStdString()));

@@ -49,11 +49,27 @@ void Ruler::paint (juce::Graphics& g)
     const double bar = beat * perBar * 4.0 / st.timeSigDenominator();
     const float w = (float) getWidth(), h = (float) getHeight();
 
-    if (st.looping() || st.loopEnd() > st.loopStart() + 0.01)
+    if (st.looping() || st.punch() || st.loopEnd() > st.loopStart() + 0.01)
     {
         float a = view.timeToX (st.loopStart()), b = view.timeToX (st.loopEnd());
-        g.setColour ((st.looping() ? col::accent : col::dim).withAlpha (st.looping() ? 0.45f : 0.18f));
-        g.fillRoundedRectangle (a, 2, b - a, h * 0.42f, 3);
+        if (st.punch())
+        {
+            // the punch range, and the pre-roll / post-roll either side of it
+            const double barS = bar;
+            const float pa = view.timeToX (juce::jmax (0.0, st.loopStart() - st.preRoll() * barS)), pb = view.timeToX (st.loopEnd() + st.postRoll() * barS);
+            g.setColour (col::record.withAlpha (0.16f));
+            g.fillRoundedRectangle (pa, 2, pb - pa, h * 0.42f, 3);
+            g.setColour (col::record.withAlpha (0.6f));
+            g.fillRoundedRectangle (a, 2, b - a, h * 0.42f, 3);
+            g.setColour (juce::Colours::white);
+            g.setFont (font (10.5f, true));
+            if (b - a > 40) g.drawText ("PUNCH", (int) a + 4, 2, (int) (b - a) - 8, (int) (h * 0.42f), juce::Justification::centredLeft);
+        }
+        else
+        {
+            g.setColour ((st.looping() ? col::accent : col::dim).withAlpha (st.looping() ? 0.45f : 0.18f));
+            g.fillRoundedRectangle (a, 2, b - a, h * 0.42f, 3);
+        }
     }
     const int barStep = bar * view.pps < 40 ? (bar * view.pps < 12 ? 8 : 4) : 1;
     const int first = (int) std::floor (view.viewStart / bar);
@@ -99,13 +115,13 @@ void Ruler::mouseDrag (const juce::MouseEvent& e)
         return;
     }
     const double t = view.snapTime (view.xToTime ((float) e.x));
-    view.st.setLoop (true, juce::jmin (dragFrom, t), juce::jmax (dragFrom, t));
+    view.st.setLoop (! view.st.punch(), juce::jmin (dragFrom, t), juce::jmax (dragFrom, t));   // punching: the punch range
     repaint();
 }
 
 void Ruler::mouseUp (const juce::MouseEvent& e)
 {
-    if (dragFrom >= 0 && ! e.mouseWasDraggedSinceMouseDown())   // a click in the upper half: loop on/off
+    if (dragFrom >= 0 && ! e.mouseWasDraggedSinceMouseDown() && ! view.st.punch())   // a click in the upper half: loop on/off
         view.st.setLoop (! view.st.looping(), view.st.loopStart(), view.st.loopEnd());
     dragFrom = -1;
     if (view.changed) view.changed();
@@ -327,6 +343,16 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
     {
         juce::PopupMenu m;
         m.addItem (1, "Rename");
+        if (info.instrument)
+        {
+            juce::PopupMenu rp, ch;
+            rp.addItem (300, "Off", true, view.st.noteRepeat (track) == 0);
+            for (size_t i = 0; i < divisions().size(); ++i) rp.addItem (301 + (int) i, divisions()[i].name, true, view.st.noteRepeat (track) == (int) i + 1);
+            for (size_t i = 0; i < chordTypes().size(); ++i) ch.addItem (400 + (int) i, chordTypes()[i].name, true, view.st.chordType (track) == (int) i);
+            m.addSubMenu ("Note repeat", rp);
+            m.addSubMenu ("Chords", ch);
+        }
+        m.addItem (4, "Duplicate track");
         m.addItem (2, "Delete track");
         if (! view.st.trackSound (track).empty() && ! view.st.isFullBlendaTrack (track) && view.st.samplerInfo (track).mode < 0)
             m.addItem (3, "Replace with Blenda (your plugins)...");
@@ -348,6 +374,9 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
             if (r == 1) name.showEditor();
             else if (r == 3) { if (view.st.openInFullBlenda (track) && view.openEdition) view.openEdition (track, -1); }
             else if (r == 2) { view.st.deleteTrack (track); view.selectedTrack = -1; }
+            else if (r == 4) { const int t = view.st.duplicateTrack (track); if (t >= 0) view.selectedTrack = t; }
+            else if (r >= 300 && r < 400) view.st.setNoteRepeat (track, r - 300);
+            else if (r >= 400 && r < 500) view.st.setChordType (track, r - 400);
             else if (r >= 100) view.st.setTrackInput (track, r - 100);
             else if (r >= 10) view.st.setTrackColour (track, pal[(size_t) (r - 10)]);
             if (r && view.changed) view.changed();
@@ -505,13 +534,21 @@ void Lane::paint (juce::Graphics& g)
 
     for (auto& r : regions)
     {
-        if (drag != Drag::none && r.id == dragged.id)
+        if (drag != Drag::none && r.id == dragged.id && ! copying)
             continue;
-        drawRegion (r, r.start, r.length, 1.0f);
+        drawRegion (r, r.start, r.length, 1.0f);   // Alt+drag: the original stays where it is
     }
     if (drag != Drag::none && previewTrack == track)
+    {
         drawRegion (dragged, previewStart, previewLen, 0.85f);
-    else if (drag != Drag::none)
+        if (copying)
+        {
+            g.setColour (juce::Colours::white);
+            g.setFont (font (16, true));
+            g.drawText ("+", (int) view.timeToX (previewStart) + 4, getHeight() - 22, 18, 18, juce::Justification::centred);
+        }
+    }
+    else if (drag != Drag::none && ! copying)
         drawRegion (dragged, dragged.start, dragged.length, 0.3f);
     if (ghostOn)
     {
@@ -567,6 +604,8 @@ void Lane::mouseDown (const juce::MouseEvent& e)
     }
     dragged = *r;
     drag = zoneOf (*r, (float) e.x);
+    copying = e.mods.isAltDown() && drag != Drag::none;
+    if (copying) drag = Drag::move;   // Alt+drag anywhere on it: a copy
     grabOffset = view.xToTime ((float) e.x) - r->start;
     previewStart = r->start;
     previewLen = r->length;
@@ -623,7 +662,11 @@ void Lane::mouseUp (const juce::MouseEvent& e)
     drag = Drag::none;
     if (ghost && previewTrack != track) ghost (previewTrack, 0, 0, false);
     bool changed = false;
-    if (d == Drag::move && (std::abs (previewStart - dragged.start) > 1e-6 || previewTrack != track))
+    if (d == Drag::move && copying && (std::abs (previewStart - dragged.start) > 1e-6 || previewTrack != track))
+    {
+        if (const auto id = view.st.copyRegion (dragged.id, previewStart, previewTrack)) { view.selected = id; changed = true; }
+    }
+    else if (d == Drag::move && (std::abs (previewStart - dragged.start) > 1e-6 || previewTrack != track))
         changed = view.st.moveRegion (dragged.id, previewStart, previewTrack);
     else if (d != Drag::move && (std::abs (previewStart - dragged.start) > 1e-6 || std::abs (previewLen - dragged.length) > 1e-6))
         changed = view.st.trimRegion (dragged.id, previewStart, previewLen);
@@ -673,7 +716,15 @@ namespace {
             setup (gain, gainL, "Gain", -30, 12, r.gainDb, " dB", 0.1);
             gain.onValueChange = [this] { view.st.setRegionGain (r.id, (float) gain.getValue()); changed(); };
             setup (transpose, transL, r.midi ? "Transpose (notes)" : "Transpose", -24, 24, r.transpose, " st", r.midi ? 1.0 : 0.01);
+            if (! r.midi && (r.keyRoot >= 0 || r.note >= 0))
+            {
+                key.setFont (font (12, true));
+                key.setColour (juce::Label::textColourId, col::accent.brighter (0.3f));
+                addAndMakeVisible (key);
+            }
+            showKey();
             transpose.onValueChange = [this] {
+                showKey();
                 if (r.midi) { const float by = (float) transpose.getValue() - lastMidi; lastMidi = (float) transpose.getValue(); view.st.setRegionTranspose (r.id, by); }
                 else view.st.setRegionTranspose (r.id, (float) transpose.getValue());
                 changed();
@@ -688,9 +739,17 @@ namespace {
                 reverse.onClick = [this] { view.st.setRegionReversed (r.id, reverse.getToggleState()); changed(); };
                 addAndMakeVisible (reverse);
             }
-            setSize (360, r.midi ? 80 : 190);
+            setSize (380, r.midi ? 80 : 210);
         }
         void changed() { if (view.changed) view.changed(); }
+        void showKey()
+        {
+            if (! key.isVisible()) return;
+            SampleAnalysis a; a.keyRoot = r.keyRoot; a.minor = r.minor; a.note = r.note;
+            const int semis = (int) std::round (transpose.getValue());
+            key.setText ("Key: " + juce::String (transposedName (a, 0)) + (semis ? "  ->  " + juce::String (transposedName (a, semis)) : juce::String())
+                         + (r.bpm > 0 ? "   (stays on tempo)" : ""), juce::dontSendNotification);
+        }
         void resized() override
         {
             auto b = getLocalBounds().reduced (10);
@@ -700,6 +759,7 @@ namespace {
                 auto row = b.removeFromTop (30);
                 l->setBounds (row.removeFromLeft (120));
                 s->setBounds (row);
+                if (s == &transpose && key.isVisible()) key.setBounds (b.removeFromTop (20).withTrimmedLeft (120));
             }
             if (reverse.isVisible()) reverse.setBounds (b.removeFromTop (28).withWidth (100));
         }
@@ -707,7 +767,7 @@ namespace {
         Region r;
         float lastMidi = 0;
         juce::Slider gain, transpose, fadeIn, fadeOut;
-        juce::Label gainL, transL, inL, outL;
+        juce::Label gainL, transL, inL, outL, key;
         juce::TextButton reverse { "Reverse" };
     };
 }
@@ -722,6 +782,13 @@ void Lane::showRegionMenu (const Region& r)
     m.addSeparator();
     m.addItem (4, "Play from here");
     if (r.midi) m.addItem (5, "Edit notes (piano roll)");
+    if (r.midi && (view.st.noteRepeat (track) > 0 || view.st.chordType (track) > 0))
+        m.addItem (9, "Make the repeats / chords into notes");
+    if (! r.midi && ! r.file.empty())
+    {
+        if (r.bpm > 0) m.addItem (11, "Play at its own speed (stop following the song's tempo)");
+        else m.addItem (10, "Match to the song's tempo (stretch)");
+    }
     if (! r.midi && ! r.file.empty()) m.addItem (7, "Make a sampler from this audio");
     if (! r.midi && ! r.file.empty()) m.addItem (8, "Turn the melody into MIDI notes");
     m.addItem (6, "Region settings (gain, transpose" + juce::String (r.midi ? ")..." : ", fades, reverse)..."));
@@ -733,6 +800,18 @@ void Lane::showRegionMenu (const Region& r)
         if (res == 3) { ch = view.st.deleteRegion (id); view.selected = 0; }
         if (res == 4) view.st.setPosition (start);
         if (res == 5 && view.openPianoRoll) view.openPianoRoll (id);
+        if (res == 9) ch = view.st.bakeLivePlay (id);
+        if (res == 11) ch = view.st.warpRegion (id, 0, 0);
+        if (res == 10)
+            for (auto& rg : view.st.regions (track))
+                if (rg.id == id)
+                {
+                    const auto& a = Studio::analysis (rg.file);
+                    if (a.bpm <= 0)
+                        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No steady beat",
+                            "Roomtone couldn't find a steady tempo in this audio, so it plays at its own speed.");
+                    else { view.st.setRegionAnalysis (id, a); ch = view.st.warpRegion (id, a.bpm, a.beats); }
+                }
         if (res == 8)
         {
             juce::MouseCursor::showWaitCursor();
@@ -804,6 +883,47 @@ void Lane::fileDragMove (const juce::StringArray&, int x, int)
 
 void Lane::fileDragExit (const juce::StringArray&) { dropHover = false; repaint(); }
 
+namespace {
+juce::PropertiesFile& appSettings()
+{
+    static juce::PropertiesFile p ([] {
+        juce::PropertiesFile::Options o;
+        o.applicationName = "Roomtone"; o.filenameSuffix = ".settings"; o.folderName = "Roomtone"; o.osxLibrarySubFolder = "Application Support";
+        return o; }());
+    return p;
+}
+
+// a sample just dragged in: what it is, and (if it has a beat) whether it should follow the song's tempo
+void afterDrop (View& view, uint64_t id, const std::string& file)
+{
+    juce::MouseCursor::showWaitCursor();
+    const auto a = Studio::analysis (file);
+    juce::MouseCursor::hideWaitCursor();
+    view.st.setRegionAnalysis (id, a);
+    if (a.bpm <= 0 || a.beats < 2) { if (view.changed) view.changed(); return; }   // a one-shot, or no steady beat
+    const auto choice = appSettings().getValue ("stretchDropped", "ask");
+    auto match = [&view, id, a] { view.st.warpRegion (id, a.bpm, a.beats); if (view.changed) view.changed(); };
+    if (choice == "always") { match(); return; }
+    if (choice == "never") { if (view.changed) view.changed(); return; }
+    const auto key = transposedName (a, 0);
+    auto opts = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
+        .withTitle ("Match it to the song?")
+        .withMessage ("This sample is about " + juce::String (a.bpm, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " BPM ("
+                      + juce::String (a.beats, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " beats"
+                      + (key.empty() ? juce::String() : ", " + juce::String (key)) + "). The song is at "
+                      + juce::String (view.st.tempo(), 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " BPM.\n\n"
+                      "Stretch it to the song's tempo? It keeps its pitch, follows tempo changes, and stays on tempo when you change its key "
+                      "(Region settings > Transpose).")
+        .withButton ("Stretch to the song", 1).withButton ("Always stretch", 2).withButton ("Keep its speed", 3).withButton ("Never ask", 4);
+    juce::AlertWindow::showAsync (opts, [&view, id, a] (int r) {
+        if (r == 2) { appSettings().setValue ("stretchDropped", "always"); appSettings().saveIfNeeded(); }
+        if (r == 4) { appSettings().setValue ("stretchDropped", "never"); appSettings().saveIfNeeded(); }
+        if (r == 1 || r == 2) view.st.warpRegion (id, a.bpm, a.beats);
+        if (view.changed) view.changed();
+    });
+}
+} // namespace
+
 void Lane::filesDropped (const juce::StringArray& files, int x, int)
 {
     dropHover = false;
@@ -817,8 +937,14 @@ void Lane::filesDropped (const juce::StringArray& files, int x, int)
             continue;
         if (view.st.trackInfo (t).instrument)   // audio goes on an audio track
             t = view.st.addAudioTrack (file.getFileNameWithoutExtension().toStdString());
+        const auto before = view.st.regions (t);
         if (view.st.addAudioRegion (t, f.toStdString(), at))
+        {
             any = true;
+            for (auto& rg : view.st.regions (t))   // the new one
+                if (std::none_of (before.begin(), before.end(), [&rg] (const Region& o) { return o.id == rg.id; }))
+                    afterDrop (view, rg.id, f.toStdString());
+        }
         t = view.st.addAudioTrack (file.getFileNameWithoutExtension().toStdString());   // next file: its own track
     }
     if (any && view.st.regions (t).empty()) view.st.deleteTrack (t);   // the spare track made for a next file
@@ -1081,6 +1207,43 @@ TopBar::TopBar (View& v) : view (v)
         if (view.changed) view.changed();
     };
     click.onClick = [this] { view.st.setMetronome (click.getToggleState()); };
+    addAndMakeVisible (recMode);
+    recMode.setColour (juce::TextButton::buttonColourId, col::line);
+    recMode.setTooltip ("Recording options: overdub or replace, punch in/out with pre-roll and post-roll, auto crossfades, "
+                        "low-latency monitoring");
+    recMode.onClick = [this] {
+        auto& st = view.st;
+        juce::PopupMenu m;
+        m.addSectionHeader ("Recording");
+        m.addItem (1, "Overdub  (record on top: both play)", true, st.overdub());
+        m.addItem (2, "Replace  (record over what's there)", true, ! st.overdub());
+        m.addSeparator();
+        m.addItem (3, "Punch in / out  (record only inside the range on the ruler)", true, st.punch());
+        juce::PopupMenu pre, post;
+        const std::pair<double, const char*> rolls[] { { 0.0, "Off" }, { 0.25, "1 beat" }, { 0.5, "2 beats" }, { 1.0, "1 bar" }, { 2.0, "2 bars" }, { 4.0, "4 bars" } };
+        for (int i = 0; i < 6; ++i)
+        {
+            pre.addItem (10 + i, rolls[i].second, true, std::abs (st.preRoll() - rolls[i].first) < 1e-6);
+            post.addItem (20 + i, rolls[i].second, true, std::abs (st.postRoll() - rolls[i].first) < 1e-6);
+        }
+        m.addSubMenu ("Pre-roll  (play before the punch)", pre);
+        m.addSubMenu ("Post-roll  (keep playing after it)", post);
+        m.addSeparator();
+        m.addItem (4, "Auto crossfades  (no clicks where takes meet)", true, st.autoCrossfade());
+        m.addItem (5, "Low-latency monitoring  (bypass delaying plug-ins while recording)", true, st.lowLatencyMonitoring());
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&recMode), [this, rolls] (int r) {
+            auto& st = view.st;
+            if (r == 1) st.setOverdub (true);
+            if (r == 2) st.setOverdub (false);
+            if (r == 3) st.setPunch (! st.punch());
+            if (r >= 10 && r < 16) st.setPreRoll (rolls[r - 10].first);
+            if (r >= 20 && r < 26) st.setPostRoll (rolls[r - 20].first);
+            if (r == 4) st.setAutoCrossfade (! st.autoCrossfade());
+            if (r == 5) st.setLowLatencyMonitoring (! st.lowLatencyMonitoring());
+            update();
+            if (view.changed) view.changed();
+        });
+    };
     snap.onClick = [this] { view.snap = snap.getToggleState(); };
     add.onClick = [this] { if (onAddTrack) onAddTrack(); };
     mixerButton.onClick = [this] { if (onToggleMixer) onToggleMixer(); };
@@ -1107,6 +1270,10 @@ TopBar::TopBar (View& v) : view (v)
     tempo.setJustificationType (juce::Justification::centred);
     tempo.setColour (juce::Label::backgroundColourId, col::panel2);
     tempo.setTooltip ("Tempo: double-click to type");
+    addAndMakeVisible (tap);
+    tap.setColour (juce::TextButton::buttonColourId, col::line);
+    tap.setTooltip ("Tap tempo: tap in time (4 or more taps) and the song's tempo follows. Or press T.");
+    tap.onClick = [this] { tapTempo(); };
     tempo.onTextChange = [this] {
         auto v = tempo.getText().retainCharacters ("0123456789.").getDoubleValue();
         if (v >= 20 && v <= 400) view.st.setTempo (v);
@@ -1136,6 +1303,29 @@ TopBar::TopBar (View& v) : view (v)
     update();
 }
 
+void TopBar::tapTempo()
+{
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (! taps.empty() && now - taps.back() > 2000) taps.clear();   // a pause: start again
+    taps.push_back (now);
+    if (taps.size() > 8) taps.erase (taps.begin());
+    if (taps.size() >= 3)
+    {
+        // the median gap between taps (one late or early tap doesn't throw it)
+        std::vector<double> gaps;
+        for (size_t i = 1; i < taps.size(); ++i) gaps.push_back (taps[i] - taps[i - 1]);
+        std::sort (gaps.begin(), gaps.end());
+        const double gap = gaps[gaps.size() / 2];
+        const double bpm = juce::jlimit (30.0, 300.0, std::round (60000.0 / gap * 10) / 10);
+        view.st.setTempo (bpm);
+        update();
+        if (view.changed) view.changed();
+    }
+    tap.setButtonText (juce::String ((int) taps.size()));
+    juce::Timer::callAfterDelay (2100, [sp = juce::Component::SafePointer<TopBar> (this)] {
+        if (sp && (sp->taps.empty() || juce::Time::getMillisecondCounterHiRes() - sp->taps.back() > 2000)) sp->tap.setButtonText ("Tap"); });
+}
+
 void TopBar::update()
 {
     if (! tempo.isBeingEdited())
@@ -1146,6 +1336,12 @@ void TopBar::update()
                  juce::dontSendNotification);
     loop.setToggleState (view.st.looping(), juce::dontSendNotification);
     click.setToggleState (view.st.metronome(), juce::dontSendNotification);
+    {
+        const bool od = view.st.overdub(), pu = view.st.punch();
+        const bool small = recMode.getWidth() < 60;
+        recMode.setButtonText (pu ? (small ? "PUN" : "Punch") : od ? (small ? "OVR" : "Overdub") : (small ? "REPL" : "Replace"));
+        recMode.setColour (juce::TextButton::buttonColourId, pu || ! od ? col::record.darker (0.4f) : col::line);
+    }
     undo.setEnabled (view.st.canUndo());
     redo.setEnabled (view.st.canRedo());
 }
@@ -1282,9 +1478,12 @@ void TopBar::resized()
     play.setBounds (r.removeFromLeft (46)); r.removeFromLeft (4);
     rec.setBounds (r.removeFromLeft (46)); r.removeFromLeft (4);
     loop.setBounds (r.removeFromLeft (38)); r.removeFromLeft (4);
-    click.setBounds (r.removeFromLeft (38)); r.removeFromLeft (compact ? 8 : 12);
+    click.setBounds (r.removeFromLeft (38)); r.removeFromLeft (4);
+    recMode.setBounds (r.removeFromLeft (compact ? 40 : 70).withSizeKeepingCentre (compact ? 40 : 70, 30)); r.removeFromLeft (compact ? 8 : 12);
+    juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<TopBar> (this)] { if (sp) sp->update(); });   // its label fits its width
     time.setBounds (r.removeFromLeft (compact ? 136 : 176)); r.removeFromLeft (compact ? 6 : 12);
-    tempo.setBounds (r.removeFromLeft (compact ? 80 : 86)); r.removeFromLeft (6);
+    tempo.setBounds (r.removeFromLeft (compact ? 80 : 86)); r.removeFromLeft (2);
+    tap.setBounds (r.removeFromLeft (compact ? 34 : 40).withSizeKeepingCentre (compact ? 34 : 40, 30)); r.removeFromLeft (6);
     key.setBounds (r.removeFromLeft (compact ? 98 : 104)); r.removeFromLeft (6);
     sig.setBounds (r.removeFromLeft (compact ? 62 : 68));
     const int gap = compact ? 4 : 6;
@@ -1553,7 +1752,7 @@ void StudioView::refresh()
     updateScroll();
     auto name = juce::File (st.projectPath()).getFileNameWithoutExtension();
     status.setText (name + (st.hasChanges() ? "  (not saved)" : "") + "     " + juce::String (st.numTracks()) + " tracks"
-                    + "     Space play/stop  ·  Ctrl+wheel zoom  ·  Shift+wheel scroll  ·  S split  ·  Del delete  ·  Ctrl+D duplicate",
+                    + "     Space play/stop  ·  Ctrl+wheel zoom  ·  Shift+wheel scroll  ·  S split  ·  Del delete  ·  Ctrl+D duplicate  ·  Alt+drag copy  ·  T tap tempo",
                     juce::dontSendNotification);
     if (auto* w = findParentComponentOfClass<juce::DocumentWindow>())
         w->setName (name + (st.hasChanges() ? " *" : "") + " - Roomtone");
@@ -1902,6 +2101,7 @@ void StudioView::timerCallback()
     }
     if (showMixer) mixer.meters();
     tracks.meters();
+    st.tick();
     if (roll && st.isPlaying()) roll->tick();
     if (drumPanel && st.isPlaying()) drumPanel->tick();
     static int n = 0;
@@ -1919,6 +2119,14 @@ bool StudioView::keyPressed (const juce::KeyPress& k, juce::Component*)
     if (cmd && (c == 'S' || c == 's')) { saveSong (k.getModifiers().isShiftDown()); return true; }
     if (cmd && (c == 'O' || c == 'o')) { openSong(); return true; }
     if (cmd && (c == 'N' || c == 'n')) { newSong(); return true; }
+    if (cmd && k.getModifiers().isShiftDown() && (c == 'D' || c == 'd') && view.selectedTrack >= 0)
+    {
+        const int t = st.duplicateTrack (view.selectedTrack);
+        if (t >= 0) view.selectedTrack = t;
+        lastTrackCount = -1;
+        refresh();
+        return true;
+    }
     if (cmd && (c == 'D' || c == 'd') && view.selected) { st.duplicateRegion (view.selected); refresh(); return true; }
     if ((c == juce::KeyPress::deleteKey || c == juce::KeyPress::backspaceKey) && view.selected)
     {
@@ -1928,6 +2136,7 @@ bool StudioView::keyPressed (const juce::KeyPress& k, juce::Component*)
         return true;
     }
     if (! cmd && (c == 'S' || c == 's') && view.selected) { st.splitRegion (view.selected, st.position()); refresh(); return true; }
+    if (! cmd && (c == 'T' || c == 't')) { top.tapTempo(); return true; }   // tap tempo
     if (! cmd && (c == 'L' || c == 'l'))
     {
         st.setLoop (! st.looping(), st.loopStart(), st.loopEnd() > st.loopStart() + 0.01 ? st.loopEnd() : st.beatsToSeconds (16));
@@ -2327,6 +2536,14 @@ void StudioView::showMenu()
     m.addItem (10, "Master the song (mastering on the master)...");
     m.addItem (5, "Export mix (WAV)...");
     m.addItem (6, "Audio settings...");
+    {
+        juce::PopupMenu sm;
+        const auto v = appSettings().getValue ("stretchDropped", "ask");
+        sm.addItem (30, "Ask each time", true, v == "ask");
+        sm.addItem (31, "Always stretch to the song's tempo", true, v == "always");
+        sm.addItem (32, "Never (keep their own speed)", true, v == "never");
+        m.addSubMenu ("Samples dragged in", sm);
+    }
     m.addSeparator();
     m.addItem (7, juce::String::fromUTF8 ("\xe2\x98\x95  Support Roomtone"));
     m.addItem (8, "About Roomtone");
@@ -2343,6 +2560,10 @@ void StudioView::showMenu()
             case 10: openMastering(); break;
             case 12: sharePack(); break;
             case 13: showCommunity(); break;
+            case 30: case 31: case 32:
+                appSettings().setValue ("stretchDropped", r == 30 ? "ask" : r == 31 ? "always" : "never");
+                appSettings().saveIfNeeded();
+                break;
             case 11:
             {
                 juce::MouseCursor::showWaitCursor();

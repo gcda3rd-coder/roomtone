@@ -113,6 +113,7 @@ private:
     View& view;
     std::vector<Region> regions;
     Drag drag = Drag::none;
+    bool copying = false;   // Alt+drag: copy instead of move
     Region dragged;
     double grabOffset = 0, previewStart = 0, previewLen = 0;
     int previewTrack = -1;
@@ -211,6 +212,7 @@ class TopBar : public juce::Component
 {
 public:
     explicit TopBar (View& v);
+    void tapTempo();
     void update();
     void tick();   // transport display
     void paint (juce::Graphics&) override;
@@ -223,6 +225,9 @@ private:
     View& view;
     IconButton menu { Icon::menu }, undo { Icon::undo }, redo { Icon::redo }, toStart { Icon::toStart }, play { Icon::play },
                rec { Icon::record }, loop { Icon::loop }, click { Icon::metronome }, snap { Icon::snap, "Snap" }, add { Icon::plus, "Add track" };
+    juce::TextButton recMode;   // overdub / replace
+    juce::TextButton tap { "Tap" };   // tap tempo
+    std::vector<double> taps;   // ms
     TimeDisplay time;
     SupportButton support;
     juce::Label tempo;

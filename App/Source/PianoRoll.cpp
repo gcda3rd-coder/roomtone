@@ -239,15 +239,11 @@ PianoRoll::PianoRoll (View& v, uint64_t r) : region (r), view (v), grid (v, r), 
     zoomIn.onClick = [this] { grid.pxPerBeat = juce::jmin (400.0, grid.pxPerBeat * 1.3); resized(); };
     zoomOut.onClick = [this] { grid.pxPerBeat = juce::jmax (12.0, grid.pxPerBeat / 1.3); resized(); };
     for (auto* b : { &close, &quantize, &zoomIn, &zoomOut }) addAndMakeVisible (*b);
-    gridBox.addItem ("Grid 1/4 (beat)", 1);
-    gridBox.addItem ("Grid 1/8", 2);
-    gridBox.addItem ("Grid 1/16", 3);
-    gridBox.addItem ("Grid 1/32", 4);
-    gridBox.addItem ("Grid 1/8 triplet", 5);
-    gridBox.setSelectedId (3, juce::dontSendNotification);
+    // every division: 1/4 .. 1/64, straight, dotted and triplet
+    for (size_t i = 0; i < divisions().size(); ++i) gridBox.addItem (juce::String ("Grid ") + divisions()[i].name, (int) i + 1);
+    gridBox.setSelectedId (7, juce::dontSendNotification);   // 1/16
     gridBox.onChange = [this] {
-        const double g[] = { 1.0, 0.5, 0.25, 0.125, 1.0 / 3.0 };
-        grid.grid = g[gridBox.getSelectedId() - 1];
+        grid.grid = divisions()[(size_t) gridBox.getSelectedId() - 1].beats;
         grid.repaint();
     };
     addAndMakeVisible (gridBox);

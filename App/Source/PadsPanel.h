@@ -63,7 +63,8 @@ private:
     juce::ComboBox input, mode, choke;
     juce::Label title, padName, hint;
     juce::Slider pitch, volume, pan, fadeIn, fadeOut;
-    juce::Label pitchL, volumeL, panL, fadeInL, fadeOutL;
+    juce::Label pitchL, volumeL, panL, fadeInL, fadeOutL, keyLabel;
+    void showKey();
     Wave wave { *this };
     juce::Rectangle<int> meter;
     std::unique_ptr<juce::FileChooser> chooser;

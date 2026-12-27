@@ -267,7 +267,19 @@ std::vector<int> findAudioHits (const std::vector<float>& m, double sr)
 void BlendaPlugin::applySampler()
 {
     const juce::String key = state[fileId].toString() + "|" + state[modeId].toString();
-    if (! isSampler() || key == appliedSampler) return;
+    const int tune = juce::jlimit (-24, 24, (int) state[tuneId]);
+    if (isSampler() && key == appliedSampler && tune != appliedTune && prepared)   // only the tune changed: no reload
+    {
+        if ((int) state[modeId] == chromatic)
+        {
+            const int ti = blenda::params::indexOfId ("l1.transpose");
+            if (ti >= 0) synth.params().set (ti, (float) tune);
+            appliedTune = tune;
+            return;
+        }
+        appliedSampler = {};   // slices: rebuilt, each slice tuned
+    }
+    if (! isSampler() || (key == appliedSampler && tune == appliedTune)) return;
     juce::AudioFormatManager fm;
     fm.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (state[fileId].toString())));
@@ -317,6 +329,7 @@ void BlendaPlugin::applySampler()
             }
             SampleZone z;
             z.root = z.loKey = z.hiKey = kFirstSliceNote + (int) starts.size();
+            z.tuneCents = 100.0f * (float) tune;
             z.sampleRate = (float) r->sampleRate;
             bank->addZone (inst, z, sl, sr2);
             starts.push_back (a / r->sampleRate);
@@ -331,7 +344,8 @@ void BlendaPlugin::applySampler()
                  { "l1.e6", 100 }, { "l1.e7", 0 }, { "l1.e8", 0 }, { "l1.f.cutoff", 20000 }, { "l1.f.env", 0 }, { "l1.f.key", 0 },
                  { "l1.a.att", 0.001f }, { "l1.a.dec", 1 }, { "l1.a.sus", 100 }, { "l1.a.rel", mode == chromatic ? 0.25f : 0.03f },
                  { "l1.velAmp", 40 }, { "l1.send1", 0 }, { "l1.send2", 0 }, { "l1.voices", 32 }, { "l1.volume", 0 },
-                 { "l1.drift", 0 }, { "l2.on", 0 }, { "l3.on", 0 }, { "l4.on", 0 } };   // (layers are on unless switched off)
+                 { "l1.drift", 0 }, { "l1.transpose", mode == chromatic ? (float) tune : 0.0f },
+                 { "l2.on", 0 }, { "l3.on", 0 }, { "l4.on", 0 } };   // (layers are on unless switched off)
     p.sources[0] = "Sampler";
     swapping = true;
     if (prepared) std::this_thread::sleep_for (std::chrono::milliseconds (25));
@@ -341,6 +355,7 @@ void BlendaPlugin::applySampler()
     ownBank = std::move (bank);   // the old one goes only after the synth has let go of it
     slices = starts;
     appliedSampler = key;
+    appliedTune = tune;
     swapping = false;
 }
 

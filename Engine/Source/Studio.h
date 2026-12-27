@@ -1,6 +1,8 @@
 // Roomtone Studio engine: a thin, testable layer over Tracktion Engine. The app, the iPad build and tests use it.
 // Tracks are addressed by index (top to bottom); regions by a stable id within the song.
 #pragma once
+#include "AudioAnalysis.h"
+#include "LivePlayPlugin.h"
 #include <juce_data_structures/juce_data_structures.h>
 #include <utility>
 #include "roomtone/fx/Eq6.h"
@@ -31,6 +33,7 @@ struct TrackInfo
 
 struct Region
 {
+    // what the audio is, when Roomtone has looked (dragged in, or asked): keyRoot -1 / note -1 = not known
     uint64_t id = 0;
     int track = 0;
     std::string name;
@@ -44,6 +47,8 @@ struct Region
     bool reversed = false;             // audio
     double rate = 1;                   // seconds of the source per second of the timeline (loops follow the tempo)
     double loopLength = 0;             // a loop: its length in the source (seconds); it repeats; 0 = plays once
+    int keyRoot = -1; bool minor = false; int note = -1;   // audio: its key (or a one-shot's note), as recorded
+    double bpm = 0;                    // audio matched to the song's tempo: its own tempo (0 = plays at its own speed)
 };
 
 struct Level { float leftDb = -100, rightDb = -100; };
@@ -176,9 +181,13 @@ public:
     std::string resampleSong (int track, int pad);
     bool setSamplerMode (int track, int mode);
     bool setSamplerFile (int track, const std::string& audioPath);
-    struct SamplerInfo { std::string file; int mode = -1; double length = 0; std::vector<double> slices; };
+    struct SamplerInfo { std::string file; int mode = -1; double length = 0; std::vector<double> slices;
+                         int tune = 0;                  // semitones
+                         SampleAnalysis analysis; };    // its key or note (and tempo), worked out once per file
+    bool setSamplerTune (int track, int semitones);     // -24..24
     SamplerInfo samplerInfo (int track) const;        // mode -1: not a sampler
     void deleteTrack (int track);
+    int duplicateTrack (int track);   // a copy right below it: its regions, sound, effects and settings ("Vocal copy"). -1 = couldn't
     int numTracks() const;
     TrackInfo trackInfo (int track) const;
     void setTrackName (int track, const std::string&);
@@ -203,6 +212,14 @@ public:
     bool setLiveTrack (int track);             // -1 = none
     int liveTrack() const;
     void playNote (int pitch, int velocity);   // velocity 0 = note off
+    // note repeat and chords on an instrument track (see LivePlayPlugin): repeat = index into divisions() + 1, 0 = off;
+    // chord = index into chordTypes(), 0 = off. They play what you play (keys, MIDI keyboard) and the track's notes.
+    bool setNoteRepeat (int track, int repeat);
+    bool setChordType (int track, int chord);
+    int noteRepeat (int track) const;
+    int chordType (int track) const;
+    // writes what repeat / chords play into the region's notes, and turns them off on its track (so nothing doubles)
+    bool bakeLivePlay (uint64_t region);
     std::vector<std::string> midiInputs() const;
     Level trackLevel (int track);              // peak since the last call (meters)
     Level masterLevel();
@@ -243,6 +260,12 @@ public:
     bool trimRegion (uint64_t region, double newStartSeconds, double newLengthSeconds);   // changes its edges
     bool splitRegion (uint64_t region, double atSeconds);
     bool duplicateRegion (uint64_t region);   // puts a copy right after it
+    uint64_t copyRegion (uint64_t region, double startSeconds, int track);   // a copy anywhere (Alt+drag). 0 = couldn't
+    // match audio to the song's tempo: it's `bpm` and `beats` long, and from now on follows the song's tempo (it
+    // stretches, keeping its pitch; transposing it keeps its timing). bpm 0 = back to its own speed
+    bool warpRegion (uint64_t region, double bpm, double beats);
+    void setRegionAnalysis (uint64_t region, const SampleAnalysis&);   // remembers its key / note (shown when tuning)
+    static const SampleAnalysis& analysis (const std::string& audioFile);   // worked out once per file (cached)
     bool deleteRegion (uint64_t region);
     bool setRegionGain (uint64_t region, float db);
     bool setRegionFades (uint64_t region, double fadeInSeconds, double fadeOutSeconds);   // audio
@@ -259,6 +282,32 @@ public:
     void play();
     void stop();
     void record();
+    // overdub (the default): a new recording goes on top of what's on the track and both play; on an instrument track
+    // the new notes join the clip they're played over (and each loop pass adds more). Off: a new recording replaces
+    // what was there. Saved with the song.
+    void setOverdub (bool);
+    bool overdub() const;
+    // punch in/out: recording happens only inside the range marked on the ruler (the loop range, which stops looping).
+    // Record starts playing preRoll bars before it, so you hear the song and get into it, and stops postRoll bars
+    // after it. The song keeps these.
+    void setPunch (bool);
+    bool punch() const;
+    void setPreRoll (double bars);    // 0..4 (0.25 = a beat in 4/4)
+    double preRoll() const;           // default 1
+    void setPostRoll (double bars);
+    double postRoll() const;          // default 1
+    // auto crossfades (default on): each new recording fades in and out over a few milliseconds, and where it replaces
+    // part of an older one (Replace, punch) the two crossfade over 10 ms instead of cutting, so there's no click
+    void setAutoCrossfade (bool);
+    bool autoCrossfade() const;
+    // low-latency monitoring (default on): while you record or monitor, plug-ins that delay the sound (pitch
+    // correction's look-ahead, linear-phase EQ...) are bypassed on the armed tracks, so you hear yourself with only the
+    // audio device's own delay. They're back on for playback. (For zero delay, turn the track's MON off and use your
+    // interface's direct monitoring.)
+    void setLowLatencyMonitoring (bool);
+    bool lowLatencyMonitoring() const;
+    void tidyNewRecordings (const std::vector<uint64_t>& regionsThatWereThere);   // what tick() does after a recording (for tests)
+    void tick();   // call often (the UI's timer): stops at the end of the post-roll and tidies up new recordings
     bool isPlaying() const;
     bool isRecording() const;
     double position() const;

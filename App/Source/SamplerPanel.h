@@ -32,6 +32,9 @@ private:
     Studio::SamplerInfo info;
     juce::Label title;
     juce::ComboBox mode;
+    juce::Slider tune { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };   // semitones
+    juce::Label tuneLabel, keyLabel;   // "+2 st", "A3 -> B3"
+    void showKey();
     juce::TextButton close { "Close" }, load { "Load sample..." };
     juce::OwnedArray<Pad> pads;
     juce::Rectangle<int> waveArea;

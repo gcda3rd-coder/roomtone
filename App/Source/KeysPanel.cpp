@@ -8,7 +8,7 @@ KeysPanel::KeysPanel (View& v) : view (v)
 {
     state.addListener (this);
     keyboard.setAvailableRange (24, 108);
-    keyboard.setLowestVisibleKey (36);
+    keyboard.setLowestVisibleKey (24);
     keyboard.setKeyWidth (26);
     keyboard.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, col::accent);
     keyboard.setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, col::accent.withAlpha (0.3f));
@@ -28,6 +28,15 @@ KeysPanel::KeysPanel (View& v) : view (v)
     velocity.onValueChange = [this] { keyboard.setVelocity ((float) velocity.getValue() / 127.0f, false); };
     keyboard.setVelocity (100 / 127.0f, false);
     addAndMakeVisible (velocity);
+    repeat.addItem ("Repeat: off", 1);
+    for (size_t i = 0; i < divisions().size(); ++i) repeat.addItem (juce::String ("Repeat ") + divisions()[i].name, (int) i + 2);
+    repeat.setTooltip ("Note repeat: a held key repeats in time with the song (velocity as you hit it)");
+    repeat.onChange = [this] { if (view.st.liveTrack() >= 0) view.st.setNoteRepeat (view.st.liveTrack(), repeat.getSelectedId() - 1); };
+    for (size_t i = 0; i < chordTypes().size(); ++i) chord.addItem (i == 0 ? juce::String ("Chord: off") : juce::String ("Chord: ") + chordTypes()[i].name, (int) i + 1);
+    chord.setTooltip ("Chords: one key plays a whole chord. \"In key\" plays the chord that fits the song's key on each note.");
+    chord.onChange = [this] { if (view.st.liveTrack() >= 0) view.st.setChordType (view.st.liveTrack(), chord.getSelectedId() - 1); };
+    addAndMakeVisible (repeat);
+    addAndMakeVisible (chord);
     refresh();
 }
 
@@ -42,6 +51,10 @@ void KeysPanel::refresh()
     const int t = view.st.liveTrack();
     title.setText (t >= 0 ? "Keyboard  -  playing " + juce::String (view.st.trackInfo (t).name)
                           : "Keyboard  -  select an instrument track to play it", juce::dontSendNotification);
+    repeat.setSelectedId (t >= 0 ? view.st.noteRepeat (t) + 1 : 1, juce::dontSendNotification);
+    chord.setSelectedId (t >= 0 ? view.st.chordType (t) + 1 : 1, juce::dontSendNotification);
+    repeat.setEnabled (t >= 0);
+    chord.setEnabled (t >= 0);
     help.setText ("Computer keys A W S E D F T G Y H U J K O L P ;  play notes  -  Z / X octave down / up (now C"
                   + juce::String (octave) + ")  -  a MIDI keyboard plays the selected instrument too. Press R on the track to record what you play.",
                   juce::dontSendNotification);
@@ -63,9 +76,12 @@ void KeysPanel::resized()
     auto head = r.removeFromTop (28);
     close.setBounds (head.removeFromRight (70)); head.removeFromRight (10);
     velocity.setBounds (head.removeFromRight (170)); head.removeFromRight (64);
+    chord.setBounds (head.removeFromRight (190)); head.removeFromRight (6);
+    repeat.setBounds (head.removeFromRight (160)); head.removeFromRight (10);
     title.setBounds (head);
     help.setBounds (r.removeFromBottom (20));
     keyboard.setBounds (r.reduced (0, 4));
+    keyboard.setKeyWidth (juce::jmax (16.0f, (float) r.getWidth() / 50.0f));   // C1..C8 fill the width
 }
 
 bool KeysPanel::keyPressed (const juce::KeyPress& k)

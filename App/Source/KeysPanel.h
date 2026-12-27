@@ -26,6 +26,7 @@ private:
     juce::Label title, help;
     juce::TextButton close { "Close" };
     juce::Slider velocity { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::ComboBox repeat, chord;   // note repeat and chords for the instrument being played
     int octave = 4;   // C4 = 60
     std::set<int> held;
 };

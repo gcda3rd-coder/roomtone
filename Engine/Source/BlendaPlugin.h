@@ -87,6 +87,9 @@ public:
     bool isSampler() const { return state[fileId].toString().isNotEmpty(); }
     juce::String samplerFile() const { return state[fileId].toString(); }
     int samplerMode() const { return (int) state[modeId]; }
+    // tune: the whole sample up or down (semitones, -24..24); slices keep their keys and play tuned
+    bool setSamplerTune (int semitones, juce::UndoManager* um) { if (! isSampler()) return false; state.setProperty (tuneId, juce::jlimit (-24, 24, semitones), um); return true; }
+    int samplerTune() const { return (int) state[tuneId]; }
     std::vector<double> sliceStarts() const { return slices; }   // seconds into the file
     double samplerLength() const { return sampleSeconds; }
     static constexpr int kFirstSliceNote = 36;
@@ -96,7 +99,7 @@ private:
     void applyFromState();
     void applyMorph();
     static inline const juce::Identifier jsonId { "blendaPreset" }, nameId { "blendaName" },
-                                         fileId { "samplerFile" }, modeId { "samplerMode" },
+                                         fileId { "samplerFile" }, modeId { "samplerMode" }, tuneId { "samplerTune" },
                                          originalId { "blendaOriginal" }, morphXId { "morphX" }, morphYId { "morphY" };
     blenda::engine::Preset cur;                                 // the sound as edited (parsed from the song)
     std::array<float, blenda::params::kNumParams> base {};      // its parameter values (before the morph wheel)
@@ -106,6 +109,7 @@ private:
     std::vector<double> slices;
     double sampleSeconds = 0;
     juce::String appliedSampler;
+    int appliedTune = 0;
     blenda::engine::Synth synth;
     std::atomic<bool> swapping { false }, prepared { false };
     std::vector<blenda::engine::MidiEvent> events;
@@ -117,7 +121,7 @@ private:
         void valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier& id) override
         {
             if (t == owner.state && id == jsonId) owner.applyFromState();   // undo/redo of a sound change
-            if (t == owner.state && (id == fileId || id == modeId)) owner.applySampler();
+            if (t == owner.state && (id == fileId || id == modeId || id == tuneId)) owner.applySampler();
             if (t == owner.state && (id == morphXId || id == morphYId)) owner.applyMorph();
         }
         BlendaPlugin& owner;

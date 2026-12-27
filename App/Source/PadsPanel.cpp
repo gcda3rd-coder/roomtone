@@ -77,7 +77,7 @@ PadsPanel::PadsPanel (View& v, int t) : track (t), view (v)
         l.setColour (juce::Label::textColourId, col::dim);
         addAndMakeVisible (l);
     };
-    knob (pitch, pitchL, "Pitch", -24, 24, 0, " st", 0.01);
+    knob (pitch, pitchL, "Tune", -24, 24, 0, " st", 1);   // in semitones; the key it's in shows beside
     knob (volume, volumeL, "Volume", -30, 12, 0, " dB", 0.1);
     knob (pan, panL, "Pan", -1, 1, 0, "", 0.01);
     knob (fadeIn, fadeInL, "Fade in", 0, 500, 1, " ms", 1);
@@ -85,7 +85,11 @@ PadsPanel::PadsPanel (View& v, int t) : track (t), view (v)
     pitch.setSkewFactor (1);
     fadeIn.setSkewFactorFromMidPoint (40);
     fadeOut.setSkewFactorFromMidPoint (200);
-    pitch.onValueChange = [this] { edit ([this] (PadSettings& p) { p.pitch = pitch.getValue(); }, false); };
+    pitch.onValueChange = [this] { edit ([this] (PadSettings& p) { p.pitch = pitch.getValue(); }, false); showKey(); };
+    keyLabel.setFont (font (13, true));
+    keyLabel.setColour (juce::Label::textColourId, col::accent.brighter (0.3f));
+    keyLabel.setTooltip ("The pad's sound: its note (or key), and where the Tune knob takes it");
+    addAndMakeVisible (keyLabel);
     volume.onValueChange = [this] { edit ([this] (PadSettings& p) { p.gainDb = volume.getValue(); }, false); };
     pan.onValueChange = [this] { edit ([this] (PadSettings& p) { p.pan = pan.getValue(); }, false); };
     fadeIn.onValueChange = [this] { edit ([this] (PadSettings& p) { p.attackMs = fadeIn.getValue(); }, false); };
@@ -141,6 +145,17 @@ void PadsPanel::select (int p)
     refresh();
 }
 
+void PadsPanel::showKey()
+{
+    const auto p = view.st.pad (track, selected);
+    if (p.file.empty()) { keyLabel.setText ({}, juce::dontSendNotification); return; }
+    const auto& a = Studio::analysis (p.file);
+    const int t = (int) std::round (pitch.getValue());
+    const auto from = transposedName (a, 0), to = transposedName (a, t);
+    keyLabel.setText (from.empty() ? juce::String ("Key: not clear") : "Key: " + juce::String (from)
+                      + (t != 0 ? juce::String::fromUTF8 ("  \xe2\x86\x92  ") + juce::String (to) : juce::String()), juce::dontSendNotification);
+}
+
 void PadsPanel::refresh()
 {
     updating = true;
@@ -155,6 +170,7 @@ void PadsPanel::refresh()
     fadeIn.setValue (p.attackMs, juce::dontSendNotification);
     fadeOut.setValue (p.releaseMs, juce::dontSendNotification);
     reverse.setToggleState (p.reverse, juce::dontSendNotification);
+    showKey();
     mode.setSelectedId (p.mode + 1, juce::dontSendNotification);
     choke.setSelectedId (p.choke + 1, juce::dontSendNotification);
     for (auto* c : std::initializer_list<juce::Component*> { &pitch, &volume, &pan, &fadeIn, &fadeOut, &reverse, &mode, &choke, &chop })
@@ -344,6 +360,7 @@ void PadsPanel::resized()
         l->setBounds (k.removeFromTop (16));
         s->setBounds (k);
     }
+    keyLabel.setBounds (knobs.removeFromLeft (260).withTrimmedLeft (12).withSizeKeepingCentre (248, 24));
 }
 
 void PadsPanel::Pad::paint (juce::Graphics& g)

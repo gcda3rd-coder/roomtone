@@ -15,6 +15,25 @@ SamplerPanel::SamplerPanel (View& v, int t) : track (t), view (v)
         if (view.changed) view.changed();
     };
     addAndMakeVisible (mode);
+    tune.setRange (-24, 24, 1);
+    tune.setDoubleClickReturnValue (true, 0);
+    tune.setTooltip ("Tune: the sample up or down in semitones (double-click: back to 0). Slices stay on their pads, tuned.");
+    tune.setColour (juce::Slider::rotarySliderFillColourId, col::accent);
+    tune.onDragStart = [this] { view.st.beginEdit(); };
+    tune.onValueChange = [this] {
+        view.st.setSamplerTune (track, (int) tune.getValue());
+        showKey();
+        if (view.changed) view.changed();
+    };
+    addAndMakeVisible (tune);
+    for (auto* l : { &tuneLabel, &keyLabel })
+    {
+        l->setJustificationType (juce::Justification::centred);
+        addAndMakeVisible (*l);
+    }
+    tuneLabel.setFont (font (12, true));
+    keyLabel.setFont (font (12.5f, true));
+    keyLabel.setColour (juce::Label::textColourId, col::accent.brighter (0.3f));
     close.onClick = [this] { if (onClose) onClose(); };
     load.onClick = [this] { if (onLoad) onLoad(); };
     addAndMakeVisible (close);
@@ -36,8 +55,22 @@ void SamplerPanel::refresh()
     title.setText (juce::String::fromUTF8 ("Sampler  \xc2\xb7  ") + juce::String (view.st.trackInfo (track).name) + "  -  "
                    + juce::File (info.file).getFileName(), juce::dontSendNotification);
     mode.setSelectedId (info.mode + 1, juce::dontSendNotification);
+    tune.setValue (info.tune, juce::dontSendNotification);
+    showKey();
     for (auto* p : pads) p->repaint();
     repaint();
+}
+
+void SamplerPanel::showKey()
+{
+    const int t = (int) tune.getValue();
+    tuneLabel.setText ("Tune " + juce::String (t > 0 ? "+" : "") + juce::String (t) + " st", juce::dontSendNotification);
+    const auto& a = info.analysis;
+    const auto from = transposedName (a, 0), to = transposedName (a, t);
+    keyLabel.setText (from.empty() ? juce::String ("key: not clear") : t == 0 ? juce::String (from) : juce::String (from) + juce::String::fromUTF8 (" \xe2\x86\x92 ") + juce::String (to),
+                      juce::dontSendNotification);
+    keyLabel.setTooltip (a.note >= 0 ? "The sample's note, and where the tune knob takes it"
+                         : a.keyRoot >= 0 ? "The sample's key, and where the tune knob takes it" : "Roomtone couldn't hear a clear key or note in this sample");
 }
 
 void SamplerPanel::timerCallback()
@@ -98,6 +131,11 @@ void SamplerPanel::resized()
     r.removeFromTop (8);
     auto padArea = r.removeFromRight (juce::jmin (330, r.getWidth() / 2));
     r.removeFromRight (10);
+    auto knob = r.removeFromLeft (150);
+    r.removeFromLeft (8);
+    tuneLabel.setBounds (knob.removeFromTop (18));
+    keyLabel.setBounds (knob.removeFromBottom (20));
+    tune.setBounds (knob.withSizeKeepingCentre (juce::jmin (knob.getWidth(), knob.getHeight()), juce::jmin (knob.getWidth(), knob.getHeight())));
     waveArea = r;
     const int ps = juce::jmin (padArea.getWidth() / 4, padArea.getHeight() / 4);
     for (int i = 0; i < 16; ++i)   // 4 x 4, pad 1 bottom-left like a drum machine
