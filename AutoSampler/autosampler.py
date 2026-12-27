@@ -338,6 +338,40 @@ def mpc_program(folder, name, regions, release, sr, samples):
     open(os.path.join(folder, name + ".xpm"), "w", encoding="utf-8", newline="\n").write("\n".join(L) + "\n")
 
 
+def find_convertwithmoss(cfg=None):
+    """ConvertWithMoss (free, open source, mossgrabers.de) writes Maschine sounds (.mxsnd); we call its command-line app"""
+    import shutil
+    own = (cfg or {}).get("convertwithmoss", "")
+    cands = [own] if own else []
+    for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("LOCALAPPDATA", ""), r"C:\Program Files (x86)"):
+        if base:
+            cands += [os.path.join(base, "ConvertWithMoss", "ConvertWithMossCLI.exe"), os.path.join(base, "Programs", "ConvertWithMoss", "ConvertWithMossCLI.exe")]
+    cands += [shutil.which("ConvertWithMossCLI") or "", shutil.which("ConvertWithMoss") or ""]
+    return next((c for c in cands if c and os.path.isfile(c)), "")
+
+
+def maschine_sound(cfg, inst, name):
+    """a Maschine 3 sound (.mxsnd + samples) for Maschine / Maschine+, made from the .sfz by ConvertWithMoss"""
+    import subprocess
+    cli = find_convertwithmoss(cfg)
+    if not cli:
+        print("     (Maschine: install ConvertWithMoss from mossgrabers.de, or set its ConvertWithMossCLI.exe in settings)")
+        return
+    dst = os.path.join(inst, "Maschine")
+    os.makedirs(dst, exist_ok=True)
+    cmd = [cli, "-s", "sfz", "-d", "maschine", "-p", "MaschineOutputFormat=2", os.path.join(inst, name + ".sfz"), dst]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        made = [f for _, _, fs in os.walk(dst) for f in fs if f.lower().endswith(".mxsnd")]
+        if r.returncode == 0 and made:
+            print(f"     + Maschine sound ({dst})")
+        else:
+            print("     Maschine: ConvertWithMoss didn't make a sound: " + ((r.stderr or r.stdout or "").strip().splitlines() or ["no output"])[-1])
+    except Exception as e:
+        print(f"     Maschine: couldn't run ConvertWithMoss ({e})")
+
+
 def decent_sampler(path, name, regions, release):
     """a Decent Sampler preset (.dspreset) beside the samples, for other samplers"""
     rows = "\n".join(
@@ -409,6 +443,8 @@ def sample_preset(rig, cfg, name, out_root):
         decent_sampler(os.path.join(inst, name + ".dspreset"), name, regions, min(3.0, max(0.05, release * 0.5)))
     if cfg.get("mpc", True):
         mpc_program(os.path.join(inst, "MPC", name), name, regions, min(3.0, max(0.05, release * 0.5)), rig.sr, samples)
+    if cfg.get("maschine"):
+        maschine_sound(cfg, inst, name)
     print(f"  ok {name}: {len(notes) * len(vels)} samples -> {inst}", flush=True)
     if cfg.get("roomtone"):
         add_to_roomtone(cfg, name, inst, release, len(vels))

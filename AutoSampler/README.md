@@ -39,3 +39,11 @@ Command line (same engine): `python autosampler.py run settings.json` (see examp
 - **MPC software:** drag the `.xpm` into the browser or onto a track.
 
 Keep the `.xpm` and its `.WAV` files in the same folder. The MPC finds the samples next to the program.
+
+## Maschine / Maschine+
+
+Tick "Also make Maschine / Maschine+ sounds". AutoSampler hands each finished sound to **ConvertWithMoss** (free and open source, from mossgrabers.de), which writes a Maschine 3 sound (`.mxsnd` plus its samples) into a `Maschine` folder. Install ConvertWithMoss once; AutoSampler finds it in Program Files. On Maschine+, copy the folder to the SD card (e.g. into your user library folder) and load the sound from the browser. In Maschine on a computer, drag the `.mxsnd` onto a pad.
+
+## iPad / Mac (AUv3)
+
+Every sound is also an `.sfz` with its samples and, if ticked, a Decent Sampler `.dspreset`. These load in AUv3 sampler apps on iPad and Mac, such as sfizz-based SFZ players (e.g. isfizz) or AudioLayer (SFZ import). Copy the sound's folder (the `.sfz` and the folder of samples next to it) to the iPad with Files, iCloud Drive or AirDrop.
