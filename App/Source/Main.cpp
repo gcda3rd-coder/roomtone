@@ -96,6 +96,10 @@ public:
             if (Studio::setTransitionsFolder (d.getFullPathName().toStdString()))
                 break;
         unpackInstrumentZips (rtDocs, exeDir);
+        // instruments you sample from your own plug-ins (Sample this instrument)
+        Studio::setMyInstrumentsFolder (rtDocs.getChildFile ("My Instruments").getFullPathName().toStdString());
+        if (rtDocs.getChildFile ("My Instruments/Presets").isDirectory())
+            Studio::addSoundPack (rtDocs.getChildFile ("My Instruments").getFullPathName().toStdString(), "My Instruments");
         for (auto d : { exeDir.getChildFile ("Roomtone Sounds"), exeDir.getParentDirectory().getChildFile ("Resources/Roomtone Sounds"),
                         rtDocs.getChildFile ("Roomtone Sounds") })
             if (d.isDirectory() && Studio::addHiddenSoundPack (d.getFullPathName().toStdString()))

@@ -1,4 +1,5 @@
 #include "LoopBrowser.h"
+#include <map>
 
 namespace roomtone::ui {
 
@@ -26,6 +27,39 @@ const LoopEntry* LoopBrowser::loopFor (const juce::var& d)
     return juce::isPositiveAndBelow (i, (int) cache().size()) ? &cache()[(size_t) i] : nullptr;
 }
 
+std::string LoopBrowser::soundFor (const juce::var& d)
+{
+    auto s = d.toString();
+    return s.startsWith ("snd:") ? s.substring (4).toStdString() : std::string();
+}
+
+// stock sounds by pack (Roomtone's, yours), then your plug-in instruments by their maker
+void LoopBrowser::fillInstruments()
+{
+    insAll.clear();
+    std::map<juce::String, std::vector<InsRow>> packs, makers;
+    for (auto& snd : Studio::sounds())
+        packs[snd.pack.empty() ? juce::String ("Roomtone") : juce::String (snd.pack)].push_back ({ false, snd.name, snd.category, snd.path });
+    for (auto& u : Studio::userPlugins())
+        if (u.instrument) makers[juce::String (u.maker).isEmpty() ? juce::String ("Other") : juce::String (u.maker)].push_back ({ false, u.name, u.format, "vsti:" + u.id });
+    category.clear (juce::dontSendNotification);
+    category.addItem ("All instruments", 1);
+    int id = 2;
+    auto addGroup = [&] (const juce::String& head, std::vector<InsRow>& rows) {
+        std::stable_sort (rows.begin(), rows.end(), [] (const InsRow& a, const InsRow& b) { return a.sub != b.sub ? a.sub < b.sub : a.title < b.title; });
+        insAll.push_back ({ true, head, {}, {} });
+        for (auto& r : rows) insAll.push_back (r);
+        category.addItem (head, id++);
+    };
+    for (auto* first : { "Roomtone Instruments", "My Instruments" })
+        if (auto it = packs.find (first); it != packs.end()) addGroup (it->first, it->second);
+    for (auto& [k, v] : packs) if (k != "Roomtone Instruments" && k != "My Instruments") addGroup (k, v);
+    for (auto& [k, v] : makers) addGroup (k + "  (your plug-ins)", v);
+    if (makers.empty()) insAll.push_back ({ true, "Your plug-ins", "Find them: Effects tab > \"Find your plug-ins\"", {} });
+    if (openSections.empty() && ! insAll.empty()) openSections.insert (insAll.front().title);
+    category.setSelectedId (1, juce::dontSendNotification);
+}
+
 std::string LoopBrowser::effectFor (const juce::var& d)
 {
     auto s = d.toString();
@@ -48,17 +82,20 @@ void LoopBrowser::setMode (bool effects, bool transitions)
 {
     fxMode = effects;
     trMode = transitions && ! effects;
-    loopsTab.setToggleState (! effects && ! trMode, juce::dontSendNotification);
+    insMode = ! effects && ! transitions;
+    loopsTab.setToggleState (insMode, juce::dontSendNotification);
     trTab.setToggleState (trMode, juce::dontSendNotification);
     fxTab.setToggleState (effects, juce::dontSendNotification);
     category.setVisible (! effects);
     favOnly.setVisible (! effects);
-    looper.setVisible (! effects && ! trMode);
-    fillCategories();
-    search.setTextToShowWhenEmpty (effects ? "Search effects" : trMode ? "Search transitions" : "Search loops", col::dim);
+    looper.setVisible (false);   // the loops have made way for instruments
+    if (insMode) fillInstruments(); else fillCategories();
+    search.setTextToShowWhenEmpty (effects ? "Search effects" : trMode ? "Search transitions" : "Search instruments", col::dim);
     search.repaint();
     hint.setText (effects ? "Drag an effect onto a track (or into its effects chain), or double-click to put it on the selected track. "
                             "In a chain, drag effects up and down to change their order."
+                  : insMode ? "Drag an instrument onto a track to swap its sound (or onto empty space for a new track), or double-click "
+                              "to put it on the selected track. Roomtone's sounds and yours first, then your plug-ins by maker. Star your favourites."
                   : trMode ? "Click to hear. Drag onto a track, or double-click: risers and builds are placed to end on the next bar "
                              "after the playhead (right on the drop); impacts start at the playhead. Risers follow the song's tempo. "
                              "Click the star to keep one in your favourites."
@@ -89,6 +126,7 @@ LoopBrowser::LoopBrowser (View& v) : view (v), all ((reloadCache(), cache()))
     favOnly.onClick = [this] { filter(); };
     addAndMakeVisible (favOnly);
     loopsTab.setToggleState (true, juce::dontSendNotification);
+    juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<LoopBrowser> (this)] { if (sp) sp->setMode (false, false); });
     looper.setTooltip ("Mix drums, bass, chords and melodies live and swap them as the song loops");
     looper.onClick = [this] { if (openLooper) openLooper(); };
     addAndMakeVisible (looper);
@@ -97,6 +135,7 @@ LoopBrowser::LoopBrowser (View& v) : view (v), all ((reloadCache(), cache()))
     view.st.audioDevices().addAudioCallback (&player);
     fillCategories();
     category.onChange = [this] { filter(); };
+    loopsTab.setButtonText ("Instruments");
     addAndMakeVisible (category);
     search.setTextToShowWhenEmpty ("Search loops", col::dim);
     search.onTextChange = [this] { filter(); };
@@ -139,6 +178,25 @@ void LoopBrowser::filter()
             if (q.isEmpty() || juce::String (userFx[(size_t) i].name).containsIgnoreCase (q) || juce::String (userFx[(size_t) i].maker).containsIgnoreCase (q))
                 shownFx.push_back (-1 - i);
         if (q.isEmpty() || juce::String ("scan plugins vst3 auv3").containsIgnoreCase (q)) shownFx.push_back (kScanRow);
+    }
+    shownIns.clear();
+    if (insMode)
+    {
+        const auto q = search.getText().trim();
+        const auto sect = category.getSelectedId() > 1 ? category.getText() : juce::String();
+        juce::String cur;
+        for (auto& r : insAll)
+        {
+            if (r.header) { cur = r.title; if (sect.isEmpty() || sect == cur) shownIns.push_back (r); continue; }
+            if (sect.isNotEmpty() && sect != cur) continue;
+            if (q.isEmpty() && ! favOnly.getToggleState() && sect.isEmpty() && ! openSections.count (cur)) continue;   // a closed section
+            if (q.isNotEmpty() && ! r.title.containsIgnoreCase (q) && ! r.sub.containsIgnoreCase (q) && ! cur.containsIgnoreCase (q)) continue;
+            if (favOnly.getToggleState() && ! isFavorite (r.what)) continue;
+            shownIns.push_back (r);
+        }
+        list.updateContent();
+        list.repaint();
+        return;
     }
     shown.clear();
     const auto cat = category.getSelectedId() > 1 ? category.getText().toStdString() : std::string();
@@ -197,6 +255,35 @@ void LoopBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bo
         g.drawText (k.group, w - 96, 0, 88, h, juce::Justification::centredRight, true);
         return;
     }
+    if (insMode)
+    {
+        if (! juce::isPositiveAndBelow (row, (int) shownIns.size())) return;
+        const auto& r = shownIns[(size_t) row];
+        if (r.header)
+        {
+            const bool open = openSections.count (r.title) || search.getText().trim().isNotEmpty() || favOnly.getToggleState() || category.getSelectedId() > 1;
+            g.setColour (selected ? col::accent.withAlpha (0.25f) : col::panel2.brighter (0.04f));
+            g.fillRoundedRectangle (2.0f, 2.0f, (float) w - 4, (float) h - 4, 6.0f);
+            g.setColour (col::accent.brighter (0.3f));
+            g.setFont (font (13.5f, true));
+            g.drawText (juce::String::fromUTF8 (open ? "\xe2\x96\xbe  " : "\xe2\x96\xb8  ") + r.title, 10, 0, w - 14, h, juce::Justification::centredLeft, true);
+            if (r.sub.isNotEmpty()) { g.setColour (col::dim); g.setFont (font (11)); g.drawText (r.sub, 10, h - 16, w - 14, 14, juce::Justification::centredLeft, true); }
+            return;
+        }
+        g.setColour (selected ? col::accent.withAlpha (0.35f) : (row % 2 ? col::panel : col::panel2));
+        g.fillRect (0, 0, w, h - 1);
+        g.setColour (col::text);
+        g.setFont (font (13, true));
+        g.drawText (r.title, 10, 3, w - 44, 18, juce::Justification::centredLeft, true);
+        g.setColour (col::dim);
+        g.setFont (font (11));
+        g.drawText (r.sub, 10, 21, w - 44, 15, juce::Justification::centredLeft, true);
+        const bool fav = isFavorite (r.what);
+        g.setColour (fav ? juce::Colour (0xfff2a65a) : col::dim.withAlpha (0.6f));
+        g.setFont (font (18));
+        g.drawText (fav ? kStar : kNoStar, w - 34, 0, 28, h, juce::Justification::centred);
+        return;
+    }
     if (! juce::isPositiveAndBelow (row, (int) shown.size())) return;
     const auto& l = all[(size_t) shown[(size_t) row]];
     g.setColour (selected ? col::accent.withAlpha (0.35f) : (row % 2 ? col::panel : col::panel2));
@@ -243,6 +330,23 @@ void LoopBrowser::listBoxItemClicked (int row, const juce::MouseEvent& e)
 void LoopBrowser::listBoxItemClicked (int row, const juce::MouseEvent&, bool onStar)
 {
     if (fxMode) return;
+    if (insMode)
+    {
+        if (juce::isPositiveAndBelow (row, (int) shownIns.size()) && shownIns[(size_t) row].header)   // open / close the section
+        {
+            const auto t = shownIns[(size_t) row].title;
+            if (openSections.count (t)) openSections.erase (t); else openSections.insert (t);
+            filter();
+            return;
+        }
+        if (onStar && juce::isPositiveAndBelow (row, (int) shownIns.size()) && ! shownIns[(size_t) row].header)
+        {
+            toggleFavorite (shownIns[(size_t) row].what);
+            if (favOnly.getToggleState()) filter();
+            list.repaint();
+        }
+        return;
+    }
     if (! juce::isPositiveAndBelow (row, (int) shown.size())) return;
     const int i = shown[(size_t) row];
     if (onStar) { toggleFavorite (all[(size_t) i].path); if (favOnly.getToggleState()) filter(); list.repaint(); return; }
@@ -261,6 +365,12 @@ void LoopBrowser::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
         if (addEffect) addEffect (code < 0 ? "plugin:" + userFx[(size_t) (-1 - code)].id : fxKinds()[(size_t) code].id);
         return;
     }
+    if (insMode)
+    {
+        if (juce::isPositiveAndBelow (row, (int) shownIns.size()) && ! shownIns[(size_t) row].header && addSound)
+            addSound (shownIns[(size_t) row].what);
+        return;
+    }
     if (! juce::isPositiveAndBelow (row, (int) shown.size())) return;
     playing = -1;
     preview (nullptr);
@@ -277,6 +387,11 @@ juce::var LoopBrowser::getDragSourceDescription (const juce::SparseSet<int>& row
         return juce::var (juce::String ("fx:") + (code < 0 ? juce::String ("plugin:") + juce::String (userFx[(size_t) (-1 - code)].id)
                                                            : juce::String (fxKinds()[(size_t) code].id)));
     }
+    if (insMode)
+    {
+        if (rows.isEmpty() || ! juce::isPositiveAndBelow (rows[0], (int) shownIns.size()) || shownIns[(size_t) rows[0]].header) return {};
+        return juce::String ("snd:") + juce::String (shownIns[(size_t) rows[0]].what);
+    }
     if (rows.isEmpty() || ! juce::isPositiveAndBelow (rows[0], (int) shown.size())) return {};
     playing = -1;
     preview (nullptr);
@@ -288,6 +403,7 @@ void LoopBrowser::scanPlugins()
     if (Studio::scanningUserPlugins()) return;
     Studio::scanUserPlugins ([sp = juce::Component::SafePointer<LoopBrowser> (this)] {
         if (! sp) return;
+        sp->fillInstruments();
         sp->filter();
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Your plug-ins", juce::String (Studio::userPluginScanStatus())
             + ".\n\nEffects are listed here: drag one onto a track or its effects chain. Instruments go into Blenda's slots "
@@ -321,9 +437,9 @@ void LoopBrowser::resized()
     looper.setBounds (tabs.removeFromRight (74));
     tabs.removeFromRight (8);
     const int tw = juce::jmin (96, tabs.getWidth() / 3);
-    loopsTab.setBounds (tabs.removeFromLeft (tw - 16));
-    trTab.setBounds (tabs.removeFromLeft (tw + 16));
-    fxTab.setBounds (tabs.removeFromLeft (juce::jmin (tw - 8, tabs.getWidth())));
+    loopsTab.setBounds (tabs.removeFromLeft (tw + 8));
+    trTab.setBounds (tabs.removeFromLeft (tw + 8));
+    fxTab.setBounds (tabs.removeFromLeft (juce::jmin (tw - 16, tabs.getWidth())));
     r.removeFromTop (6);
     if (! fxMode)
     {

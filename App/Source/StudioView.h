@@ -29,6 +29,7 @@ struct View
     std::function<void (std::function<void (std::string)>)> chooseSound;   // shows the sound browser
     std::function<bool (int track)> isDrums;   // a drum-kit sound: its regions open in the step grid
     std::function<void (const LoopEntry&, int track, double at)> dropLoop;
+    std::function<void (const std::string& sound, int track)> dropSound;   // a preset path or "vsti:<id>"
     std::function<void (int track)> openSampler;
     std::function<void (int track)> openSound;   // the sound editor (layers, macros, morph wheel)
     std::function<void (int track)> openPads;
@@ -296,6 +297,7 @@ private:
     std::unique_ptr<Tour> tour;
 public:
     void startTour();
+    void dropSoundOn (const std::string& what, int track);
 private:
     Ruler ruler { view };
     TracksArea tracks { view };

@@ -149,6 +149,9 @@ public:
     // Blenda's full synth (its own screen) as an instrument track; and an instrument's sound opened in it
     int addFullBlendaTrack (const std::string& name);
     bool isFullBlendaTrack (int track) const;
+    // one of your VST3 / AU instruments right on a track, without Blenda (its window: hostedEdition (track, -1))
+    bool setTrackPluginInstrument (int track, const std::string& userPluginId);   // replaces the track's instrument
+    bool isPluginInstrumentTrack (int track) const;
     bool openInFullBlenda (int track);   // an old Blenda-sound track becomes a Blenda host (your plugins), notes kept
     void setTrackIsDrums (int track, bool);   // a drum track: its clips open in the drum step grid
     bool trackIsDrums (int track) const;
@@ -192,6 +195,20 @@ public:
     bool setSamplerTune (int track, int semitones);     // -24..24
     SamplerInfo samplerInfo (int track) const;        // mode -1: not a sampler
     void deleteTrack (int track);
+    // "Sample this instrument": plays the track's instrument (Blenda with your VST3s, any instrument track) note by
+    // note, records each one and makes a Roomtone instrument of it in My Instruments (listed with the sounds, saved
+    // for every song). For your own use: commercial plug-ins' sounds stay under their makers' licences.
+    struct SampleSettings
+    {
+        std::string name;
+        int lowNote = 36, highNote = 96, step = 3;   // every 3 semitones from C2 to C7; the notes between are stretched
+        int layers = 1;                              // velocity layers (1..3)
+        double noteSeconds = 2.0, tailSeconds = 1.5; // held, then let ring
+        bool withEffects = false;                    // the track's effects too (else just the instrument)
+    };
+    static void setMyInstrumentsFolder (const std::string& dir);
+    static std::string myInstrumentsFolder();
+    std::string sampleInstrument (int track, const SampleSettings&, std::string* error);   // the new sound's preset, "" = failed
     int duplicateTrack (int track);   // a copy right below it: its regions, sound, effects and settings ("Vocal copy"). -1 = couldn't
     int numTracks() const;
     TrackInfo trackInfo (int track) const;

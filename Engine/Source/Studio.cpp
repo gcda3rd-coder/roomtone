@@ -207,7 +207,26 @@ struct Studio::Impl : private juce::ChangeListener
 
     bool isInstrument (te::AudioTrack* t) const
     {
-        return t && (t->pluginList.getPluginsOfType<te::FourOscPlugin>().size() > 0 || blenda (t) != nullptr || pads (t) != nullptr || fullBlenda (t) != nullptr);
+        return t && (t->pluginList.getPluginsOfType<te::FourOscPlugin>().size() > 0 || blenda (t) != nullptr || pads (t) != nullptr
+                     || fullBlenda (t) != nullptr || vstInstrument (t) != nullptr);
+    }
+
+    // one of your VST3 / AU instruments right on the track (no Blenda)
+    te::ExternalPlugin* vstInstrument (te::AudioTrack* t) const
+    {
+        if (t) for (auto* p : t->pluginList) if (auto* e = dynamic_cast<te::ExternalPlugin*> (p)) if (e->isSynth() || (bool) e->state["roomtoneInstrument"]) return e;
+        return nullptr;
+    }
+
+    // takes the track's instrument away (before another goes in)
+    void removeInstruments (te::AudioTrack* t)
+    {
+        juce::Array<te::Plugin*> gone;
+        for (auto* p : t->pluginList)
+            if (dynamic_cast<te::FourOscPlugin*> (p) || dynamic_cast<BlendaPlugin*> (p) || dynamic_cast<BlendaFullPlugin*> (p)
+                || (dynamic_cast<te::ExternalPlugin*> (p) && p == vstInstrument (t)))
+                gone.add (p);
+        for (auto* p : gone) p->deleteFromParent();
     }
 
     BlendaFullPlugin* fullBlenda (te::AudioTrack* t) const
@@ -646,9 +665,9 @@ bool Studio::setTrackSound (int ti, const std::string& path)
     if (! t) return false;
     beginEdit();
     auto* b = impl->blenda (t);
-    if (! b)   // a track with Tracktion's synth: swap it for Blenda
+    if (! b)   // a track with another instrument (Tracktion's synth, Blenda's full edition, a VST3): swap it for this sound
     {
-        for (auto* p : t->pluginList.getPluginsOfType<te::FourOscPlugin>()) p->deleteFromParent();
+        impl->removeInstruments (t);
         juce::ValueTree v (te::IDs::PLUGIN);
         v.setProperty (te::IDs::type, BlendaPlugin::xmlTypeName, nullptr);
         auto p = impl->edit->getPluginCache().createNewPlugin (v);
@@ -830,8 +849,27 @@ Studio::SamplerInfo Studio::samplerInfo (int ti) const
     return s;
 }
 
+bool Studio::setTrackPluginInstrument (int ti, const std::string& id)
+{
+    auto* t = impl->track (ti);
+    auto desc = userplugins::find (juce::String (id));
+    if (! t || ! desc) return false;
+    beginEdit();
+    impl->removeInstruments (t);
+    impl->engine.getPluginManager().knownPluginList.addType (*desc);
+    auto v = te::ExternalPlugin::create (impl->engine, *desc);
+    v.setProperty ("roomtoneInstrument", true, nullptr);
+    auto p = impl->edit->getPluginCache().createNewPlugin (v);
+    if (! p) return false;
+    t->pluginList.insertPlugin (p, 0, nullptr);
+    return true;
+}
+
+bool Studio::isPluginInstrumentTrack (int ti) const { return impl->vstInstrument (impl->track (ti)) != nullptr; }
+
 std::string Studio::trackSound (int ti) const
 {
+    if (auto* e = impl->vstInstrument (impl->track (ti))) return e->getName().toStdString();
     auto* b = impl->blenda (impl->track (ti));
     if (! b)
         if (auto* f = impl->fullBlenda (impl->track (ti))) return f->soundName().toStdString();
@@ -885,6 +923,7 @@ juce::AudioProcessor* Studio::hostedEdition (int ti, int fx)
 {
     if (fx < 0)
     {
+        if (auto* e = impl->vstInstrument (impl->track (ti))) return e->getAudioPluginInstance();
         auto* f = impl->fullBlenda (impl->track (ti));
         return f ? f->processor() : nullptr;
     }
@@ -2837,5 +2876,135 @@ std::string Studio::shownAutomation (int ti) const
 
 void Studio::setAutomationWrite (bool on) { impl->edit->getAutomationRecordManager().setWritingAutomation (on); }
 bool Studio::automationWrite() const { return impl->edit->getAutomationRecordManager().isWritingAutomation(); }
+
+
+// ============================================================================ sampling an instrument
+
+namespace { std::string& myInstDir() { static std::string d; return d; } }
+void Studio::setMyInstrumentsFolder (const std::string& d) { myInstDir() = d; }
+std::string Studio::myInstrumentsFolder() { return myInstDir(); }
+
+std::string Studio::sampleInstrument (int ti, const SampleSettings& set, std::string* error)
+{
+    auto fail = [error] (const std::string& e) { if (error) *error = e; return std::string(); };
+    auto* t = impl->track (ti);
+    if (! t || ! trackInfo (ti).instrument) return fail ("Pick an instrument track to sample.");
+    if (myInstDir().empty()) return fail ("No folder for My Instruments.");
+    const auto name = juce::File::createLegalFileName (juce::String (set.name).trim()).toStdString();
+    if (name.empty()) return fail ("Give the instrument a name.");
+    const int layers = juce::jlimit (1, 3, set.layers), step = juce::jlimit (1, 12, set.step);
+    std::vector<int> notes;
+    for (int n = juce::jlimit (0, 127, set.lowNote); n <= juce::jlimit (0, 127, set.highNote); n += step) notes.push_back (n);
+    if (notes.empty()) return fail ("No notes to sample.");
+    static const int vels[3][3] = { { 100, 0, 0 }, { 64, 120, 0 }, { 45, 90, 127 } };
+    const double slot = juce::jlimit (0.2, 20.0, set.noteSeconds) + juce::jlimit (0.0, 20.0, set.tailSeconds);
+    const int count = (int) notes.size() * layers;
+
+    // play them after the end of the song, render that stretch of this track alone, then take the clip away again
+    auto& ts = impl->edit->tempoSequence;
+    const double t0 = std::ceil (impl->edit->getLength().inSeconds()) + 4.0, t1 = t0 + count * slot + 1.0;
+    auto clip = t->insertMIDIClip ({ te::TimePosition::fromSeconds (t0), te::TimePosition::fromSeconds (t1) }, nullptr);
+    if (! clip) return fail ("Couldn't add the notes.");
+    const auto b0 = ts.toBeats (te::TimePosition::fromSeconds (t0)).inBeats();
+    for (int l = 0; l < layers; ++l)
+        for (size_t i = 0; i < notes.size(); ++i)
+        {
+            const double at = t0 + (l * (double) notes.size() + (double) i) * slot;
+            const double sb = ts.toBeats (te::TimePosition::fromSeconds (at)).inBeats() - b0;
+            const double eb = ts.toBeats (te::TimePosition::fromSeconds (at + set.noteSeconds)).inBeats() - b0;
+            clip->getSequence().addNote (notes[i], te::BeatPosition::fromBeats (sb), te::BeatDuration::fromBeats (eb - sb), vels[layers - 1][l], 0, nullptr);
+        }
+    std::vector<te::Plugin*> off;
+    if (! set.withEffects)
+        for (auto* p : t->pluginList)
+            if ((dynamic_cast<FxPlugin*> (p) || dynamic_cast<EqPlugin*> (p)) && p->isEnabled()) { p->setEnabled (false); off.push_back (p); }
+    std::vector<te::Plugin*> masterOff;
+    for (auto* p : impl->edit->getMasterPluginList()) if (p->isEnabled()) { p->setEnabled (false); masterOff.push_back (p); }
+    auto tmp = juce::File::createTempFile (".wav");
+    const bool ok = te::Renderer::renderToFile ({}, tmp, *impl->edit, { te::TimePosition::fromSeconds (t0), te::TimePosition::fromSeconds (t1) },
+                                                te::toBitSet (juce::Array<te::Track*> { t }), true, false, {}, false) && tmp.existsAsFile();
+    for (auto* p : off) p->setEnabled (true);
+    for (auto* p : masterOff) p->setEnabled (true);
+    clip->removeFromParent();
+    if (! ok) { tmp.deleteFile(); return fail ("Couldn't record the instrument."); }
+
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (tmp));
+    if (! rd) { tmp.deleteFile(); return fail ("Couldn't read the recording."); }
+    juce::AudioBuffer<float> all ((int) juce::jmax (1u, rd->numChannels), (int) rd->lengthInSamples);
+    rd->read (&all, 0, (int) rd->lengthInSamples, 0, true, true);
+    const double sr = rd->sampleRate;
+    rd.reset();
+    tmp.deleteFile();
+    float peak = all.getMagnitude (0, all.getNumSamples());
+    if (peak < 1.0e-4f) return fail ("The instrument made no sound. Load a sound in it first (and check it plays from the keyboard).");
+    const float gain = juce::Decibels::decibelsToGain (-1.0f) / peak;   // one level for the whole instrument: soft stays soft
+
+    juce::File root (myInstDir());
+    auto inst = root.getChildFile ("Instruments/My Instruments");
+    auto wavs = inst.getChildFile (juce::String (name));
+    wavs.deleteRecursively();
+    wavs.createDirectory();
+    juce::String sfz;
+    sfz << "// " << name << " - sampled in Roomtone from your instrument (for your own use)\n<control>\ndefault_path=" << name << "/\n"
+        << "<global>\nampeg_release=" << juce::String (juce::jlimit (0.05, 3.0, set.tailSeconds * 0.5), 2) << "\n\n";
+    juce::FlacAudioFormat flac;
+    const int slotLen = (int) (slot * sr), fade = (int) (0.05 * sr);
+    for (int l = 0; l < layers; ++l)
+        for (size_t i = 0; i < notes.size(); ++i)
+        {
+            const int s0 = (int) (((l * (double) notes.size()) + (double) i) * slot * sr);
+            const int n = juce::jmin (slotLen, all.getNumSamples() - s0);
+            if (n <= fade) continue;
+            juce::AudioBuffer<float> b (2, n);
+            for (int c = 0; c < 2; ++c) b.copyFrom (c, 0, all, juce::jmin (c, all.getNumChannels() - 1), s0, n);
+            b.applyGain (gain);
+            b.applyGainRamp (n - fade, fade, 1.0f, 0.0f);
+            const auto fn = juce::String (notes[i]).paddedLeft ('0', 3) + "_v" + juce::String (l + 1) + ".flac";
+            auto f = wavs.getChildFile (fn);
+            std::unique_ptr<juce::OutputStream> os (f.createOutputStream());
+            if (! os) return fail ("Couldn't write " + f.getFullPathName().toStdString());
+            std::unique_ptr<juce::AudioFormatWriter> w (flac.createWriterFor (os.get(), sr, 2, 24, {}, 0));
+            if (! w) return fail ("Couldn't write the samples.");
+            os.release();
+            w->writeFromAudioSampleBuffer (b, 0, n);
+            const int lo = i == 0 ? 0 : (notes[i - 1] + notes[i]) / 2 + 1, hi = i + 1 == notes.size() ? 127 : (notes[i] + notes[i + 1]) / 2;
+            const int lv = l == 0 ? 1 : (vels[layers - 1][l - 1] + vels[layers - 1][l]) / 2 + 1, hv = l + 1 == layers ? 127 : (vels[layers - 1][l] + vels[layers - 1][l + 1]) / 2;
+            sfz << "<region> sample=" << fn << " pitch_keycenter=" << notes[i] << " lokey=" << lo << " hikey=" << hi
+                << " lovel=" << lv << " hivel=" << hv << "\n";
+        }
+    auto sfzFile = inst.getChildFile (juce::String (name) + ".sfz");
+    sfzFile.replaceWithText (sfz);
+
+    // its preset: one layer playing it, like Roomtone's own instruments
+    auto presets = root.getChildFile ("Presets/My Instruments");
+    presets.createDirectory();
+    juce::DynamicObject::Ptr p = new juce::DynamicObject(), pr = new juce::DynamicObject(), src = new juce::DynamicObject();
+    p->setProperty ("name", juce::String (name));
+    p->setProperty ("category", "My Instruments");
+    p->setProperty ("author", "Me");
+    p->setProperty ("phrase", "keys");
+    for (auto [k, v] : std::initializer_list<std::pair<const char*, double>> {
+             { "rev.size", 60 }, { "rev.damp", 50 }, { "rev.predelay", 15 }, { "l1.on", 1 }, { "l1.engine", 1 }, { "l1.e1", 0 }, { "l1.e2", 50 },
+             { "l1.e3", 50 }, { "l1.e4", 0 }, { "l1.e5", 0 }, { "l1.e6", 100 }, { "l1.e7", 50 }, { "l1.e8", 100 }, { "l1.a.att", 0.001 },
+             { "l1.a.dec", 1.0 }, { "l1.a.sus", 100 }, { "l1.a.rel", juce::jlimit (0.05, 3.0, set.tailSeconds * 0.5) }, { "l1.velAmp", layers > 1 ? 40 : 85 },
+             { "l1.send1", 0 }, { "l1.voices", 24 }, { "l1.volume", 0 }, { "l1.f.type", 0 }, { "l2.on", 0 }, { "l3.on", 0 }, { "l4.on", 0 }, { "master.volume", 0 } })
+        pr->setProperty (k, v);
+    p->setProperty ("params", juce::var (pr.get()));
+    src->setProperty ("l1", juce::String (name));
+    p->setProperty ("sources", juce::var (src.get()));
+    auto presetFile = presets.getChildFile (juce::String (name) + ".json");
+    presetFile.replaceWithText (juce::JSON::toString (juce::var (p.get())));
+
+    // playable right away
+    {
+        std::lock_guard<std::mutex> g (BlendaLibrary::get().loading);
+        const int existing = BlendaLibrary::get().bank.find (name);
+        if (existing < 0) BlendaLibrary::get().bank.loadSfz (sfzFile.getFullPathName().toStdString(), name, "My Instruments");
+    }
+    addSoundPack (myInstDir(), "My Instruments");
+    return presetFile.getFullPathName().toStdString();
+}
 
 } // namespace roomtone

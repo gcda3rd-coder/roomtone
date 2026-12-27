@@ -174,7 +174,7 @@ TrackHeader::TrackHeader (View& v, int t) : track (t), view (v)
     sound.setTooltip ("This instrument's sound: click to edit it (layers, macros, morph wheel) or choose another");
     sound.onClick = [this] {
         if (view.st.isPadTrack (track)) { if (view.openPads) view.openPads (track); return; }
-        if (view.st.isFullBlendaTrack (track)) { if (view.openEdition) view.openEdition (track, -1); return; }
+        if (view.st.isFullBlendaTrack (track) || view.st.isPluginInstrumentTrack (track)) { if (view.openEdition) view.openEdition (track, -1); return; }
         if (view.st.samplerInfo (track).mode >= 0) { if (view.openSampler) view.openSampler (track); return; }
         if (view.st.canEditSound (track) && view.openSound) { view.openSound (track); return; }
         if (view.chooseSound)
@@ -322,14 +322,62 @@ void TrackHeader::resized()
     pan.setBounds (getWidth() - 50, 32, 34, 34);
 }
 
-bool TrackHeader::isInterestedInDragSource (const SourceDetails& d) { return ! LoopBrowser::effectFor (d.description).empty(); }
+bool TrackHeader::isInterestedInDragSource (const SourceDetails& d)
+{
+    return ! LoopBrowser::effectFor (d.description).empty() || ! LoopBrowser::soundFor (d.description).empty();
+}
 void TrackHeader::itemDragEnter (const SourceDetails&) { dropHover = true; repaint(); }
 void TrackHeader::itemDragExit (const SourceDetails&) { dropHover = false; repaint(); }
 void TrackHeader::itemDropped (const SourceDetails& d)
 {
     dropHover = false;
     repaint();
+    const auto snd = LoopBrowser::soundFor (d.description);
+    if (! snd.empty()) { if (view.dropSound) view.dropSound (snd, track); return; }
     if (view.dropEffect) view.dropEffect (track, LoopBrowser::effectFor (d.description));
+}
+
+// plays the track's instrument note by note and makes a Roomtone sound of it (My Instruments)
+void sampleInstrument (View& view, int track)
+{
+    auto* w = new juce::AlertWindow ("Sample this instrument",
+        "Roomtone plays the instrument on this track note by note (as it sounds now: load the sound you want first), "
+        "records each note and makes it a sound in My Instruments, for any song.\n"
+        "For your own music: sounds from paid plug-ins stay under their makers' licences.", juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor ("name", juce::String (view.st.trackInfo (track).name) + " sampled", "Name");
+    w->addComboBox ("range", { "C2 to C7 (most instruments)", "C1 to C5 (basses)", "C3 to C8 (leads, bells)", "C0 to C8 (everything)" }, "Notes");
+    w->addComboBox ("step", { "Every 3 notes (good)", "Every note (best, slower)", "Every 6 notes (quick)", "Every octave (quickest)" }, "How many");
+    w->addComboBox ("layers", { "1 loudness", "2 loudnesses (soft and hard)", "3 loudnesses" }, "Loudness layers");
+    w->addComboBox ("len", { "2 s held, 1.5 s ring (most)", "1 s held, 0.5 s ring (short sounds)", "4 s held, 3 s ring (pads)" }, "Note length");
+    w->addComboBox ("fx", { "Just the instrument", "With this track's effects" }, "Effects");
+    for (auto* id : { "range", "step", "layers", "len", "fx" }) w->getComboBoxComponent (id)->setSelectedItemIndex (0);
+    w->addButton ("Sample it", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([&view, track, w] (int res) {
+        if (res != 1) return;
+        Studio::SampleSettings s;
+        s.name = w->getTextEditorContents ("name").trim().toStdString();
+        const int range = w->getComboBoxComponent ("range")->getSelectedItemIndex();
+        const int lo[] = { 36, 24, 48, 12 }, hi[] = { 96, 72, 108, 108 };
+        s.lowNote = lo[range]; s.highNote = hi[range];
+        const int steps[] = { 3, 1, 6, 12 };
+        s.step = steps[w->getComboBoxComponent ("step")->getSelectedItemIndex()];
+        s.layers = w->getComboBoxComponent ("layers")->getSelectedItemIndex() + 1;
+        const int len = w->getComboBoxComponent ("len")->getSelectedItemIndex();
+        s.noteSeconds = len == 1 ? 1.0 : len == 2 ? 4.0 : 2.0;
+        s.tailSeconds = len == 1 ? 0.5 : len == 2 ? 3.0 : 1.5;
+        s.withEffects = w->getComboBoxComponent ("fx")->getSelectedItemIndex() == 1;
+        juce::MouseCursor::showWaitCursor();
+        std::string err;
+        const auto preset = view.st.sampleInstrument (track, s, &err);
+        juce::MouseCursor::hideWaitCursor();
+        if (preset.empty())
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't sample it", juce::String (err));
+        else
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Done: \"" + juce::String (s.name) + "\"",
+                "It's in the sounds list under My Instruments (Add track > Roomtone instrument), saved in Documents\\Roomtone\\My Instruments.");
+        if (view.changed) view.changed();
+    }), true);
 }
 
 void TrackHeader::mouseUp (const juce::MouseEvent& e)
@@ -381,6 +429,7 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
         am.addItem (599, "Write automation while playing (moves of faders and knobs)", true, view.st.automationWrite());
         m.addSubMenu ("Automation", am);
         m.addItem (4, "Duplicate track");
+        if (info.instrument) m.addItem (5, "Sample this instrument (make it a Roomtone sound)...");
         m.addItem (2, "Delete track");
         if (! view.st.trackSound (track).empty() && ! view.st.isFullBlendaTrack (track) && view.st.samplerInfo (track).mode < 0)
             m.addItem (3, "Replace with Blenda (your plugins)...");
@@ -406,6 +455,7 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
             else if (r == 3) { if (view.st.openInFullBlenda (track) && view.openEdition) view.openEdition (track, -1); }
             else if (r == 2) { view.st.deleteTrack (track); view.selectedTrack = -1; }
             else if (r == 4) { const int t = view.st.duplicateTrack (track); if (t >= 0) view.selectedTrack = t; }
+            else if (r == 5) sampleInstrument (view, track);
             else if (r >= 300 && r < 400) view.st.setNoteRepeat (track, r - 300);
             else if (r >= 400 && r < 500) view.st.setChordType (track, r - 400);
             else if (r >= 100) view.st.setTrackInput (track, r - 100);
@@ -983,7 +1033,8 @@ void Lane::showRegionMenu (const Region& r)
 
 bool Lane::isInterestedInDragSource (const SourceDetails& d)
 {
-    return LoopBrowser::loopFor (d.description) != nullptr || ! LoopBrowser::effectFor (d.description).empty();
+    return LoopBrowser::loopFor (d.description) != nullptr || ! LoopBrowser::effectFor (d.description).empty()
+           || ! LoopBrowser::soundFor (d.description).empty();
 }
 
 void Lane::itemDragMove (const SourceDetails& d)
@@ -1004,6 +1055,8 @@ void Lane::itemDropped (const SourceDetails& d)
         if (view.dropLoop) view.dropLoop (*l, track, view.snapTime (view.xToTime ((float) d.localPosition.x)));
     const auto fx = LoopBrowser::effectFor (d.description);
     if (! fx.empty() && view.dropEffect) view.dropEffect (track, fx);
+    const auto snd = LoopBrowser::soundFor (d.description);
+    if (! snd.empty() && view.dropSound) view.dropSound (snd, track);
 }
 
 bool Lane::isInterestedInFileDrag (const juce::StringArray& files)
@@ -1763,6 +1816,7 @@ StudioView::StudioView (Studio& s) : st (s)
         if (top.loopsButton.getToggleState())
         {
             loopBrowser = std::make_unique<LoopBrowser> (view);
+            loopBrowser->addSound = [this] (const std::string& what) { dropSoundOn (what, view.selectedTrack); };
             loopBrowser->addAtPlayhead = [this] (const LoopEntry& l) {
                 double at = st.position();
                 if (l.endsOnDrop)   // a riser / build: ends on the next bar line (the drop), so it starts that much earlier
@@ -1784,6 +1838,7 @@ StudioView::StudioView (Studio& s) : st (s)
         resized();
     };
     view.dropLoop = [this] (const LoopEntry& l, int t, double at) { addLoopAt (l, t, at); };
+    view.dropSound = [this] (const std::string& what, int t) { dropSoundOn (what, t); };
     view.openSampler = [this] (int t) { showSampler (t); };
     view.openSound = [this] (int t) { showSound (t); };
     view.openPads = [this] (int t) { showPads (t); };
@@ -1956,6 +2011,38 @@ void StudioView::toggleKeys (bool on)
     top.keysButton.setToggleState (on, juce::dontSendNotification);
     resized();
     grabKeyboardFocus();
+}
+
+// a sound (a Roomtone instrument preset) or "vsti:<id>" (one of your plug-in instruments): onto an instrument track,
+// replacing its instrument; anywhere else, on a new track
+void StudioView::dropSoundOn (const std::string& what, int t)
+{
+    const bool vst = what.rfind ("vsti:", 0) == 0;
+    std::string name;
+    if (vst) { for (auto& u : Studio::userPlugins()) if (u.id == what.substr (5)) name = u.name; }
+    else name = juce::File (juce::String (what)).getFileNameWithoutExtension().toStdString();
+    const bool drums = ! vst && juce::File (juce::String (what)).getParentDirectory().getFileName() == "Drums";
+    const bool replace = t >= 0 && t < st.numTracks() && st.trackInfo (t).instrument && ! st.isPadTrack (t) && st.samplerInfo (t).mode < 0;
+    if (! replace)
+    {
+        t = vst ? st.addAudioTrack (name) : st.addInstrumentTrack (name, what);
+        if (t < 0) return;
+        if (drums) { st.setTrackIsDrums (t, true); st.setTrackColour (t, 0xffe8607a); }
+        const int per = st.timeSigNumerator();
+        const double at = std::floor (st.secondsToBeats (st.position()) / per) * per;
+        if (vst) st.setTrackPluginInstrument (t, what.substr (5));
+        st.addMidiRegion (t, at, per * 4.0, drums ? DrumPanel::starterBeat (4, per) : std::vector<Note> {});
+    }
+    else
+    {
+        if (vst) st.setTrackPluginInstrument (t, what.substr (5));
+        else st.setTrackSound (t, what);
+        if (drums) st.setTrackIsDrums (t, true);
+    }
+    view.selectedTrack = t;
+    st.setLiveTrack (t);
+    refresh();
+    if (vst && view.openEdition) view.openEdition (t, -1);   // its own window
 }
 
 void StudioView::addLoopAt (const LoopEntry& l, int t, double at)
@@ -2364,6 +2451,7 @@ void StudioView::showAddTrack()
     m.addSectionHeader ("Add track");
     m.addItem (1, "Voice / Audio  (record or import)");
     m.addItem (7, "Roomtone instrument  (pianos, strings, synths, drum kits...)");
+    m.addItem (8, "Your VST3 / AU instrument  (on its own)");
     m.addItem (2, "Instrument  (Blenda: your VST3 / AUv3 instruments, blended)");
     m.addItem (20, "Instrument with a starter chord part");
     m.addItem (4, "Drums  (step sequencer for a drum plugin)");
@@ -2380,6 +2468,20 @@ void StudioView::showAddTrack()
             st.setLiveTrack (t);
             return t;
         };
+        if (r == 8)
+        {
+            juce::PopupMenu pm;
+            std::vector<Studio::UserPlugin> ins;
+            for (auto& u : Studio::userPlugins()) if (u.instrument) ins.push_back (u);
+            for (size_t i = 0; i < ins.size(); ++i) pm.addItem ((int) i + 1, juce::String (ins[i].name) + "   (" + juce::String (ins[i].maker) + ")");
+            if (ins.empty())
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No instruments found yet",
+                    "Find your plug-ins first: Browse > Effects > \"Find your plug-ins\" (double-click). Then they're listed here and in Browse > Instruments.");
+                return;
+            }
+            pm.showMenuAsync ({}, [this, ins] (int k) { if (k > 0) dropSoundOn ("vsti:" + ins[(size_t) k - 1].id, -1); });
+        }
         if (r == 7)
             showSounds ([this] (std::string path) {
                 const auto f = juce::File (juce::String (path));

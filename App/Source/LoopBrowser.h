@@ -1,6 +1,7 @@
 // The loops browser (right side): pick a category, click to hear a loop, drag it onto a track (or double-click).
 #pragma once
 #include "StudioView.h"
+#include <set>
 
 namespace roomtone::ui {
 
@@ -16,8 +17,15 @@ public:
     std::function<void()> openLooper;
     std::function<void (const std::string& kind)> addEffect;   // double-click on an effect: on the selected track
     static std::string effectFor (const juce::var& dragDescription);   // "fx:<kind>" -> the kind
+    static std::string soundFor (const juce::var& dragDescription);    // "snd:..." -> a preset path or "vsti:<id>"
+    std::function<void (const std::string& sound)> addSound;            // double-click: onto the selected track
 private:
-    int getNumRows() override { return fxMode ? (int) shownFx.size() : (int) shown.size(); }
+    int getNumRows() override { return fxMode ? (int) shownFx.size() : insMode ? (int) shownIns.size() : (int) shown.size(); }
+    struct InsRow { bool header = false; juce::String title, sub; std::string what; };   // what: preset path or "vsti:<id>"
+    std::vector<InsRow> insAll, shownIns;
+    bool insMode = true;
+    std::set<juce::String> openSections;   // instrument sections shown open (click a section's name to open / close it)
+    void fillInstruments();
     void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;
     void listBoxItemClicked (int row, const juce::MouseEvent&) override;
     void listBoxItemClicked (int row, const juce::MouseEvent&, bool onStar);

@@ -1552,6 +1552,29 @@ int main()
             std::printf ("    Bell Pad held: %.3f at 1 s, %.3f at 7 s\n", early, late);
             CHECK (late > early * 0.4f);
 
+            // sampling an instrument: Upright Piano, every octave, becomes "Sampled Piano" in My Instruments, in tune
+            {
+                roomtone::Studio sm;
+                sm.newProject (dir.getChildFile ("sm.roomtone").getFullPathName().toStdString());
+                const int it = sm.addInstrumentTrack ("Piano", ri["Upright Piano"]);
+                roomtone::Studio::setMyInstrumentsFolder (dir.getChildFile ("My Instruments").getFullPathName().toStdString());
+                roomtone::Studio::SampleSettings ss;
+                ss.name = "Sampled Piano"; ss.lowNote = 48; ss.highNote = 72; ss.step = 12; ss.noteSeconds = 1.0; ss.tailSeconds = 0.5;
+                std::string err;
+                const auto preset = sm.sampleInstrument (it, ss, &err);
+                std::printf ("  sampled an instrument: %s %s\n", preset.c_str(), err.c_str());
+                CHECK (! preset.empty() && sm.regions (it).empty());   // the notes it played are gone again
+                int listed = 0;
+                for (auto& s : roomtone::Studio::sounds()) if (s.pack == "My Instruments" && s.name == "Sampled Piano") ++listed;
+                CHECK (listed == 1);
+                juce::AudioBuffer<float> sb;
+                const double r2 = renderOne (preset, { { 60, 0, 1.0, 100 } }, sb);
+                const double got = r2 > 0 ? pitchOf (sb, r2, 0.2, 0.08) : 0;
+                const double c = got > 0 ? 1200 * std::log2 (got / 261.63) : 9999;
+                std::printf ("    Sampled Piano note 60: %.1f Hz (%+.0f cents)\n", got, c);
+                CHECK (std::abs (std::remainder (c, 1200.0)) < 30);
+            }
+
             // the same sounds in a slot of Blenda's full edition (which otherwise only hosts plugins)
             {
                 std::unique_ptr<juce::AudioProcessor> bp (roomtone::makeFullBlenda());
