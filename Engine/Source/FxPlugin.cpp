@@ -142,6 +142,7 @@ const std::vector<FxKind>& fxKinds()
                 T ("songKey", "Tune to the song's key", 1), T ("autoInput", "Auto input level", 0) } });
         }
         k.push_back ({ "lyricoreFull", "Lyricore (full suite)", "Vocal", false, {} });
+        k.push_back ({ "masterSession", "Master Session (mastering suite)", "Mastering", false, {} });
         k.push_back ({ "plugin", "Your plug-in (VST3 / AUv3)", "Plugin", false, {} });   // offered by name, from the scan
         k.push_back ({ "voiceclean", "Voice cleaner", "Vocal", false, {
             P ("noise", "Noise reduction", 0, 100, 40, " %"), P ("sense", "Noise sensitivity", 0, 100, 50, " %"),
@@ -955,7 +956,7 @@ struct HostedP : FxPlugin::Processor
     int block = 4096;
     bool ready = false;
     std::vector<float> mono;
-    HostedP() : p (makeFullLyricore()) { p->setPlayHead (&head); }
+    explicit HostedP (juce::AudioProcessor* made) : p (made) { p->setPlayHead (&head); }
     void prepare (double rate) override
     {
         sr = rate;
@@ -1243,7 +1244,8 @@ std::unique_ptr<FxPlugin::Processor> makeProcessor (const std::string& id)
 {
     if (id == "autopitch") return std::make_unique<AutoPitchP>();
     if (id == "lyricore") return std::make_unique<LyricoreP>();
-    if (id == "lyricoreFull") return std::make_unique<HostedP>();
+    if (id == "lyricoreFull") return std::make_unique<HostedP> (makeFullLyricore());
+    if (id == "masterSession") return std::make_unique<HostedP> (makeMasterSession());
     if (id == "plugin") return std::make_unique<ExternalP>();
     if (id == "micmod") return std::make_unique<MicModP>();
     if (id == "space") return std::make_unique<SpaceP>();

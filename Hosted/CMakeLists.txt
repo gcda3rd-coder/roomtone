@@ -20,3 +20,13 @@ add_library(roomtone_lyricore_full STATIC
 target_include_directories(roomtone_lyricore_full PRIVATE ${LD})
 set_source_files_properties(${LD}/PluginProcessor.cpp PROPERTIES COMPILE_DEFINITIONS "createPluginFilter=roomtoneUnusedLyricoreEntry")
 target_link_libraries(roomtone_lyricore_full PRIVATE roomtone_engine lyricore_dsp)
+
+# Master Session (GC Master Session, MIT): the mastering suite's own engine and six-page screen
+add_library(roomtone_mastersession STATIC MasterSession/MakeMasterSession.cpp)
+target_include_directories(roomtone_mastersession PRIVATE MasterSession MasterSession/src)
+target_link_libraries(roomtone_mastersession PRIVATE roomtone_engine)
+if (MSVC)
+    target_compile_options(roomtone_mastersession PRIVATE /bigobj /wd4244 /wd4267 /wd4305 /wd4996 /wd4100 /wd4456 /wd4458 /wd4189)
+else()
+    target_compile_options(roomtone_mastersession PRIVATE -w)
+endif()

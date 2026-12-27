@@ -11,6 +11,7 @@ void addBlendaSoundPack (const juce::String& name, const juce::File& presets, co
 int blendaPackSoundsForTests (juce::AudioProcessor*);
 bool blendaLoadSoundForTests (juce::AudioProcessor*, int slot, const juce::File& preset);
 juce::AudioProcessor* makeFullLyricore();   // defined in Hosted/ (Lyricore's desktop edition)
+juce::AudioProcessor* makeMasterSession();  // defined in Hosted/MasterSession (the Master Session mastering suite)
 
 // a host play head for the hosted editions: the song's tempo and where it is
 struct HostedPlayHead : juce::AudioPlayHead

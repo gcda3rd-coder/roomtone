@@ -1344,6 +1344,53 @@ int main()
         CHECK (again.hostedEdition (1, 0) != nullptr);
     }
 
+    // ---- Master Session (the mastering suite) on a track: plays, its Output knob works, its settings are saved
+    {
+        auto file = dir.getChildFile ("mastersession.roomtone");
+        auto levelOf = [&] (const juce::File& f) {
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+            if (! r) return -1.0f;
+            juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+            for (int i = 0; i < b.getNumSamples(); ++i) if (! std::isfinite (b.getSample (0, i))) return -2.0f;
+            return b.getRMSLevel (0, (int) (0.5 * r->sampleRate), (int) (1.0 * r->sampleRate));
+        };
+        float full = 0, down = 0;
+        {
+            roomtone::Studio st;
+            st.newProject (file.getFullPathName().toStdString());
+            const int v = st.addAudioTrack ("Mix");
+            st.addAudioRegion (v, dir.getChildFile ("melody.wav").getFullPathName().toStdString(), 0);
+            const int e = st.addTrackEffect (v, "masterSession");
+            auto* ms = st.hostedEdition (v, e);
+            CHECK (e == 0 && ms != nullptr && ms->getName() == "Master Session");
+            if (ms)
+            {
+                CHECK (ms->getParameters().size() > 100 && ms->hasEditor());
+                auto a = dir.getChildFile ("ms0.wav");
+                CHECK (st.renderTo (a.getFullPathName().toStdString()));
+                full = levelOf (a);
+                ms->getParameters()[0]->setValueNotifyingHost (0.5f);   // Output -12 dB
+                auto b = dir.getChildFile ("ms12.wav");
+                CHECK (st.renderTo (b.getFullPathName().toStdString()));
+                down = levelOf (b);
+                std::unique_ptr<juce::AudioProcessorEditor> ed (ms->createEditorAndMakeActive());
+                CHECK (ed != nullptr && ed->getWidth() > 500);
+                if (ed) { juce::Image im (juce::Image::ARGB, ed->getWidth(), ed->getHeight(), true); juce::Graphics g (im); ed->paintEntireComponent (g, true);
+                          im.getPixelAt (10, 10);
+                          juce::PNGImageFormat png; juce::FileOutputStream os (dir.getChildFile ("ms_screen.png")); if (os.openedOk()) { os.setPosition (0); os.truncate(); png.writeImageToStream (im, os); } }
+            }
+            std::printf ("  Master Session: level %.3f, Output -12 dB %.3f (%.1f dB)\n", full, down, 20 * std::log10 (juce::jmax (1e-6f, down) / juce::jmax (1e-6f, full)));
+            CHECK (full > 0.01f && down > 0 && down < full * 0.5f);
+            CHECK (st.save());
+        }
+        roomtone::Studio again;
+        CHECK (again.openProject (file.getFullPathName().toStdString()));
+        auto* ms2 = again.hostedEdition (0, 0);
+        CHECK (ms2 != nullptr && std::abs (ms2->getParameters()[0]->getValue() - 0.5f) < 0.01f);
+    }
+
     // ---- your own plug-ins: a VST3 effect (a test plug-in that halves the level) found by a scan, on a track, saved
     if (const juce::File plugDir ("/home/claude/testplug/b/TestGain_artefacts/Release/VST3"); plugDir.isDirectory())
     {

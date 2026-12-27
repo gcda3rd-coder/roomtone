@@ -20,7 +20,7 @@ if (WIN32 AND ROOMTONE_ASIO_SDK)
     message(STATUS "Roomtone: ASIO on (${ROOMTONE_ASIO_SDK})")
 endif()
 # Blenda's and Lyricore's full desktop editions (Hosted/), which also build on this library
-target_link_libraries(roomtone_engine PUBLIC roomtone_blenda_full roomtone_lyricore_full)
+target_link_libraries(roomtone_engine PUBLIC roomtone_blenda_full roomtone_lyricore_full roomtone_mastersession)
 target_compile_definitions(roomtone_engine INTERFACE $<TARGET_PROPERTY:roomtone_engine,COMPILE_DEFINITIONS>)
 target_include_directories(roomtone_engine INTERFACE $<TARGET_PROPERTY:roomtone_engine,INCLUDE_DIRECTORIES>)
 set_target_properties(roomtone_engine PROPERTIES POSITION_INDEPENDENT_CODE TRUE VISIBILITY_INLINES_HIDDEN TRUE

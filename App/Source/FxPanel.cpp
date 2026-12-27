@@ -476,7 +476,7 @@ void FxPanel::select (int item)
         eq->setEmbedded();
         editor = std::move (eq);
     }
-    else if (const auto k = view.st.trackEffects (track)[(size_t) selectedItem - 1]; k.kind == "lyricoreFull" || k.kind == "plugin")
+    else if (const auto k = view.st.trackEffects (track)[(size_t) selectedItem - 1]; k.kind == "lyricoreFull" || k.kind == "masterSession" || k.kind == "plugin")
     {   // Lyricore's (or your plug-in's) own screen opens in its window; here, a way back to it
         struct Open : juce::Component
         {
@@ -489,6 +489,12 @@ void FxPanel::select (int item)
                     button.setButtonText ("Open " + juce::String (k.name));
                     text.setText (juce::String (k.name) + " (your plug-in): its own screen opens in a window. Bypass, reorder and "
                                   "remove it here like any effect; its settings are saved with the song.", juce::dontSendNotification);
+                }
+                else if (k.kind == "masterSession")
+                {
+                    button.setButtonText ("Open Master Session");
+                    text.setText ("Master Session, the mastering suite: Analyze, EQ, Tone, Dynamics, Color and Finish pages, reference tracks, "
+                                  "loudness targets and its presets, on its own screen. Put it last on the master track.", juce::dontSendNotification);
                 }
                 else
                 text.setText ("Lyricore's full vocal suite: every module (EQ, de-esser, compressors, saturation, AutoPitch, cleanup, "
