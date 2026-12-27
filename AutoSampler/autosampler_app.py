@@ -51,6 +51,7 @@ class App:
         self.loop = tk.BooleanVar(value=True)
         self.decent = tk.BooleanVar(value=True)
         self.use_pixel = tk.BooleanVar(value=False)
+        self.mpc = tk.BooleanVar(value=True)
         self.to_roomtone = tk.BooleanVar(value="--roomtone" in sys.argv)
 
         top = ttk.Frame(root, padding=(14, 10))
@@ -146,6 +147,7 @@ class App:
         self.names.pack(fill="x")
         out = row(nm, "Save to", lambda f: ttk.Entry(f, textvariable=self.v["output"], width=36))
         ttk.Button(nm, text="Choose folder...", command=self.choose_out).pack(anchor="w", pady=(4, 0))
+        ttk.Checkbutton(nm, text="Also make MPC keygroup programs (.xpm + WAV, in an MPC folder)", variable=self.mpc).pack(anchor="w")
         ttk.Checkbutton(nm, text="Also write Decent Sampler presets (.dspreset)", variable=self.decent).pack(anchor="w")
         ttk.Checkbutton(nm, text="Also add each sound to Roomtone (My Instruments)", variable=self.to_roomtone).pack(anchor="w")
 
@@ -318,7 +320,7 @@ class App:
             "velocities": [int(x) for x in g("vels", "100").replace(" ", "").split(",") if x],
             "hold": float(g("hold", "2")), "release": float(g("release", "1.5")), "gap": float(g("gap", "0.15")),
             "auto_loop": self.loop.get(), "decent_sampler": self.decent.get(),
-            "channels_mode": g("channels_mode", "auto").split(" ")[0], "roomtone": self.to_roomtone.get(),
+            "channels_mode": g("channels_mode", "auto").split(" ")[0], "roomtone": self.to_roomtone.get(), "mpc": self.mpc.get(),
             "output": g("output", "~/Documents/AutoSampler"), "next_preset": how,
         }
         src = g("source", "")
@@ -370,13 +372,14 @@ class App:
         self.loop.set(bool(d.get("loop", True)))
         self.decent.set(bool(d.get("decent", True)))
         self.use_pixel.set(bool(d.get("use_pixel", False)))
+        self.mpc.set(bool(d.get("mpc", True)))
         if "--roomtone" not in sys.argv:
             self.to_roomtone.set(bool(d.get("roomtone", False)))
 
     def snapshot(self):
         d = {k: var.get() for k, var in self.v.items()}
         d.update(names=self.names.get("1.0", "end").strip(), loop=self.loop.get(), decent=self.decent.get(), use_pixel=self.use_pixel.get(),
-                 roomtone=self.to_roomtone.get())
+                 roomtone=self.to_roomtone.get(), mpc=self.mpc.get())
         return d
 
     def save_as(self):

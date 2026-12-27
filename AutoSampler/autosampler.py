@@ -281,6 +281,63 @@ def find_loop(y, sr, hold):
     return best_s, end
 
 
+def _xml(t):
+    return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def mpc_program(folder, name, regions, release, sr, samples):
+    """Akai MPC keygroup program: <folder>/<name>.xpm next to its .WAV samples (the MPC wants the upper-case .WAV).
+    Format as the MPC itself writes it (file version 2.1); one keygroup per key range, velocity layers stacked in it."""
+    os.makedirs(folder, exist_ok=True)
+    for f in os.listdir(folder):
+        if f.upper().endswith((".WAV", ".XPM")):
+            os.remove(os.path.join(folder, f))
+    env = lambda sec: math.log(min(100.0, max(0.001, sec)) / 0.001) / math.log(100.0 / 0.001)
+    groups = {}
+    for r in regions:
+        groups.setdefault((r["lo"], r["hi"]), []).append(r)
+    keygroups = sorted(groups.items())[:128]
+    L = ['<?xml version="1.0" encoding="UTF-8"?>', "<MPCVObject>", "  <Version>", "    <File_Version>2.1</File_Version>",
+         "    <Platform>Windows</Platform>", "  </Version>", '  <Program type="Keygroup">', f"    <ProgramName>{_xml(name)}</ProgramName>",
+         "    <ProgramPads-v2.11.6.6/>", "    <KeygroupPitchBendRange>0.160</KeygroupPitchBendRange>",
+         "    <KeygroupWheelToLfo>1.000000</KeygroupWheelToLfo>", "    <Instruments>"]
+    for k, ((lo, hi), layers) in enumerate(keygroups, 1):
+        layers = sorted(layers, key=lambda r: r["lv"])[:4]
+        L += [f'      <Instrument number="{k}">', f"        <LowNote>{lo}</LowNote>", f"        <HighNote>{hi}</HighNote>",
+              "        <IgnoreBaseNote>False</IgnoreBaseNote>",
+              f"        <VolumeAttack>{env(0):.6f}</VolumeAttack>", f"        <VolumeHold>{env(0):.6f}</VolumeHold>",
+              f"        <VolumeDecay>{env(0.0022861319686154):.6f}</VolumeDecay>", "        <VolumeSustain>1.000000</VolumeSustain>",
+              f"        <VolumeRelease>{env(release):.6f}</VolumeRelease>",
+              "        <ZonePlay>1</ZonePlay>", "        <TriggerMode>2</TriggerMode>",
+              '        <LFO LfoNum="0">', "          <Type>Sine</Type>", "          <Rate>0.700000</Rate>", "          <LfoPitch>0.044000</LfoPitch>",
+              "        </LFO>", "        <Layers>"]
+        for j, r in enumerate(layers, 1):
+            stem = f"{name}_{r['note']:03d}_v{r['layer']}"
+            y = samples[r["file"]]
+            sf.write(os.path.join(folder, stem + ".WAV"), y, sr, subtype="PCM_24")
+            L += [f'          <Layer number="{j}">', "            <Active>True</Active>", "            <Volume>0.784333</Volume>",
+                  "            <Pan>0.500000</Pan>", "            <Pitch>0.0</Pitch>", "            <TuneCoarse>0</TuneCoarse>",
+                  "            <TuneFine>0</TuneFine>", f"            <VelStart>{r['lv']}</VelStart>", f"            <VelEnd>{r['hv']}</VelEnd>",
+                  "            <SampleStart>0</SampleStart>", "            <SampleEnd>0</SampleEnd>", "            <LoopStart>0</LoopStart>",
+                  "            <LoopEnd>0</LoopEnd>", "            <LoopCrossfadeLength>0</LoopCrossfadeLength>", "            <LoopTune>0</LoopTune>",
+                  f"            <RootNote>{r['note'] + 1}</RootNote>", "            <KeyTrack>True</KeyTrack>",
+                  f"            <SampleName>{_xml(stem)}</SampleName>", "            <PitchRandom>0.000000</PitchRandom>",
+                  "            <VolumeRandom>0.000000</VolumeRandom>", "            <PanRandom>0.000000</PanRandom>",
+                  "            <OffsetRandom>0.000000</OffsetRandom>", "            <SampleFile></SampleFile>", "            <SliceIndex>129</SliceIndex>",
+                  "            <Direction>0</Direction>", "            <Offset>0</Offset>", "            <SliceStart>0</SliceStart>"]
+            if r.get("loop"):
+                a, b = r["loop"]
+                L += [f"            <SliceLoopStart>{a}</SliceLoopStart>", f"            <SliceEnd>{b}</SliceEnd>", "            <SliceLoop>1</SliceLoop>",
+                      f"            <SliceLoopCrossFadeLength>{int(0.05 * sr)}</SliceLoopCrossFadeLength>",
+                      "            <SliceTailPosition>0.500000</SliceTailPosition>", "            <SliceTailLength>0.000000</SliceTailLength>"]
+            else:
+                L += [f"            <SliceEnd>{len(y)}</SliceEnd>", "            <SliceLoop>0</SliceLoop>"]
+            L.append("          </Layer>")
+        L += ["        </Layers>", "      </Instrument>"]
+    L += ["    </Instruments>", f"    <KeygroupNumKeygroups>{len(keygroups)}</KeygroupNumKeygroups>", "  </Program>", "</MPCVObject>"]
+    open(os.path.join(folder, name + ".xpm"), "w", encoding="utf-8", newline="\n").write("\n".join(L) + "\n")
+
+
 def decent_sampler(path, name, regions, release):
     """a Decent Sampler preset (.dspreset) beside the samples, for other samplers"""
     rows = "\n".join(
@@ -330,7 +387,7 @@ def sample_preset(rig, cfg, name, out_root):
         os.remove(os.path.join(wav_dir, f))
     lines = [f"// {name} - sampled with AutoSampler (for your own use)", "<control>", f"default_path={name}/", "<global>",
              f"ampeg_release={min(3.0, max(0.05, release * 0.5)):.2f}", ""]
-    regions = []
+    regions, samples = [], {}
     bounds = [0] + [(notes[i] + notes[i + 1]) // 2 + 1 for i in range(len(notes) - 1)] + [128]
     vb = [1] + [(vels[i] + vels[i + 1]) // 2 + 1 for i in range(len(vels) - 1)] + [128]
     for li in range(len(vels)):
@@ -344,10 +401,14 @@ def sample_preset(rig, cfg, name, out_root):
             lp = f" loop_mode=loop_continuous loop_start={loop[0]} loop_end={loop[1]}" if loop else ""
             lines.append(f"<region> sample={fn} pitch_keycenter={n} lokey={bounds[i]} hikey={bounds[i + 1] - 1} "
                          f"lovel={vb[li]} hivel={vb[li + 1] - 1}{lp}")
-            regions.append({"file": fn, "note": n, "lo": bounds[i], "hi": bounds[i + 1] - 1, "lv": vb[li], "hv": vb[li + 1] - 1, "loop": loop})
+            regions.append({"file": fn, "note": n, "layer": li + 1, "lo": bounds[i], "hi": bounds[i + 1] - 1, "lv": vb[li], "hv": vb[li + 1] - 1, "loop": loop})
+            if cfg.get("mpc", True):
+                samples[fn] = y
     open(os.path.join(inst, name + ".sfz"), "w").write("\n".join(lines) + "\n")
     if cfg.get("decent_sampler", True):
         decent_sampler(os.path.join(inst, name + ".dspreset"), name, regions, min(3.0, max(0.05, release * 0.5)))
+    if cfg.get("mpc", True):
+        mpc_program(os.path.join(inst, "MPC", name), name, regions, min(3.0, max(0.05, release * 0.5)), rig.sr, samples)
     print(f"  ok {name}: {len(notes) * len(vels)} samples -> {inst}", flush=True)
     if cfg.get("roomtone"):
         add_to_roomtone(cfg, name, inst, release, len(vels))

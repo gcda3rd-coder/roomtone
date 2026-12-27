@@ -30,3 +30,12 @@ Command line (same engine): `python autosampler.py run settings.json` (see examp
 - **Hardware synth:** set *Sample* to "a hardware synth or MIDI instrument", pick your MIDI out and the audio input it's plugged into, and how presets change (program change is easiest).
 - **Mono or stereo:** *Channels* on "auto" records mono when the sound has no real stereo width (bass guitars, 808s, most leads) and stereo otherwise. You can force mono or stereo.
 - **Roomtone:** tick "Also add each sound to Roomtone" and each sampled sound also goes into Roomtone's My Instruments (restart Roomtone to see it). In Roomtone, Menu > AutoSampler opens this app with that box ticked.
+
+## Straight into your MPC
+
+"Also make MPC keygroup programs" is on by default. Each sound gets its own folder, `<Save to>/<Instrument name>/MPC/<sound>/`, holding a `.xpm` keygroup program and its `.WAV` samples (24-bit, one keygroup per sampled note, velocity layers stacked, loops kept).
+
+- **MPC standalone (Live, One, Key, X):** copy the sound's folder to your SD card or USB drive (or the MPC's internal drive), then on the MPC browse to it and load the `.xpm`.
+- **MPC software:** drag the `.xpm` into the browser or onto a track.
+
+Keep the `.xpm` and its `.WAV` files in the same folder. The MPC finds the samples next to the program.
