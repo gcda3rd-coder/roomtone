@@ -24,3 +24,9 @@ before each preset. *Pick* buttons: point at the spot within 3 seconds.
 Sounds from paid instruments stay under their makers' licences: for your own music.
 
 Command line (same engine): `python autosampler.py run settings.json` (see example-config.json), `pick`, `devices`, `test`.
+
+## Hardware synths, mono, Roomtone
+
+- **Hardware synth:** set *Sample* to "a hardware synth or MIDI instrument", pick your MIDI out and the audio input it's plugged into, and how presets change (program change is easiest).
+- **Mono or stereo:** *Channels* on "auto" records mono when the sound has no real stereo width (bass guitars, 808s, most leads) and stereo otherwise. You can force mono or stereo.
+- **Roomtone:** tick "Also add each sound to Roomtone" and each sampled sound also goes into Roomtone's My Instruments (restart Roomtone to see it). In Roomtone, Menu > AutoSampler opens this app with that box ticked.
