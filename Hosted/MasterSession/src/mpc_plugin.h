@@ -26,6 +26,9 @@
 #include "mpc_mpe.h"
 
 #include <atomic>
+#if defined(__SSE__) || defined(_M_X64) || defined(__x86_64__)
+  #include <xmmintrin.h>
+#endif
 #include <cstdarg>
 #include <cmath>
 #include <cstdint>
@@ -109,8 +112,9 @@ public:
     }
 private:
 #if defined(__SSE__) || defined(_M_X64) || defined(__x86_64__)
-    static uint32_t getMxcsr() { uint32_t v; __asm__ __volatile__("stmxcsr %0" : "=m"(v)); return v; }
-    static void setMxcsr(uint32_t v) { __asm__ __volatile__("ldmxcsr %0" : : "m"(v)); }
+    // _mm_getcsr / _mm_setcsr: the same MXCSR access, and they also build with MSVC (Roomtone's Windows build)
+    static uint32_t getMxcsr() { return (uint32_t)_mm_getcsr(); }
+    static void setMxcsr(uint32_t v) { _mm_setcsr(v); }
 #endif
     uint64_t saved_ = 0;
 };
