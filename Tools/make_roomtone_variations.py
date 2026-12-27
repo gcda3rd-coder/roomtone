@@ -53,12 +53,21 @@ def make(src, name, category=None, params=None, extra_layers=(), tags=(), macros
         j["sources"][lay] = o["sources"]["l1"]
     if macros is not None: j["macros"] = macros
     out = os.path.join(P, j["category"], name + ".json")
+    if os.path.exists(out) or name in base:   # an instrument already has that name: another word for the same idea
+        for a, b in ALT.items():
+            if name.endswith(" " + a):
+                name = name[: -len(a)] + b
+                break
+        j["name"] = name
+        out = os.path.join(P, j["category"], name + ".json")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     assert not os.path.exists(out), out
     json.dump(j, open(out, "w"), indent=1)
     made.append((j["category"], name))
 
 made = []
+ALT = {"Vibrato": "Singing", "Soft": "Mellow", "Wide": "Spread", "Lo-Fi": "Dusty", "Octaves": "Doubled", "Swell": "Bloom",
+       "Short": "Staccato", "Echo": "Tail", "Tremolo": "Pulse", "Sub Octave": "Deep"}
 SHORT = {"Click Bass", "Contrabass Pizzicato", "Cello Pizzicato", "Violin Pizzicato", "Violin Spiccato",
          "Trumpet Staccato", "Harp", "Kalimba", "Plucked Guitar", "Marimba", "Steel Tongue Drum", "Toy Glockenspiel",
          "Tubular Bells"}

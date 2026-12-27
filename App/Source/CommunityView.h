@@ -71,7 +71,10 @@ private:
     void showServerSetup();
     void showSignIn();
     void loadFeed (bool following, bool mine);
-    void loadFeedRows (bool following, bool mine);   // the songs (after Heat of the Day on the home screen)
+    void loadFeedRows (bool following, bool mine);
+    void loadHome (int step, bool following, bool mine);   // the home screen's sections, in order
+    void addHeader (const juce::String& head, const juce::String& sub);
+    void showTag (const juce::String& tag);   // the songs (after Heat of the Day on the home screen)
     void loadShared();
     void loadVideos();
     void postVideo();

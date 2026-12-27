@@ -715,3 +715,58 @@ create policy "roomtone write own videos" on storage.objects for insert to authe
     with check (bucket_id = 'videos' and (storage.foldername (name))[1] = auth.uid ()::text and public.videos_open ());
 create policy "roomtone delete videos" on storage.objects for delete to authenticated
     using (bucket_id = 'videos' and ((storage.foldername (name))[1] = auth.uid ()::text or public.am_admin ()));
+
+-- ---------------------------------------------------------------- the home screen
+-- the weekly challenge (the admin sets it: a title, a few words, and the tag entries use)
+insert into public.community_settings (key, value) values ('challenge', 'null') on conflict (key) do nothing;
+
+-- songs with a tag, or the ones open for remix (newest first), like the feed
+drop function if exists public.browse (text, boolean, int);
+create or replace function public.browse (tag text default null, remixable boolean default false, n int default 10)
+returns table (id uuid, owner uuid, username text, display_name text, title text, description text, tags text[],
+               audio_path text, duration_s real, bpm real, song_key text, allow_remix boolean, project_path text,
+               remix_of uuid, remix_of_title text, remix_of_username text, plays int, created_at timestamptz,
+               likes bigint, comments bigint, liked boolean)
+language sql stable security invoker set search_path = public as $$
+    select s.id, s.owner, p.username, p.display_name, s.title, s.description, s.tags, s.audio_path, s.duration_s, s.bpm,
+           s.song_key, s.allow_remix, s.project_path, s.remix_of, o.title, op.username, s.plays, s.created_at,
+           (select count (*) from public.likes l where l.song_id = s.id),
+           (select count (*) from public.comments c where c.song_id = s.id),
+           exists (select 1 from public.likes l where l.song_id = s.id and l.user_id = auth.uid ())
+      from public.songs s
+      join public.profiles p on p.id = s.owner
+      left join public.songs o on o.id = s.remix_of
+      left join public.profiles op on op.id = o.owner
+     where not s.hidden
+       and (tag is null or lower (tag) = any (select lower (t) from unnest (s.tags) t))
+       and (not remixable or s.allow_remix)
+       and not public.blocked_between (auth.uid (), s.owner)
+     order by s.created_at desc
+     limit least (greatest (n, 1), 50);
+$$;
+
+-- the tags people use most (last 60 days): the genre chips
+create or replace function public.top_tags (n int default 12)
+returns table (tag text, songs bigint)
+language sql stable security definer set search_path = public as $$
+    select lower (t), count (*) from public.songs s, unnest (s.tags) t
+     where not s.hidden and s.created_at > now () - interval '60 days'
+     group by lower (t) order by count (*) desc, lower (t) limit least (greatest (n, 1), 30);
+$$;
+
+-- people to follow: members who've published lately that you don't follow yet
+create or replace function public.suggested_creators (n int default 6)
+returns table (id uuid, username text, display_name text, songs bigint, followers bigint)
+language sql stable security definer set search_path = public as $$
+    select p.id, p.username, p.display_name,
+           (select count (*) from public.songs s where s.owner = p.id and not s.hidden),
+           (select count (*) from public.follows f where f.followee = p.id)
+      from public.profiles p
+     where p.id <> auth.uid ()
+       and not exists (select 1 from public.follows f where f.follower = auth.uid () and f.followee = p.id)
+       and not public.blocked_between (auth.uid (), p.id)
+       and exists (select 1 from public.songs s where s.owner = p.id and not s.hidden and s.created_at > now () - interval '90 days')
+     order by (select max (s.created_at) from public.songs s where s.owner = p.id) desc
+     limit least (greatest (n, 1), 20);
+$$;
+grant execute on function public.browse (text, boolean, int), public.top_tags (int), public.suggested_creators (int) to authenticated;

@@ -103,6 +103,16 @@ def main():
         as_user(mia); ok(q("update public.songs set hidden = false where id = %s", song) == "ERR new row violates row-level security policy for table \"songs\"" or
                          q("select hidden from public.songs where id=%s", song)[0][0], "the owner can't unhide it")
 
+        # the home screen: tags, remixable songs, people to follow, the challenge setting
+        as_user(jay)
+        q("select 1")
+        ok(isinstance(q("select * from public.top_tags()"), list), "top tags")
+        ok(isinstance(q("select * from public.browse(null, true)"), list), "open for remix")
+        sc = q("select username from public.suggested_creators()")
+        ok(isinstance(sc, list), f"creators to follow: {sc}")
+        as_user(admin)
+        ok(q("update public.community_settings set value = %s where key = 'challenge'", '{"title":"Kalimba week","tag":"kalimbaweek","about":"x"}') == 1, "the admin sets the challenge")
+
         # short videos: post, view counting, report hides at once, approval, expiry, the free-plan guard
         as_user(mia)
         ok(str(q("insert into public.videos (owner, title, video_path, duration_s, size_bytes) values (%s, 'Long', %s, 45, 1000)", mia, f"{mia}/l.mp4")).startswith("ERR"), "videos: no longer than 30 seconds")

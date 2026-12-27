@@ -29,7 +29,8 @@ import make_roomtone_presets as mrp  # noqa: E402
 CC0 = "CC0 1.0 (public domain)"
 FS = os.path.join(A.sources, "Freesound")
 fs_credits = json.load(open(os.path.join(FS, "credits.json"))) if os.path.isdir(FS) else {}
-bl.SOURCES = {"VSCO": ("git", "VSCO-2-CE", "Versilian Studios Chamber Orchestra 2 Community Edition, CC0 1.0")}
+bl.SOURCES = {"VSCO": ("git", "VSCO-2-CE", "Versilian Studios Chamber Orchestra 2 Community Edition, CC0 1.0"),
+              "VCSL": ("git", "VCSL", "Versilian Community Sample Library (VCSL) by Versilian Studios, CC0 1.0")}
 
 
 def fs_source(folder):
@@ -114,6 +115,35 @@ rec("Wine Glass", "Mallets & Bells", F("Wine Glass"), r".", loop=True, maxlen=6,
 rec("Mono-Poly Bass", "Basses", F("Mono-Poly Bass"), r".", maxlen=3, layers=1, rr=1)
 rec("Click Bass", "Basses", F("Click Bass"), r".", maxlen=3, layers=1, rr=1)
 rec("Double Bass", "Basses", F("Double Bass"), r".", maxlen=4, layers=1, rr=1)
+
+
+# ---------------------------------------------------------------- VCSL (Versilian Community Sample Library, CC0)
+rec("Steinway Grand", "Pianos", "VCSL", r"Grand Piano, Steinway B/.*NoSus_Close", maxlen=12, layers=3, rr=1)
+rec("Kawai Grand", "Pianos", "VCSL", r"Grand Piano, Kawai/", exclude=r"_rel_|Rel|Legacy", maxlen=12, layers=4, rr=1)
+rec("Yamaha Upright", "Pianos", "VCSL", r"Upright Piano, Yamaha/", exclude=r"_Rel_", maxlen=10, layers=3, rr=1)
+rec("FM Piano", "Keys", "VCSL", r"TX81Z/FM Piano/", maxlen=6, layers=3, rr=1)
+rec("Clavisynth", "Keys", "VCSL", r"TX81Z/Clavisynth/", maxlen=5, layers=3, rr=1)
+rec("Harpsichord", "Keys", "VCSL", r"Harpsichord, Flemish/", exclude=r"Rel", maxlen=6, layers=2, rr=1)
+rec("Renaissance Organ", "Keys", "VCSL", r"Renaissance Organ/.*8foot", loop=True, maxlen=6, layers=1, rr=1, rel_ms=80)
+rec("Concert Harp", "Plucked", "VCSL", r"Concert Harp/", maxlen=8, layers=2, rr=1)
+rec("Folk Harp", "Plucked", "VCSL", r"Folk Harp/.*_Normal_", maxlen=8, layers=2, rr=1)
+rec("Strumstick", "Plucked", "VCSL", r"Strumstick/.*Finger", maxlen=6, layers=2, rr=1)
+rec("Dan Tranh", "Plucked", "VCSL", r"Dan Tranh/.*/[A-G]#?\d_", exclude=r"FX|Gliss", maxlen=6, layers=2, rr=1)
+rec("Plucked Psaltery", "Plucked", "VCSL", r"Psaltery, Bowed and Plucked/.*Pluck", maxlen=5, layers=1, rr=1)
+rec("Bowed Psaltery", "Strings", "VCSL", r"Psaltery, Bowed and Plucked/.*LongBow", loop=True, maxlen=6, layers=1, rr=1)
+rec("Vibraphone", "Mallets & Bells", "VCSL", r"Struck Idiophones/Vibraphone/", exclude=r"bowed", maxlen=8, layers=3, rr=1, inharmonic=True)
+rec("Bowed Vibraphone", "Mallets & Bells", "VCSL", r"Struck Idiophones/Vibraphone/.*bowed", maxlen=8, layers=1, rr=1, inharmonic=True)
+rec("Xylophone", "Mallets & Bells", "VCSL", r"Struck Idiophones/Xylophone/.*(near|close|Main|far)", maxlen=3, layers=2, rr=1)
+rec("Glockenspiel", "Mallets & Bells", "VCSL", r"Struck Idiophones/Glockenspiel/", maxlen=5, layers=2, rr=1)
+rec("Balafon", "Mallets & Bells", "VCSL", r"Struck Idiophones/Balafon/", maxlen=3, layers=2, rr=1)
+rec("Hand Chimes", "Mallets & Bells", "VCSL", r"Hand Chimes/", maxlen=8, layers=1, rr=1, inharmonic=True)
+rec("Mbira", "Mallets & Bells", "VCSL", r"Mbira dzaVadzimu Nyamaropa", maxlen=5, layers=1, rr=1)
+rec("Tenor Saxophone", "Woodwinds", "VCSL", r"Tenor Saxophone/.*_NV_Main_", loop=True, maxlen=6, layers=2, rr=1)
+rec("Saxello", "Woodwinds", "VCSL", r"Saxello/.*SusNV_MainSpirit", loop=True, maxlen=6, layers=2, rr=1)
+rec("Alto Recorder", "Woodwinds", "VCSL", r"Baroque Alto Recorder/.*_Sus_", loop=True, maxlen=5, layers=1, rr=1)
+rec("Ocarina", "Woodwinds", "VCSL", r"Ocarina, Typical/.*_Sus_", exclude=r"_rel", loop=True, maxlen=5, layers=1, rr=1)
+rec("Harmonica", "Woodwinds", "VCSL", r"Harmonica-Hohner-Special20-C/.*_Normal_[A-G]", loop=True, maxlen=5, layers=1, rr=1)
+rec("Harmonica Vibrato", "Woodwinds", "VCSL", r"Harmonica-Hohner-Special20-C/.*_Vib_[A-G]", loop=True, maxlen=5, layers=1, rr=1)
 
 
 def check_pitch(r):

@@ -987,10 +987,7 @@ void CommunityView::loadFeed (bool following, bool mine)
             if (! hsp || hsp->generation != hgen) return;
             if (r.ok() && r.json.size() > 0)
             {
-                auto head = std::make_unique<TextRow> (juce::String::fromUTF8 ("\xf0\x9f\x94\xa5 Heat of the Day"),
-                                                       "The most listened-to songs over the last 24 hours. Updated every hour.");
-                head->card = false;
-                hsp->addRow (std::move (head), 56);
+                hsp->addHeader (juce::String::fromUTF8 ("\xf0\x9f\x94\xa5 Heat of the Day"), "The most listened-to songs over the last 24 hours. Updated every hour.");
                 int rank = 0;
                 if (auto* a = r.json.getArray())
                     for (auto s : *a)
@@ -998,11 +995,8 @@ void CommunityView::loadFeed (bool following, bool mine)
                         if (auto* o = s.getDynamicObject()) o->setProperty ("heatRank", ++rank);
                         hsp->addRow (std::make_unique<SongRow> (*hsp, s), 116);
                     }
-                auto newest = std::make_unique<TextRow> ("Newest", "Everyone's latest songs.");
-                newest->card = false;
-                hsp->addRow (std::move (newest), 50);
             }
-            hsp->loadFeedRows (following, mine);
+            hsp->loadHome (0, following, mine);
         });
         return;
     }
@@ -1569,6 +1563,179 @@ void CommunityView::reviewVideos()
                 }, 90);
                 sp->addRow (std::move (row), 74);
             }
+    });
+}
+
+
+void CommunityView::addHeader (const juce::String& head, const juce::String& sub)
+{
+    auto h = std::make_unique<TextRow> (head, sub);
+    h->card = false;
+    addRow (std::move (h), 56);
+}
+
+// the home screen's sections, one after another (each waits for the one before, so they stay in order)
+void CommunityView::loadHome (int step, bool following, bool mine)
+{
+    juce::Component::SafePointer<CommunityView> sp (this);
+    const int gen = generation;
+    auto next = [sp, gen, step, following, mine] { if (sp && sp->generation == gen) sp->loadHome (step + 1, following, mine); };
+    auto alive = [sp, gen] { return sp != nullptr && sp->generation == gen; };
+    auto songs = [sp] (const juce::var& list, int maxRows) {
+        int n = 0;
+        if (auto* a = list.getArray())
+            for (auto& s : *a) if (n++ < maxRows) sp->addRow (std::make_unique<SongRow> (*sp, s), 116);
+    };
+    switch (step)
+    {
+        case 0:   // the weekly challenge
+            get ("community_settings?key=eq.challenge&select=value", [=] (const Result& r) {
+                if (! alive()) return;
+                const auto c = r.ok() && r.json.size() > 0 ? r.json[0]["value"] : juce::var();
+                const auto setIt = [sp] {
+                    Ask::show ("Weekly challenge", "Give everyone something to make this week. Entries are songs with the challenge's tag.",
+                               { { "title", "Title", "" }, { "about", "What to make", "", false, true }, { "tag", "Tag (one word)", "" } }, "Start it", [sp] (auto f) {
+                        const auto tag = f["tag"].trim().removeCharacters (" #").toLowerCase();
+                        const bool clear = f["title"].trim().isEmpty() || tag.isEmpty();
+                        juce::var v = clear ? juce::var() : obj ({ { "title", f["title"].trim() }, { "about", f["about"].trim() }, { "tag", tag } });
+                        patch ("community_settings?key=eq.challenge", obj ({ { "value", v } }), [sp] (const Result& r2) {
+                            if (! r2.ok()) problem ("Couldn't set it", r2.error); if (sp) sp->refresh(); });
+                    });
+                };
+                if (c.isObject() && c["title"].toString().isNotEmpty())
+                {
+                    const auto tag = c["tag"].toString();
+                    auto row = std::make_unique<TextRow> (juce::String::fromUTF8 ("\xf0\x9f\x8f\x86 Weekly Challenge: ") + c["title"].toString(),
+                        c["about"].toString() + "\nTo enter: publish a song with the tag #" + tag + ".");
+                    row->headColour = juce::Colour (0xfff2a65a);
+                    row->add ("Enter...", [sp] { if (sp) sp->publish(); }, 90);
+                    row->add ("All entries", [sp, tag] { if (sp) sp->showTag (tag); }, 100);
+                    if (me().admin) row->add ("Change...", setIt, 90);
+                    sp->addRow (std::move (row), 92);
+                    rpc ("browse", obj ({ { "tag", tag }, { "n", 3 } }), [=] (const Result& e) { if (! alive()) return; if (e.ok()) songs (e.json, 3); next(); });
+                    return;
+                }
+                if (me().admin)
+                {
+                    auto row = std::make_unique<TextRow> (juce::String::fromUTF8 ("\xf0\x9f\x8f\x86 Weekly Challenge"),
+                                                          "No challenge running. Start one: a theme for everyone to make a song about this week.");
+                    row->add ("Start one...", setIt, 110);
+                    sp->addRow (std::move (row), 80);
+                }
+                next();
+            });
+            return;
+        case 1:   // from people you follow
+            rpc ("feed", obj ({ { "following_only", true }, { "n", 3 } }), [=] (const Result& r) {
+                if (! alive()) return;
+                bool any = false;
+                if (auto* a = r.ok() ? r.json.getArray() : nullptr)
+                    for (auto& s : *a) if (s["owner"].toString() != me().id) any = true;
+                if (any)
+                {
+                    sp->addHeader (juce::String::fromUTF8 ("\xf0\x9f\x91\xa5 From people you follow"), "Their latest songs.");
+                    if (auto* a = r.json.getArray())
+                        for (auto& s : *a) if (s["owner"].toString() != me().id) sp->addRow (std::make_unique<SongRow> (*sp, s), 116);
+                }
+                next();
+            });
+            return;
+        case 2:   // open for remix
+            rpc ("browse", obj ({ { "remixable", true }, { "n", 3 } }), [=] (const Result& r) {
+                if (! alive()) return;
+                if (r.ok() && r.json.size() > 0)
+                {
+                    sp->addHeader (juce::String::fromUTF8 ("\xf0\x9f\x8e\x9b Open for remix"), "Their makers share the tracks: press Remix to make your own version.");
+                    songs (r.json, 3);
+                }
+                next();
+            });
+            return;
+        case 3:   // latest videos
+            get ("videos?select=id,title,video_path,duration_s,views,created_at,profiles(username)&order=created_at.desc&limit=2", [=] (const Result& r) {
+                if (! alive()) return;
+                if (r.ok() && r.json.size() > 0)
+                {
+                    sp->addHeader (juce::String::fromUTF8 ("\xf0\x9f\x8e\xac Latest videos"), "Short clips from the community.");
+                    if (auto* a = r.json.getArray())
+                        for (auto& v : *a)
+                        {
+                            const auto id = v["id"].toString(), path = v["video_path"].toString();
+                            auto row = std::make_unique<TextRow> (v["title"].toString(), "@" + v["profiles"]["username"].toString() + "  -  "
+                                + juce::String ((int) (double) v["duration_s"]) + " s  -  " + v["views"].toString() + " views  -  " + ago (v["created_at"]));
+                            row->add ("Watch", [id, path] { watchVideo (id, path); }, 90);
+                            row->add ("All videos", [sp] { if (sp) sp->showPage (videos); }, 100);
+                            sp->addRow (std::move (row), 70);
+                        }
+                }
+                next();
+            });
+            return;
+        case 4:   // genres
+            rpc ("top_tags", obj ({ { "n", 6 } }), [=] (const Result& r) {
+                if (! alive()) return;
+                if (r.ok() && r.json.size() > 0)
+                {
+                    auto row = std::make_unique<TextRow> (juce::String::fromUTF8 ("\xf0\x9f\x8f\xb7 Browse by genre"), "The tags people use most.");
+                    if (auto* a = r.json.getArray())
+                        for (int i = a->size(); --i >= 0;)   // buttons are laid out right to left
+                        {
+                            const auto tag = (*a)[i]["tag"].toString();
+                            row->add ("#" + tag, [sp, tag] { if (sp) sp->showTag (tag); }, juce::jlimit (70, 130, 18 + tag.length() * 9));
+                        }
+                    sp->addRow (std::move (row), 70);
+                }
+                next();
+            });
+            return;
+        case 5:   // creators to follow
+            rpc ("suggested_creators", obj ({ { "n", 4 } }), [=] (const Result& r) {
+                if (! alive()) return;
+                if (r.ok() && r.json.size() > 0)
+                {
+                    sp->addHeader (juce::String::fromUTF8 ("\xe2\x9c\xa8 Creators to follow"), "Members who've been making music lately.");
+                    if (auto* a = r.json.getArray())
+                        for (auto& c : *a)
+                        {
+                            const auto uid = c["id"].toString(), name = c["username"].toString();
+                            auto row = std::make_unique<TextRow> ("@" + name + (c["display_name"].toString().isNotEmpty() && c["display_name"].toString() != name
+                                                                                ? "   " + c["display_name"].toString() : juce::String()),
+                                c["songs"].toString() + " songs  -  " + c["followers"].toString() + " followers");
+                            auto* fb = row->add ("Follow", {}, 90);
+                            juce::Component::SafePointer<juce::TextButton> b (fb);
+                            fb->onClick = [b, uid] {
+                                post ("follows", obj ({ { "follower", me().id }, { "followee", uid } }), [b] (const Result& res) {
+                                    if (! res.ok()) problem ("Couldn't follow", res.error); else if (b) { b->setButtonText ("Following"); b->setEnabled (false); } }, false);
+                            };
+                            row->add ("Songs", [sp, uid, name] { if (sp) sp->showUser (uid, name); }, 80);
+                            sp->addRow (std::move (row), 64);
+                        }
+                }
+                next();
+            });
+            return;
+        default:
+            addHeader (juce::String::fromUTF8 ("\xf0\x9f\x86\x95 Newest songs"), "Everyone's latest.");
+            loadFeedRows (following, mine);
+            return;
+    }
+}
+
+void CommunityView::showTag (const juce::String& tag)
+{
+    ++generation;
+    clearRows();
+    title.setText ("#" + tag, juce::dontSendNotification);
+    juce::Component::SafePointer<CommunityView> sp (this);
+    auto back = std::make_unique<TextRow> ("Songs tagged #" + tag, "Newest first. Tag your own songs when you publish them.");
+    back->add ("Back home", [sp] { if (sp) sp->showPage (feedAll); }, 110);
+    addRow (std::move (back), 70);
+    rpc ("browse", obj ({ { "tag", tag }, { "n", 50 } }), [sp, gen = generation] (const Result& r) {
+        if (! sp || sp->generation != gen) return;
+        if (! r.ok()) { sp->setStatus (r.error, true); return; }
+        sp->setStatus (juce::String (r.json.size()) + (r.json.size() == 1 ? " song" : " songs"));
+        if (auto* a = r.json.getArray())
+            for (auto& s : *a) sp->addRow (std::make_unique<SongRow> (*sp, s), 116);
     });
 }
 
