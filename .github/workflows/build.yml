@@ -37,6 +37,11 @@ jobs:
         run: |
           exe=$(find build -name 'roomtone_engine_check*' -type f \( -perm -u+x -o -name '*.exe' \) | head -1)
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "$exe"; else "$exe"; fi
+      - name: Record check (recording through a simulated audio interface)
+        shell: bash
+        run: |
+          exe=$(find build -name 'roomtone_record_check*' -type f \( -perm -u+x -o -name '*.exe' \) | head -1)
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "$exe"; else "$exe"; fi
       - name: Effects tests (6-band EQ, crossover, multiband compressor)
         shell: bash
         run: |

@@ -43,3 +43,7 @@ target_link_libraries(roomtone_community_check PRIVATE roomtone_engine)
 # makes the loop library (run by hand; the loops are kept in the repository)
 add_executable(roomtone_make_loops EXCLUDE_FROM_ALL ../Tools/MakeLoops.cpp)
 target_link_libraries(roomtone_make_loops PRIVATE roomtone_engine)
+
+# recording through a simulated audio interface
+add_executable(roomtone_record_check ../Tests/RecordCheck.cpp)
+target_link_libraries(roomtone_record_check PRIVATE roomtone_engine)

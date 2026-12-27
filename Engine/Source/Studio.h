@@ -338,6 +338,7 @@ public:
     std::vector<std::string> autoMix();
 
     juce::AudioDeviceManager& audioDevices();     // for the audio settings dialog
+    void* engineForTests();                       // the tracktion::Engine (tests drive a simulated audio interface)
 
     std::function<void()> onChange;   // fires (on the message thread) after the song changes
 

@@ -298,6 +298,7 @@ struct Studio::Impl : private juce::ChangeListener
         edit->editFileRetriever = [this] { return file; };
         for (auto* t : te::getAudioTracks (*edit))   // songs made before the EQ get one
             eq (t, true);
+        applyLowLatency (false);   // plug-ins left off by a recording that didn't finish: back on
         edit->getUndoManager().clearUndoHistory();
         edit->resetChangedStatus();
         syncKey();
@@ -1028,6 +1029,8 @@ std::string Studio::inputLabel (const std::vector<int>& deviceChannels)
 std::vector<std::string> Studio::audioInputs() const
 {
     std::vector<std::string> out;
+    if (! impl->edit) return out;
+    impl->edit->getTransport().ensureContextAllocated();   // the inputs belong to the playback context
     for (auto* in : impl->edit->getAllInputDevices())
         if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice && in->getInputDevice().isEnabled())
         {
@@ -1886,15 +1889,26 @@ void Studio::setLowLatencyMonitoring (bool on)
 void Studio::Impl::applyLowLatency (bool active)
 {
     if (! edit) return;
+    // switches plug-ins that delay the sound off on armed tracks while recording (and back on after). It never touches
+    // the audio device (Tracktion's own low-latency mode changes the buffer size, which reopens the device and loses
+    // the recording). Done before recording starts and after it stops, so the take isn't interrupted.
     const bool want = active && (bool) edit->state.getProperty ("roomtoneLowLatency", true);
-    juce::Array<te::EditItemID> delayers;
-    if (want)
-        for (int i = 0; i < owner.numTracks(); ++i)
-            if (auto* t = track (i); t && (bool) t->state.getProperty ("roomtoneArmed", false))
-                for (auto* p : t->pluginList.getPlugins())
-                    if (p->getLatencySeconds() > 0.0005) delayers.add (p->itemID);
-    if (want != edit->getLowLatencyMonitoring() || want)
-        edit->setLowLatencyMonitoring (want && ! delayers.isEmpty(), delayers);
+    for (int i = 0; i < owner.numTracks(); ++i)
+        if (auto* t = track (i))
+            for (auto* p : t->pluginList.getPlugins())
+            {
+                const bool bypassedByUs = (bool) p->state.getProperty ("roomtoneLLOff", false);
+                if (want && (bool) t->state.getProperty ("roomtoneArmed", false) && p->isEnabled() && p->getLatencySeconds() > 0.0005)
+                {
+                    p->state.setProperty ("roomtoneLLOff", true, nullptr);
+                    p->setEnabled (false);
+                }
+                else if (! want && bypassedByUs)
+                {
+                    p->state.removeProperty ("roomtoneLLOff", nullptr);
+                    p->setEnabled (true);
+                }
+            }
 }
 
 double Studio::Impl::barSeconds() const
@@ -2097,6 +2111,7 @@ bool Studio::renderTo (const std::string& wav)
 }
 
 juce::AudioDeviceManager& Studio::audioDevices() { return impl->engine.getDeviceManager().deviceManager; }
+void* Studio::engineForTests() { return &impl->engine; }
 
 } // namespace roomtone
 
