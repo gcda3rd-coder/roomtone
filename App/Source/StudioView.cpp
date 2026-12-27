@@ -1019,7 +1019,6 @@ void Lane::fileDragMove (const juce::StringArray&, int x, int)
 
 void Lane::fileDragExit (const juce::StringArray&) { dropHover = false; repaint(); }
 
-namespace {
 juce::PropertiesFile& appSettings()
 {
     static juce::PropertiesFile p ([] {
@@ -1028,6 +1027,26 @@ juce::PropertiesFile& appSettings()
         return o; }());
     return p;
 }
+
+// favourites: sounds (preset files), loops and transitions, by file name (the same on every computer)
+namespace {
+    juce::StringArray& favs()
+    {
+        static juce::StringArray f = [] { juce::StringArray a; a.addTokens (appSettings().getValue ("favorites"), "|", ""); a.removeEmptyStrings(); return a; }();
+        return f;
+    }
+    juce::String favKey (const std::string& path) { auto f = juce::File (juce::String (path)); return f.getParentDirectory().getFileName() + "/" + f.getFileName(); }
+}
+bool isFavorite (const std::string& path) { return favs().contains (favKey (path)); }
+void toggleFavorite (const std::string& path)
+{
+    const auto k = favKey (path);
+    if (favs().contains (k)) favs().removeString (k); else favs().add (k);
+    appSettings().setValue ("favorites", favs().joinIntoString ("|"));
+    appSettings().saveIfNeeded();
+}
+
+namespace {
 
 // a sample just dragged in: what it is, and (if it has a beat) whether it should follow the song's tempo
 void afterDrop (View& view, uint64_t id, const std::string& file)
@@ -1730,7 +1749,17 @@ StudioView::StudioView (Studio& s) : st (s)
         if (top.loopsButton.getToggleState())
         {
             loopBrowser = std::make_unique<LoopBrowser> (view);
-            loopBrowser->addAtPlayhead = [this] (const LoopEntry& l) { addLoopAt (l, -1, st.position()); };
+            loopBrowser->addAtPlayhead = [this] (const LoopEntry& l) {
+                double at = st.position();
+                if (l.endsOnDrop)   // a riser / build: ends on the next bar line (the drop), so it starts that much earlier
+                {
+                    const double barBeats = st.timeSigNumerator() * 4.0 / st.timeSigDenominator();
+                    const double nowBeats = st.secondsToBeats (at);
+                    const double drop = std::ceil (nowBeats / barBeats - 1e-6) * barBeats;
+                    at = juce::jmax (0.0, st.beatsToSeconds (drop - l.beats));
+                }
+                addLoopAt (l, -1, at);
+            };
             loopBrowser->openLooper = [this] { showLooper(); };
             loopBrowser->addEffect = [this] (const std::string& kind) {
                 if (view.selectedTrack >= 0 && view.selectedTrack < st.numTracks()) view.dropEffect (view.selectedTrack, kind);
@@ -1917,6 +1946,23 @@ void StudioView::toggleKeys (bool on)
 
 void StudioView::addLoopAt (const LoopEntry& l, int t, double at)
 {
+    if (l.transition && (t < 0 || t >= st.numTracks()))   // transitions share one "Transitions" track while there's room
+    {
+        const double len = l.oneShot ? l.seconds : st.beatsToSeconds (st.secondsToBeats (at) + l.beats) - at;
+        for (int i = 0; i < st.numTracks() && t < 0; ++i)
+            if (st.trackInfo (i).name == "Transitions")
+            {
+                bool room = true;
+                for (auto& r : st.regions (i)) if (r.start < at + len - 1e-6 && r.start + r.length > at + 1e-6) room = false;
+                if (room) t = i;
+            }
+        if (t < 0) t = st.addAudioTrack ("Transitions");
+        if (! st.addLoop (t, l, at))
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't add it", juce::String (l.name));
+        view.selectedTrack = t;
+        refresh();
+        return;
+    }
     // audio tracks take loops; dropped on an instrument track (or nowhere), it gets its own new track
     if (t < 0 || t >= st.numTracks() || st.trackInfo (t).instrument || ! st.regions (t).empty())
     {
@@ -1928,7 +1974,7 @@ void StudioView::addLoopAt (const LoopEntry& l, int t, double at)
             for (auto& r : st.regions (t))
                 if (r.start < at + len - 1e-6 && r.start + r.length > at + 1e-6) reuse = false;
         }
-        if (! reuse) t = st.addAudioTrack (l.category == "Drums" ? "Drum loop" : l.category == "Bass" ? "Bass loop" : "Loop");
+        if (! reuse) t = st.addAudioTrack (l.transition ? "Transitions" : l.category == "Drums" ? "Drum loop" : l.category == "Bass" ? "Bass loop" : "Loop");
     }
     if (! st.addLoop (t, l, at))
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't add the loop", juce::String (l.name));
@@ -2508,15 +2554,22 @@ void StudioView::showSounds (std::function<void (std::string)> picked)
             "Downloads) and reopen Roomtone: it unpacks them by itself and they appear here.");
         return;
     }
-    juce::PopupMenu m;
+    juce::PopupMenu m, favMenu;
     std::map<std::string, juce::PopupMenu> cats;
     std::map<std::string, std::map<std::string, juce::PopupMenu>> packCats;   // pack > category
     std::vector<std::string> paths;
+    const auto star = juce::String::fromUTF8 ("\xe2\x98\x85 ");
     for (auto& s : all)
     {
         paths.push_back (s.path);
-        (s.pack.empty() ? cats[s.category] : packCats[s.pack][s.category]).addItem ((int) paths.size(), s.name);
+        const bool fav = isFavorite (s.path);
+        (s.pack.empty() ? cats[s.category] : packCats[s.pack][s.category]).addItem ((int) paths.size(), (fav ? star : juce::String()) + juce::String (s.name));
+        if (fav) favMenu.addItem ((int) paths.size(), juce::String (s.name) + "   (" + juce::String (s.category) + ")");
     }
+    m.addSectionHeader (star + "Favourites   (Shift+click any sound to star or unstar it)");
+    if (favMenu.getNumItems() > 0) m.addSubMenu ("Favourites", favMenu);
+    else m.addItem (-1, "None yet", false);
+    m.addSeparator();
     for (auto& [pack, pc] : packCats)
     {
         m.addSectionHeader (pack);
@@ -2528,8 +2581,16 @@ void StudioView::showSounds (std::function<void (std::string)> picked)
         m.addSectionHeader (Studio::sampleLibrary().empty() ? "Blenda sounds (sample library not found: Menu > Sample library)" : "Blenda sounds");
         for (auto& [c, sub] : cats) m.addSubMenu (c, sub);
     }
-    m.showMenuAsync (juce::PopupMenu::Options().withMinimumWidth (220), [paths, picked] (int r) {
-        if (r > 0 && r <= (int) paths.size()) picked (paths[(size_t) r - 1]);
+    m.showMenuAsync (juce::PopupMenu::Options().withMinimumWidth (220), [this, paths, picked] (int r) {
+        if (r <= 0 || r > (int) paths.size()) return;
+        if (juce::ModifierKeys::currentModifiers.isShiftDown())   // Shift+click: star / unstar, and the menu comes back
+        {
+            toggleFavorite (paths[(size_t) r - 1]);
+            juce::Component::SafePointer<StudioView> sp (this);
+            juce::MessageManager::callAsync ([sp, picked] { if (sp) sp->showSounds (picked); });
+            return;
+        }
+        picked (paths[(size_t) r - 1]);
     });
 }
 

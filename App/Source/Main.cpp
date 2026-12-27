@@ -90,6 +90,11 @@ public:
                         exeDir.getParentDirectory().getChildFile ("Resources/Instruments"), juce::File (ROOMTONE_INSTRUMENTS) })
             if (d.getChildFile ("Presets").isDirectory() && Studio::addSoundPack (d.getFullPathName().toStdString(), "Roomtone Instruments"))
                 break;
+        // Roomtone's transitions (risers, impacts...): in the instruments folder, beside the app, or the build's
+        for (auto d : { rtDocs.getChildFile ("Roomtone Instruments/Transitions"), exeDir.getChildFile ("Transitions"),
+                        exeDir.getParentDirectory().getChildFile ("Resources/Transitions"), juce::File (ROOMTONE_TRANSITIONS) })
+            if (Studio::setTransitionsFolder (d.getFullPathName().toStdString()))
+                break;
         unpackInstrumentZips (rtDocs, exeDir);
         for (auto d : { exeDir.getChildFile ("Roomtone Sounds"), exeDir.getParentDirectory().getChildFile ("Resources/Roomtone Sounds"),
                         rtDocs.getChildFile ("Roomtone Sounds") })
@@ -117,7 +122,11 @@ public:
             }
             const auto dir = dest.getFullPathName().toStdString();
             juce::MessageManager::callAsync ([done, err, dir] {
-                if (done > 0) Studio::addSoundPack (dir, "Roomtone Instruments");
+                if (done > 0)
+                {
+                    Studio::addSoundPack (dir, "Roomtone Instruments");
+                    Studio::setTransitionsFolder (dir + "/Transitions");
+                }
                 juce::AlertWindow::showMessageBoxAsync (err.isEmpty() ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,
                     "Roomtone Instruments",
                     (done > 0 ? juce::String ("Roomtone's instruments are installed (") + juce::String (done) + " part" + (done > 1 ? "s" : "")

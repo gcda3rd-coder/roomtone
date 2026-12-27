@@ -20,6 +20,7 @@ private:
     int getNumRows() override { return fxMode ? (int) shownFx.size() : (int) shown.size(); }
     void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;
     void listBoxItemClicked (int row, const juce::MouseEvent&) override;
+    void listBoxItemClicked (int row, const juce::MouseEvent&, bool onStar);
     void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override;
     juce::var getDragSourceDescription (const juce::SparseSet<int>& rows) override;
     void filter();
@@ -31,13 +32,14 @@ private:
     juce::TextEditor search;
     juce::ListBox list { "loops", this };
     juce::Label hint;
-    juce::TextButton looper { "Looper" }, loopsTab { "Loops" }, fxTab { "Effects" };
-    bool fxMode = false;
+    juce::TextButton looper { "Looper" }, loopsTab { "Loops" }, trTab { "Transitions" }, fxTab { "Effects" }, favOnly;
+    bool fxMode = false, trMode = false;
+    void fillCategories();
     std::vector<int> shownFx;   // into fxKinds(); negative: -1 - index into userFx (your plug-ins); kScanRow: "scan"
     std::vector<Studio::UserPlugin> userFx;
     static constexpr int kScanRow = -1000000;
     void scanPlugins();
-    void setMode (bool effects);
+    void setMode (bool effects, bool transitions = false);
     // preview player, beside Roomtone's own playback
     juce::AudioFormatManager formats;
     juce::AudioSourcePlayer player;

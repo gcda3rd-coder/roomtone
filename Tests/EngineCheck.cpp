@@ -55,6 +55,32 @@ int main()
         CHECK (st.numTracks() == 2);
         CHECK (st.lengthSeconds() >= 3.9);
 
+        // transitions: listed with the loops; a riser follows the tempo, an impact plays as it is
+        if (roomtone::Studio::setTransitionsFolder ("/home/claude/Transitions"))
+        {
+            roomtone::Studio tr;
+            tr.newProject (dir.getChildFile ("tr.roomtone").getFullPathName().toStdString());
+            tr.setTempo (100);
+            const int t = tr.addAudioTrack ("Transitions");
+            const roomtone::LoopEntry* riser = nullptr; const roomtone::LoopEntry* boom = nullptr;
+            auto all = roomtone::Studio::loops();
+            int n = 0;
+            for (auto& l : all) if (l.transition) { ++n; if (l.name == "Noise Riser 2 bars") riser = &l; if (l.name == "Impact Boom") boom = &l; }
+            std::printf ("  transitions: %d\n", n);
+            CHECK (n >= 30 && riser && boom && riser->endsOnDrop && boom->oneShot && riser->root == -1);
+            if (riser && boom)
+            {
+                CHECK (tr.addLoop (t, *riser, 0.0) && tr.addLoop (t, *boom, 4.8));
+                auto rs = tr.regions (t);
+                CHECK (rs.size() == 2);
+                if (rs.size() == 2)
+                {
+                    std::printf ("  riser at 100 BPM: %.2f s (2 bars = 4.80), impact %.2f s (as made: %.2f)\n", rs[0].length, rs[1].length, boom->seconds);
+                    CHECK (std::abs (rs[0].length - 4.8) < 0.02 && std::abs (rs[1].length - boom->seconds) < 0.05);
+                }
+            }
+        }
+
         {
             // automation: volume drawn down to silence halfway, pan hard left; saved; Blenda's knobs are listed
             const auto song = dir.getChildFile ("auto.roomtone");

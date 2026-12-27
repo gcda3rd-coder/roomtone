@@ -6,6 +6,10 @@
 
 namespace roomtone::ui {
 
+juce::PropertiesFile& appSettings();
+bool isFavorite (const std::string& path);      // a sound, loop or transition the user starred
+void toggleFavorite (const std::string& path);
+
 // shared view state
 struct View
 {

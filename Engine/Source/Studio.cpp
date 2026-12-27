@@ -523,6 +523,14 @@ std::vector<SoundInfo> Studio::sounds()
 
 namespace {
     std::string& loopsDir() { static std::string d; return d; }
+    std::string& transitionsDir() { static std::string d; return d; }
+}
+
+bool Studio::setTransitionsFolder (const std::string& dir)
+{
+    if (! juce::File (dir).getChildFile ("transitions.json").existsAsFile()) return false;
+    transitionsDir() = dir;
+    return true;
 }
 
 bool Studio::setLoopsFolder (const std::string& dir)
@@ -535,27 +543,36 @@ bool Studio::setLoopsFolder (const std::string& dir)
 std::vector<LoopEntry> Studio::loops()
 {
     std::vector<LoopEntry> out;
-    if (loopsDir().empty()) return out;
-    juce::File d (loopsDir());
-    auto json = juce::JSON::parse (d.getChildFile ("loops.json"));
-    if (auto* arr = json.getArray())
-        for (auto& v : *arr)
-        {
-            LoopEntry e;
-            e.name = v["name"].toString().toStdString();
-            e.category = v["category"].toString().toStdString();
-            e.path = d.getChildFile (v["file"].toString()).getFullPathName().toStdString();
-            e.bpm = v["bpm"];
-            e.beats = v["beats"];
-            e.root = v["root"];
-            e.minor = v["minor"];
-            out.push_back (e);
-        }
+    for (auto [dirName, file, isTransition] : { std::tuple { loopsDir(), "loops.json", false },
+                                                std::tuple { transitionsDir(), "transitions.json", true } })
+    {
+        if (dirName.empty()) continue;
+        juce::File d (dirName);
+        auto json = juce::JSON::parse (d.getChildFile (file));
+        if (auto* arr = json.getArray())
+            for (auto& v : *arr)
+            {
+                LoopEntry e;
+                e.name = v["name"].toString().toStdString();
+                e.category = v["category"].toString().toStdString();
+                e.path = d.getChildFile (v["file"].toString()).getFullPathName().toStdString();
+                e.bpm = v.getProperty ("bpm", 0.0);
+                e.beats = v.getProperty ("beats", 0.0);
+                e.root = v.getProperty ("root", -1);
+                e.minor = v.getProperty ("minor", false);
+                e.transition = isTransition;
+                e.oneShot = v.getProperty ("oneShot", false);
+                e.endsOnDrop = v.getProperty ("endsOnDrop", false);
+                e.seconds = v.getProperty ("seconds", 0.0);
+                out.push_back (e);
+            }
+    }
     return out;
 }
 
 bool Studio::addLoop (int ti, const LoopEntry& l, double start)
 {
+    if (l.oneShot) return addAudioRegion (ti, l.path, juce::jmax (0.0, start));   // plays as it is
     auto* t = impl->track (ti);
     juce::File f (l.path);
     if (! t || ! f.existsAsFile() || l.bpm <= 0 || l.beats <= 0) return false;
@@ -569,7 +586,8 @@ bool Studio::addLoop (int ti, const LoopEntry& l, double start)
     if (l.root >= 0) li.setRootNote (60 + l.root);
     clip->setTimeStretchMode (te::TimeStretcher::signalsmithDefault);
     clip->setAutoTempo (true);
-    clip->setLoopRangeBeats ({ te::BeatPosition(), te::BeatPosition::fromBeats (l.beats) });   // repeats when lengthened
+    if (! l.transition)
+        clip->setLoopRangeBeats ({ te::BeatPosition(), te::BeatPosition::fromBeats (l.beats) });   // repeats when lengthened
     if (l.root >= 0)   // follows the song's key: Roomtone sets the shift itself (nearest way, at most 6 semitones)
     {
         clip->state.setProperty ("roomtoneLoopRoot", l.root, nullptr);

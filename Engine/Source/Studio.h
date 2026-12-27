@@ -61,6 +61,10 @@ struct LoopEntry
     double bpm = 120, beats = 8;
     int root = -1;        // key's pitch class (-1: drums, no key)
     bool minor = false;
+    bool transition = false;   // one of Roomtone's transitions (risers, impacts...), not a loop
+    bool oneShot = false;      // plays as it is (impacts, whooshes): doesn't follow the tempo
+    bool endsOnDrop = false;   // a riser / build: meant to end on the downbeat it leads into
+    double seconds = 0;        // a one-shot's length
 };
 
 struct EffectInfo { std::string kind, name; bool bypassed = false; };
@@ -124,6 +128,7 @@ public:
     static std::vector<std::string> soundPacks();   // the folders added
     // loops: <folder>/loops.json lists them. A loop placed in a song follows its tempo, and (if it has a key) its key
     static bool setLoopsFolder (const std::string& dir);
+    static bool setTransitionsFolder (const std::string& dir);   // <dir>/transitions.json: listed with the loops
     static std::vector<LoopEntry> loops();
     bool addLoop (int track, const LoopEntry&, double startSeconds);   // one region; drag its end to repeat it
     bool setTrackSound (int track, const std::string& soundPath);   // one undo step
