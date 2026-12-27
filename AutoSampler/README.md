@@ -1,20 +1,26 @@
-# Roomtone AutoSampler
+# AutoSampler
 
-A separate app that samples your instruments on its own, like a sampling robot: it plays every note (and loudness
-layer) over MIDI, records what comes back on an audio input, changes presets by itself (MIDI program change, a key
-press, or a click on the instrument's "next preset" button), waits for each preset to load with a pixel colour check,
-finds loop points in sustained notes, and saves each preset as an instrument: FLAC samples + SFZ + a Roomtone preset
-(so it's in Roomtone under My Instruments) + a Decent Sampler preset.
+Samples your instruments on its own: every note and loudness layer of every preset, saved as multisampled
+instruments (FLAC samples + SFZ + Decent Sampler preset) in a folder you choose.
 
-## Set up (Windows)
-1. A virtual MIDI cable so the app can play your instrument: **loopMIDI** (free). Make a port, and pick it as the MIDI
-   input in your instrument's standalone app (or your host).
-2. Route the instrument's sound back in: your audio interface's loopback, or a virtual audio cable (VB-CABLE, free).
-3. Open **Roomtone AutoSampler.exe**, press *Refresh devices*, pick the MIDI out and audio in, set the notes, how presets
-   change, and press **Start sampling**. Try **Test** first: it checks everything works without an instrument.
+## VST3 instruments (nothing else needed)
+1. **Choose .vst3...** (usually in `C:\Program Files\Common Files\VST3`) and **Load it**.
+2. Pick what to sample:
+   - **Sounds I added from its window**: *Open its window*, choose a sound in the plug-in's own browser, close the
+     window (or leave it open), type a name, **Add current sound**. Repeat for every sound you want.
+   - **.vstpreset files in a folder**: point it at a folder; every preset in it is loaded and sampled.
+   - **MIDI program changes**: for plug-ins that change sound with program changes (set how many presets).
+   - **Just the current sound**.
+3. Set the notes (range, every N semitones), loudness layers, hold / ring time, the folder to save to, and **Start
+   sampling**. Notes are rendered by the plug-in inside AutoSampler, faster than real time.
 
-*Pick* buttons: press, then point at the spot within 3 seconds (x / y, and for the ready check, the colour there).
+Sample-based instruments may need a few seconds after a preset loads: raise *Wait after change*.
+
+## MIDI instruments (hardware synths, other apps)
+Choose *a MIDI instrument* at the top, pick the MIDI out and the audio in, and how presets change (program change, a
+key press, or a click on its "next" button). *Ready check*: wait for a pixel on screen to change (or turn a colour)
+before each preset. *Pick* buttons: point at the spot within 3 seconds.
 
 Sounds from paid instruments stay under their makers' licences: for your own music.
 
-Command line (same engine): `python autosampler.py run config.json` (see example-config.json), `pick`, `devices`, `test`.
+Command line (same engine): `python autosampler.py run settings.json` (see example-config.json), `pick`, `devices`, `test`.

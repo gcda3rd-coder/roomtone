@@ -2918,6 +2918,7 @@ void StudioView::showMenu()
         m.addSubMenu ("Samples dragged in", sm);
     }
     m.addSeparator();
+    m.addItem (15, "AutoSampler (sample your VST3s and hardware synths, every preset)...");
     m.addItem (14, "Tutorial (a quick tour of the studio)");
     m.addItem (7, juce::String::fromUTF8 ("\xe2\x98\x95  Support Roomtone"));
     m.addItem (8, "About Roomtone");
@@ -2935,6 +2936,16 @@ void StudioView::showMenu()
             case 12: sharePack(); break;
             case 13: showCommunity(); break;
             case 14: startTour(); break;
+            case 15:
+            {
+                const auto dir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+                auto exe = dir.getChildFile ("AutoSampler").getChildFile ("AutoSampler.exe");
+                if (exe.existsAsFile()) exe.startAsProcess ("--roomtone");
+                else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "AutoSampler",
+                    "AutoSampler comes with the Windows version of Roomtone (in its AutoSampler folder). It samples your VST3 instruments "
+                    "(every preset, on its own) and hardware synths, and can add the results here under My Instruments.");
+                break;
+            }
             case 30: case 31: case 32:
                 appSettings().setValue ("stretchDropped", r == 30 ? "ask" : r == 31 ? "always" : "never");
                 appSettings().saveIfNeeded();

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Roomtone AutoSampler - the app. Samples a hardware or software instrument note by note and preset by preset on its
-own, and makes Roomtone instruments (plus Decent Sampler presets) of them. The work is done by autosampler.py."""
+"""AutoSampler - the app. Samples a VST3 instrument (loaded right here) or any MIDI instrument note by note and preset by
+preset on its own, and saves each sound as a multisampled instrument (FLAC + SFZ + Decent Sampler) in a folder you
+choose. The work is done by autosampler.py."""
 import json
+import sys
 import os
 import queue
 import threading
@@ -11,9 +13,9 @@ from tkinter import filedialog, messagebox, ttk
 
 import autosampler as core
 
-APP = "Roomtone AutoSampler"
+APP = "AutoSampler"
 HERE = os.path.dirname(os.path.abspath(__file__))
-LAST = os.path.join(os.path.expanduser("~"), ".roomtone-autosampler.json")
+LAST = os.path.join(os.path.expanduser("~"), ".autosampler.json")
 BG, PANEL, TEXT, DIM, ACCENT = "#121318", "#1c1e26", "#e8e8ee", "#8a8d99", "#8a7cf0"
 
 
@@ -42,15 +44,19 @@ class App:
         self.v = {k: tk.StringVar() for k in (
             "midi_out", "audio_in", "channel", "low", "high", "step", "vels", "hold", "release", "gap", "output",
             "how", "key", "click_x", "click_y", "focus_x", "focus_y", "first_program", "bank_msb", "wait",
-            "pix_x", "pix_y", "pix_color", "pix_mode", "pix_timeout", "name", "count")}
+            "pix_x", "pix_y", "pix_color", "pix_mode", "pix_timeout", "name", "count",
+            "engine", "plugin", "plugin_name", "source", "preset_folder", "sound_name", "channels_mode")}
+        self.plugin = None          # the loaded VST3
+        self.captured = []          # sounds picked in its window: {"name", "state"}
         self.loop = tk.BooleanVar(value=True)
         self.decent = tk.BooleanVar(value=True)
         self.use_pixel = tk.BooleanVar(value=False)
+        self.to_roomtone = tk.BooleanVar(value="--roomtone" in sys.argv)
 
         top = ttk.Frame(root, padding=(14, 10))
         top.pack(fill="x")
         ttk.Label(top, text=APP, style="Head.TLabel").pack(side="left")
-        ttk.Label(top, text="   samples your instruments on its own, then they're in Roomtone (My Instruments)", style="Dim.TLabel").pack(side="left")
+        ttk.Label(top, text="   samples your VST3s and hardware synths, preset by preset, on its own", style="Dim.TLabel").pack(side="left")
 
         body = ttk.Frame(root, padding=(14, 0))
         body.pack(fill="both", expand=True)
@@ -69,7 +75,20 @@ class App:
                 ttk.Label(f, text=hint, style="Dim.TLabel").pack(side="left", padx=6)
             return w
 
-        io = ttk.LabelFrame(left, text="Instrument connection", padding=8)
+        en = ttk.LabelFrame(left, text="Instrument", padding=8)
+        en.pack(fill="x", pady=4)
+        row(en, "Sample", lambda f: ttk.Combobox(f, textvariable=self.v["engine"], state="readonly", width=34,
+            values=["a VST3 plug-in (loaded here)", "a hardware synth or MIDI instrument (MIDI out + audio in)"]))
+        row(en, "VST3 file", lambda f: ttk.Entry(f, textvariable=self.v["plugin"], width=30))
+        pb = ttk.Frame(en)
+        pb.pack(fill="x", pady=(2, 0))
+        ttk.Button(pb, text="Choose .vst3...", command=self.choose_plugin).pack(side="left")
+        ttk.Button(pb, text="Load it", command=self.load_plugin).pack(side="left", padx=4)
+        ttk.Button(pb, text="Open its window", command=self.open_editor).pack(side="left")
+        self.plug_lbl = ttk.Label(en, text="No plug-in loaded", style="Dim.TLabel")
+        self.plug_lbl.pack(anchor="w", pady=(4, 0))
+
+        io = ttk.LabelFrame(left, text="MIDI instrument connection (not needed for a VST3)", padding=8)
         io.pack(fill="x", pady=4)
         self.midi_box = row(io, "MIDI out", lambda f: ttk.Combobox(f, textvariable=self.v["midi_out"], width=30))
         self.audio_box = row(io, "Audio in", lambda f: ttk.Combobox(f, textvariable=self.v["audio_in"], width=30))
@@ -82,10 +101,16 @@ class App:
         row(nt, "Every", lambda f: ttk.Combobox(f, textvariable=self.v["step"], values=["1", "2", "3", "4", "6", "12"], width=6), "semitones")
         row(nt, "Loudness layers", lambda f: ttk.Entry(f, textvariable=self.v["vels"], width=18), "velocities, e.g. 64,120")
         row(nt, "Hold / ring", lambda f: self._pair(f, "hold", "release"), "seconds")
+        row(nt, "Channels", lambda f: ttk.Combobox(f, textvariable=self.v["channels_mode"], state="readonly", width=34,
+            values=["auto (mono when the sound is mono, e.g. bass)", "mono", "stereo"]))
         ttk.Checkbutton(nt, text="Auto-loop sustained notes", variable=self.loop).pack(anchor="w")
 
         ps = ttk.LabelFrame(left, text="Presets", padding=8)
         ps.pack(fill="x", pady=4)
+        row(ps, "Sounds to sample", lambda f: ttk.Combobox(f, textvariable=self.v["source"], state="readonly", width=34,
+            values=["sounds I added from its window", ".vstpreset files in a folder", "MIDI program changes / screen (below)", "just the current sound"]))
+        row(ps, "Preset folder", lambda f: ttk.Entry(f, textvariable=self.v["preset_folder"], width=26))
+        ttk.Button(ps, text="Choose preset folder...", command=self.choose_presets).pack(anchor="w")
         row(ps, "Change presets by", lambda f: ttk.Combobox(f, textvariable=self.v["how"], state="readonly", width=28,
             values=["MIDI program change", "a key press", "a mouse click", "don't change (one preset)"]))
         row(ps, "Key", lambda f: ttk.Entry(f, textvariable=self.v["key"], width=14), "e.g. right, pagedown, ctrl+right")
@@ -108,12 +133,21 @@ class App:
         nm.pack(fill="x", pady=4)
         row(nm, "Instrument name", lambda f: ttk.Entry(f, textvariable=self.v["name"], width=28))
         row(nm, "How many presets", lambda f: ttk.Entry(f, textvariable=self.v["count"], width=6), "(or list names below)")
+        cap = ttk.Frame(nm)
+        cap.pack(fill="x", pady=(4, 2))
+        ttk.Entry(cap, textvariable=self.v["sound_name"], width=24).pack(side="left")
+        ttk.Button(cap, text="Add current sound", command=self.add_sound).pack(side="left", padx=4)
+        ttk.Button(cap, text="Remove", command=self.remove_sound).pack(side="left")
+        self.cap_list = tk.Listbox(nm, height=6, bg=PANEL, fg=TEXT, relief="flat", selectbackground=ACCENT)
+        self.cap_list.pack(fill="x")
+        ttk.Label(nm, text="Pick a sound in the plug-in's window, name it, Add; repeat. Or name presets below (MIDI mode):", style="Dim.TLabel").pack(anchor="w")
         ttk.Label(nm, text="Preset names, one per line (optional; else numbered):", style="Dim.TLabel").pack(anchor="w")
         self.names = tk.Text(nm, height=6, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat")
         self.names.pack(fill="x")
         out = row(nm, "Save to", lambda f: ttk.Entry(f, textvariable=self.v["output"], width=36))
         ttk.Button(nm, text="Choose folder...", command=self.choose_out).pack(anchor="w", pady=(4, 0))
         ttk.Checkbutton(nm, text="Also write Decent Sampler presets (.dspreset)", variable=self.decent).pack(anchor="w")
+        ttk.Checkbutton(nm, text="Also add each sound to Roomtone (My Instruments)", variable=self.to_roomtone).pack(anchor="w")
 
         btns = ttk.Frame(right)
         btns.pack(fill="x", pady=8)
@@ -126,8 +160,9 @@ class App:
 
         self.log = tk.Text(right, bg="#0d0e12", fg="#b9f6ca", insertbackground=TEXT, relief="flat", font=("Consolas", 10))
         self.log.pack(fill="both", expand=True)
-        self.say("Ready. 1) Pick the MIDI out that reaches your instrument and the audio in its sound comes back on. "
-                 "2) Choose how presets change. 3) Start sampling. Use 'Pick' buttons to set screen spots: you get 3 seconds to point.\n")
+        self.say("Ready. VST3: Choose .vst3 > Load it > Open its window, pick a sound, Add current sound (repeat), Start sampling.\n"
+                 "Or point it at a folder of .vstpreset files. MIDI instruments: set the connection, how presets change, Start.\n"
+                 "'Pick' buttons: point at the spot within 3 seconds.\n")
 
         self.load(LAST if os.path.exists(LAST) else None)
         self.refresh_devices()
@@ -171,6 +206,76 @@ class App:
         self.root.after(2000, lambda: self.say("1"))
         self.root.after(3000, done)
 
+    def vst(self):
+        return self.v["engine"].get().startswith("a VST3")
+
+    def choose_plugin(self):
+        p = filedialog.askopenfilename(title="Choose a VST3 instrument", initialdir=r"C:\Program Files\Common Files\VST3" if os.name == "nt" else "~",
+                                       filetypes=[("VST3 plug-in", "*.vst3"), ("All files", "*.*")])
+        if not p:   # a .vst3 can be a folder (bundle): let them pick that too
+            p = filedialog.askdirectory(title="...or choose the .vst3 folder")
+        if p:
+            self.v["plugin"].set(p)
+            self.load_plugin()
+
+    def load_plugin(self):
+        path = self.v["plugin"].get().strip()
+        if not path:
+            return
+        names = core.plugin_names(path)
+        name = self.v["plugin_name"].get().strip() or None
+        if len(names) > 1 and name not in names:
+            name = names[0]
+            self.say(f"This file has {len(names)} plug-ins: {', '.join(names)}. Using {name} (type another name in settings to change).")
+        try:
+            self.say(f"Loading {os.path.basename(path)}...")
+            self.root.update()
+            self.plugin = core.load_plugin(path, name)
+            self.v["plugin_name"].set(name or "")
+            self.plug_lbl.configure(text=f"Loaded: {self.plugin.name}  ({getattr(self.plugin, 'manufacturer_name', '')})")
+            if not self.v["name"].get().strip() or self.v["name"].get() == "My Synth":
+                self.v["name"].set(self.plugin.name)
+            self.say(f"  ok: {self.plugin.name}")
+        except BaseException as e:
+            self.plugin = None
+            self.plug_lbl.configure(text="No plug-in loaded")
+            messagebox.showerror(APP, f"Couldn't load the plug-in: {e}")
+
+    def open_editor(self):
+        if self.plugin is None:
+            self.load_plugin()
+        if self.plugin is None:
+            return
+        self.say("The plug-in's window is open: pick a sound, then close it (or keep it open and use Add current sound).")
+        try:
+            self.plugin.show_editor()   # until its window is closed
+        except Exception as e:
+            self.say(f"(couldn't open its window: {e})")
+
+    def add_sound(self):
+        if self.plugin is None:
+            messagebox.showinfo(APP, "Load the plug-in first (Choose .vst3...).")
+            return
+        import base64
+        name = self.v["sound_name"].get().strip() or f"Sound {len(self.captured) + 1:02d}"
+        self.captured.append({"name": name, "state": base64.b64encode(self.plugin.raw_state).decode()})
+        self.cap_list.insert("end", name)
+        self.v["sound_name"].set("")
+        self.v["source"].set("sounds I added from its window")
+        self.say(f"  added '{name}'")
+
+    def remove_sound(self):
+        for i in reversed(self.cap_list.curselection()):
+            self.cap_list.delete(i)
+            del self.captured[i]
+
+    def choose_presets(self):
+        d = filedialog.askdirectory(title="Folder with .vstpreset files")
+        if d:
+            self.v["preset_folder"].set(d)
+            self.v["source"].set(".vstpreset files in a folder")
+            self.say(f"  {len(core.vstpresets(d))} presets found in {d}")
+
     def refresh_devices(self):
         try:
             import mido
@@ -213,8 +318,27 @@ class App:
             "velocities": [int(x) for x in g("vels", "100").replace(" ", "").split(",") if x],
             "hold": float(g("hold", "2")), "release": float(g("release", "1.5")), "gap": float(g("gap", "0.15")),
             "auto_loop": self.loop.get(), "decent_sampler": self.decent.get(),
-            "output": g("output", "~/Documents/Roomtone/My Instruments"), "next_preset": how,
+            "channels_mode": g("channels_mode", "auto").split(" ")[0], "roomtone": self.to_roomtone.get(),
+            "output": g("output", "~/Documents/AutoSampler"), "next_preset": how,
         }
+        src = g("source", "")
+        if self.vst():
+            cfg["plugin"] = g("plugin")
+            cfg["plugin_name"] = g("plugin_name") or None
+            if src.startswith("sounds I added"):
+                if not self.captured:
+                    raise ValueError("add some sounds first (pick one in the plug-in's window, then Add current sound)")
+                cfg["presets"] = list(self.captured)
+                cfg["next_preset"] = {"type": "state", "wait": float(g("wait", "1.0"))}
+                return cfg
+            if src.startswith(".vstpreset"):
+                cfg["preset_folder"] = g("preset_folder")
+                cfg["next_preset"] = {"type": "state", "wait": float(g("wait", "1.0"))}
+                return cfg
+            if src.startswith("just the current"):
+                cfg["presets"] = [{"name": g("name", "Sampled")}]
+                cfg["next_preset"] = None
+                return cfg
         if names:
             cfg["presets"] = [{"name": n} for n in names]
         else:
@@ -230,7 +354,9 @@ class App:
 
     def load(self, path):
         d = {"midi_out": "", "audio_in": "", "channel": "1", "low": "C2", "high": "C7", "step": "3", "vels": "64,120", "hold": "2.0",
-             "release": "1.5", "gap": "0.15", "output": "~/Documents/Roomtone/My Instruments", "how": "MIDI program change", "key": "right",
+             "release": "1.5", "gap": "0.15", "output": "~/Documents/AutoSampler", "how": "MIDI program change", "key": "right",
+             "engine": "a VST3 plug-in (loaded here)", "source": "sounds I added from its window",
+             "channels_mode": "auto (mono when the sound is mono, e.g. bass)",
              "wait": "1.5", "first_program": "0", "pix_mode": "it changes", "pix_timeout": "15", "name": "My Synth", "count": "8"}
         if path:
             try:
@@ -244,10 +370,13 @@ class App:
         self.loop.set(bool(d.get("loop", True)))
         self.decent.set(bool(d.get("decent", True)))
         self.use_pixel.set(bool(d.get("use_pixel", False)))
+        if "--roomtone" not in sys.argv:
+            self.to_roomtone.set(bool(d.get("roomtone", False)))
 
     def snapshot(self):
         d = {k: var.get() for k, var in self.v.items()}
-        d.update(names=self.names.get("1.0", "end").strip(), loop=self.loop.get(), decent=self.decent.get(), use_pixel=self.use_pixel.get())
+        d.update(names=self.names.get("1.0", "end").strip(), loop=self.loop.get(), decent=self.decent.get(), use_pixel=self.use_pixel.get(),
+                 roomtone=self.to_roomtone.get())
         return d
 
     def save_as(self):
@@ -270,7 +399,12 @@ class App:
             messagebox.showerror(APP, f"Check the settings: {e}")
             return
         json.dump(self.snapshot(), open(LAST, "w"), indent=1)
+        if not dry and self.vst() and self.plugin is None:
+            self.load_plugin()
+            if self.plugin is None:
+                return
         if dry:
+            cfg.pop("plugin", None); cfg.pop("preset_folder", None)
             cfg.update(midi_out="", next_preset=None, ready_pixel=None, hold=0.6, release=0.4,
                        notes={"low": "C3", "high": "C5", "step": 12}, presets=[{"name": cfg["name"] + " (test)"}])
         self.go.state(["disabled"])
@@ -278,7 +412,8 @@ class App:
 
         def work():
             try:
-                core.run(cfg, dry=dry, log=lambda *a, **k: self.log_q.put(" ".join(str(x) for x in a)))
+                core.run(cfg, dry=dry, log=lambda *a, **k: self.log_q.put(" ".join(str(x) for x in a)),
+                         plugin=None if dry or not self.vst() else self.plugin)
             except SystemExit as e:
                 self.log_q.put(f"!! {e}")
             except Exception as e:

@@ -22,5 +22,5 @@
 
   "ready_pixel": { "x": 1200, "y": 140, "changes": true, "tolerance": 30, "timeout": 15, "settle": 0.5 },
 
-  "output": "~/Documents/Roomtone/My Instruments"
+  "output": "~/Documents/AutoSampler"
 }

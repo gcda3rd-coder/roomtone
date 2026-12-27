@@ -1,4 +1,4 @@
-# Builds Roomtone AutoSampler (the separate sampling app) as a Windows .exe and puts it on the
+# Builds AutoSampler (a separate sampling app) as a Windows .exe and puts it on the
 # "autosampler-downloads" branch. Run by hand, or on changes to AutoSampler/.
 name: autosampler
 on:
@@ -18,14 +18,13 @@ jobs:
       - name: Build the exe
         shell: bash
         run: |
-          pip install pyinstaller numpy soundfile mido python-rtmidi sounddevice pyautogui
+          pip install pyinstaller numpy soundfile mido python-rtmidi sounddevice pyautogui pedalboard
           cd AutoSampler
           python autosampler.py test test-output
-          test -f "test-output/Instruments/My Instruments/Test Tone A.sfz"
-          pyinstaller --noconfirm --onefile --windowed --name "Roomtone AutoSampler" --icon ../App/Resources/RoomtoneIcon.ico autosampler_app.py || \
-          pyinstaller --noconfirm --onefile --windowed --name "Roomtone AutoSampler" autosampler_app.py
+          test -f "test-output/Sampled/Test Tone A.sfz"
+          pyinstaller --noconfirm --onefile --windowed --collect-all pedalboard --name "AutoSampler" autosampler_app.py
           mkdir -p ../out
-          cp "dist/Roomtone AutoSampler.exe" README.md example-config.json ../out/
+          cp "dist/AutoSampler.exe" README.md example-config.json ../out/
       - name: Publish to the autosampler-downloads branch
         shell: bash
         env:

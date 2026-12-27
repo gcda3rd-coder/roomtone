@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""Roomtone AutoSampler: samples your instruments (VST3s in a standalone host, hardware synths, apps) note by note and
-preset by preset, without you playing anything, and turns each preset into a Roomtone instrument (My Instruments).
+"""AutoSampler: samples your instruments note by note and preset by preset without you playing anything, and saves each
+preset as a multisampled instrument (FLAC samples + SFZ + Decent Sampler) in a folder you choose.
+
+Two ways in:
+  - a VST3 instrument loaded right in AutoSampler (no other software: notes are rendered offline, faster than real time)
+  - anything else over MIDI + an audio input (hardware synths, standalone apps)
 
 How it works
   - plays every note (and loudness layer) over MIDI and records what comes back on an audio input
@@ -8,7 +12,7 @@ How it works
     plug-in's "next preset" button
   - waits for the instrument to be ready with a simple pixel colour check on the screen (e.g. a "loading" light or
     a preset name area), and for each note to ring out with a silence check
-  - writes FLAC samples, an .sfz map and a Roomtone preset for each preset sampled
+  - writes FLAC samples, an .sfz map and a Decent Sampler preset for each preset sampled
 
 Commands
   python autosampler.py pick                  shows the mouse position and the pixel colour under it (to set up clicks
@@ -54,13 +58,19 @@ def legal(name):
 # ---------------------------------------------------------------- the outside world (MIDI, audio, screen)
 
 class Rig:
-    def __init__(self, cfg, dry=False):
+    def __init__(self, cfg, dry=False, plugin=None):
         self.cfg, self.dry = cfg, dry
         self.sr = int(cfg.get("samplerate", 48000))
         self.ch = int(cfg.get("channels", 2))
         self.midi = None
         self.chan = int(cfg.get("midi_channel", 1)) - 1
-        if not dry:
+        self.plugin = plugin
+        self.pending = []   # MIDI to send with the next note (a plug-in's program change)
+        if plugin is None and cfg.get("plugin") and not dry:
+            self.plugin = load_plugin(cfg["plugin"], cfg.get("plugin_name"))
+        if self.plugin is not None:
+            print(f"Plug-in: {self.plugin.name} ({getattr(self.plugin, 'manufacturer_name', '')})")
+        elif not dry:
             import mido
             import sounddevice as sd
             self.sd = sd
@@ -79,7 +89,18 @@ class Rig:
     def send(self, kind, **kw):
         if self.dry:
             return
+        if self.plugin is not None:
+            import mido
+            self.pending.append(mido.Message(kind, channel=self.chan, **kw).bytes())
+            return
         self.midi.send(self.mido.Message(kind, channel=self.chan, **kw))
+
+    def settle(self, seconds):
+        """after a preset change: let it load (sample-based instruments stream their samples in the background)"""
+        if self.plugin is not None and not self.dry:
+            msgs, self.pending = [(b, 0.0) for b in self.pending], []
+            self.plugin(msgs, duration=max(0.2, seconds), sample_rate=self.sr, num_channels=self.ch, reset=False)
+        time.sleep(max(0.0, seconds))
 
     def record_note(self, note, vel, hold, release):
         """plays one note and records it: hold seconds pressed, then up to `release` more until it's quiet"""
@@ -91,6 +112,14 @@ class Rig:
             x = (0.5 * np.sin(2 * np.pi * f * t) * env).astype(np.float32)
             x = np.concatenate([np.zeros(int(0.012 * self.sr), np.float32), x])[: len(t)]   # some latency
             return np.stack([x] * self.ch, 1)
+        if self.plugin is not None:   # rendered by the plug-in itself, offline
+            on = [0x90 | self.chan, note, vel]
+            off = [0x80 | self.chan, note, 0]
+            msgs = [(b, 0.0) for b in self.pending] + [(on, 0.01), (off, 0.01 + hold)]
+            self.pending = []
+            y = self.plugin(msgs, duration=total, sample_rate=self.sr, num_channels=self.ch, reset=False)
+            self.plugin([], duration=0.05, sample_rate=self.sr, num_channels=self.ch, reset=True)   # nothing carried into the next note
+            return np.asarray(y, dtype=np.float32).T
         rec = self.sd.rec(int(total * self.sr), samplerate=self.sr, channels=self.ch, dtype="float32")
         time.sleep(0.05)
         self.send("note_on", note=note, velocity=vel)
@@ -100,8 +129,24 @@ class Rig:
         return rec
 
     def panic(self):
-        if not self.dry:
+        if not self.dry and self.plugin is None:
             self.send("control_change", control=123, value=0)   # all notes off
+
+
+def load_plugin(path, name=None):
+    import pedalboard
+    p = pedalboard.load_plugin(path, plugin_name=name) if name else pedalboard.load_plugin(path)
+    if not getattr(p, "is_instrument", True):
+        raise SystemExit(f"{path} is an effect, not an instrument.")
+    return p
+
+
+def plugin_names(path):
+    import pedalboard
+    try:
+        return pedalboard.VST3Plugin.get_plugin_names_for_file(path)
+    except Exception:
+        return []
 
 
 def pixel(x, y):
@@ -135,15 +180,29 @@ def wait_for_pixel(check, dry=False):
     return False
 
 
-def change_preset(rig, how, index, dry=False):
-    """how: {"type": "program", "bank_msb": 0} | {"type": "key", "key": "right"} | {"type": "click", "x": .., "y": ..}"""
-    if dry or not how:
+def change_preset(rig, how, index, dry=False, preset=None):
+    """how: {"type": "program", "bank_msb": 0} | {"type": "key", "key": "right"} | {"type": "click", "x": .., "y": ..};
+    with a plug-in, a preset may also carry its saved state ("state", base64) or a .vstpreset file ("file")"""
+    if dry:
+        return
+    if rig.plugin is not None and isinstance(preset, dict) and (preset.get("state") or preset.get("file")):
+        if preset.get("file"):
+            rig.plugin.load_preset(preset["file"])
+        else:
+            import base64
+            rig.plugin.raw_state = base64.b64decode(preset["state"])
+        rig.settle(float((how or {}).get("wait", 1.0)))
+        return
+    if not how or how.get("type") == "state":
         return
     t = how.get("type", "program")
     if t == "program":
         if "bank_msb" in how:
             rig.send("control_change", control=0, value=int(how["bank_msb"]))
         rig.send("program_change", program=int(how.get("first", 0)) + index)
+        if rig.plugin is not None:
+            rig.settle(float(how.get("wait", 1.0)))
+            return
     else:
         import pyautogui
         if how.get("focus"):   # click the instrument's window first so it gets the key / click
@@ -157,6 +216,27 @@ def change_preset(rig, how, index, dry=False):
 
 
 # ---------------------------------------------------------------- the samples
+
+MONO_WORDS = ("bass", "808", "sub", "kick", "guitar", "mono", "lead", "flute", "sax", "trumpet", "violin solo", "cello solo")
+
+
+def want_mono(cfg, name, takes):
+    """mono for sounds that are really mono (bass guitars, most leads and single instruments): the two sides are the
+    same, or the side signal is tiny. channels_mode: auto (default) / mono / stereo."""
+    mode = cfg.get("channels_mode", "auto")
+    if mode in ("mono", "stereo"):
+        return mode == "mono"
+    x = np.concatenate([t for t in takes if t.shape[1] > 1] or [np.zeros((1, 2), np.float32)])
+    if x.shape[1] < 2 or not x.any():
+        return True
+    l, r = x[:, 0].astype(np.float64), x[:, 1].astype(np.float64)
+    mid, side = (l + r) / 2, (l - r) / 2
+    side_db = 10 * math.log10((side ** 2).sum() / max(1e-12, (mid ** 2).sum()) + 1e-12)
+    corr = float(np.dot(l, r) / (np.linalg.norm(l) * np.linalg.norm(r) + 1e-12))
+    hint = any(w in (name + " " + cfg.get("name", "")).lower() for w in MONO_WORDS)
+    # clearly mono, or a kind of sound that's usually mono and only a little wide (a touch of chorus or reverb)
+    return side_db < -30 or corr > 0.995 or (hint and side_db < -14)
+
 
 def trim(x, sr, floor_db=-60.0):
     """from just before the sound starts to where it has died away"""
@@ -236,15 +316,19 @@ def sample_preset(rig, cfg, name, out_root):
     rig.panic()
     peak = max(float(np.abs(x).max()) for x in takes.values())
     if peak < 1e-4:
-        print(f"  !! {name}: no sound came in (check the audio input and that the instrument plays). Skipped.")
+        print(f"  !! {name}: no sound came out (check the instrument plays: a sound loaded, the audio input). Skipped.")
         return None
     gain = 10 ** (-1 / 20) / peak   # one level for the whole instrument, so soft stays soft
-    inst = os.path.join(out_root, "Instruments", "My Instruments")
+    mono = want_mono(cfg, name, list(takes.values()))
+    if mono:
+        takes = {k: x.mean(1, keepdims=True) if x.shape[1] > 1 else x for k, x in takes.items()}
+        print(f"  {name}: mono (" + ("the sound has no stereo width" if cfg.get("channels_mode", "auto") == "auto" else "as set") + ")")
+    inst = os.path.join(out_root, legal(cfg.get("name", "Sampled")))
     wav_dir = os.path.join(inst, name)
     os.makedirs(wav_dir, exist_ok=True)
     for f in os.listdir(wav_dir):
         os.remove(os.path.join(wav_dir, f))
-    lines = [f"// {name} - sampled with Roomtone AutoSampler (for your own use)", "<control>", f"default_path={name}/", "<global>",
+    lines = [f"// {name} - sampled with AutoSampler (for your own use)", "<control>", f"default_path={name}/", "<global>",
              f"ampeg_release={min(3.0, max(0.05, release * 0.5)):.2f}", ""]
     regions = []
     bounds = [0] + [(notes[i] + notes[i + 1]) // 2 + 1 for i in range(len(notes) - 1)] + [128]
@@ -264,29 +348,64 @@ def sample_preset(rig, cfg, name, out_root):
     open(os.path.join(inst, name + ".sfz"), "w").write("\n".join(lines) + "\n")
     if cfg.get("decent_sampler", True):
         decent_sampler(os.path.join(inst, name + ".dspreset"), name, regions, min(3.0, max(0.05, release * 0.5)))
-    preset = {"name": name, "category": "My Instruments", "author": "Me", "phrase": "keys",
-              "params": {"rev.size": 60, "rev.damp": 50, "rev.predelay": 15, "l1.on": 1, "l1.engine": 1, "l1.e1": 0.0, "l1.e2": 50.0,
-                         "l1.e3": 50.0, "l1.e4": 0.0, "l1.e5": 0.0, "l1.e6": 100.0, "l1.e7": 50.0, "l1.e8": 100.0, "l1.a.att": 0.001,
-                         "l1.a.dec": 1.0, "l1.a.sus": 100, "l1.a.rel": round(min(3.0, max(0.05, release * 0.5)), 2),
-                         "l1.velAmp": 40 if len(vels) > 1 else 85, "l1.send1": 0, "l1.voices": 24, "l1.volume": 0.0, "l1.f.type": 0,
-                         "l2.on": 0, "l3.on": 0, "l4.on": 0, "master.volume": 0.0},
-              "sources": {"l1": name}}
-    pdir = os.path.join(out_root, "Presets", "My Instruments")
-    os.makedirs(pdir, exist_ok=True)
-    json.dump(preset, open(os.path.join(pdir, name + ".json"), "w"), indent=1)
     print(f"  ok {name}: {len(notes) * len(vels)} samples -> {inst}", flush=True)
+    if cfg.get("roomtone"):
+        add_to_roomtone(cfg, name, inst, release, len(vels))
     return name
 
 
 STOP = {"now": False}   # the app's Stop button
 
 
-def run(cfg, dry=False, log=print):
+def roomtone_folder():
+    return os.path.join(os.path.expanduser("~"), "Documents", "Roomtone", "My Instruments")
+
+
+def add_to_roomtone(cfg, name, inst, release, layers):
+    """also a Roomtone sound: the samples and map in Roomtone's My Instruments, with a preset (Browse > Instruments)"""
+    import shutil
+    rt = roomtone_folder()
+    full = legal(f"{cfg.get('name', 'Sampled')} {name}") if legal(cfg.get("name", "")) not in name else name
+    idir = os.path.join(rt, "Instruments", "My Instruments")
+    os.makedirs(idir, exist_ok=True)
+    dst = os.path.join(idir, full)
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(os.path.join(inst, name), dst)
+    sfz = open(os.path.join(inst, name + ".sfz")).read().replace(f"default_path={name}/", f"default_path={full}/")
+    open(os.path.join(idir, full + ".sfz"), "w").write(sfz)
+    rel = round(min(3.0, max(0.05, release * 0.5)), 2)
+    preset = {"name": full, "category": "My Instruments", "author": "Me", "phrase": "keys",
+              "params": {"rev.size": 60, "rev.damp": 50, "rev.predelay": 15, "l1.on": 1, "l1.engine": 1, "l1.e1": 0.0, "l1.e2": 50.0,
+                         "l1.e3": 50.0, "l1.e4": 0.0, "l1.e5": 0.0, "l1.e6": 100.0, "l1.e7": 50.0, "l1.e8": 100.0, "l1.a.att": 0.001,
+                         "l1.a.dec": 1.0, "l1.a.sus": 100, "l1.a.rel": rel, "l1.velAmp": 40 if layers > 1 else 85, "l1.send1": 0,
+                         "l1.voices": 24, "l1.volume": 0.0, "l1.f.type": 0, "l2.on": 0, "l3.on": 0, "l4.on": 0, "master.volume": 0.0},
+              "sources": {"l1": full}}
+    pdir = os.path.join(rt, "Presets", "My Instruments")
+    os.makedirs(pdir, exist_ok=True)
+    json.dump(preset, open(os.path.join(pdir, full + ".json"), "w"), indent=1)
+    print(f"     + in Roomtone as '{full}' (My Instruments)")
+
+
+def vstpresets(folder):
+    out = []
+    for d, _, fs in os.walk(os.path.expanduser(folder)):
+        for f in sorted(fs):
+            if f.lower().endswith(".vstpreset"):
+                out.append({"name": os.path.splitext(f)[0], "file": os.path.join(d, f)})
+    return out
+
+
+def run(cfg, dry=False, log=print, plugin=None):
     global print
     print = log
     STOP["now"] = False
-    rig = Rig(cfg, dry)
-    out_root = os.path.expandvars(os.path.expanduser(cfg.get("output", "~/Documents/Roomtone/My Instruments")))
+    rig = Rig(cfg, dry, plugin)
+    out_root = os.path.expandvars(os.path.expanduser(cfg.get("output", "~/Documents/AutoSampler")))
+    if cfg.get("preset_folder"):
+        cfg = dict(cfg, presets=vstpresets(cfg["preset_folder"]))
+        if not cfg["presets"]:
+            print(f"No .vstpreset files in {cfg['preset_folder']}.")
+            return
     presets = cfg.get("presets")
     if not presets:
         count = int(cfg.get("preset_count", 1))
@@ -299,12 +418,12 @@ def run(cfg, dry=False, log=print):
             break
         name = legal(p["name"] if isinstance(p, dict) else str(p))
         print(f"[{i + 1}/{len(presets)}] {name}", flush=True)
-        if i > 0 or (how or {}).get("type") == "program":
-            change_preset(rig, how, i, dry)
+        if i > 0 or (how or {}).get("type") == "program" or (isinstance(p, dict) and (p.get("state") or p.get("file"))):
+            change_preset(rig, how, i, dry, p)
         wait_for_pixel(cfg.get("ready_pixel"), dry)
         if sample_preset(rig, cfg, name, out_root):
             done.append(name)
-    print(f"\nDone: {len(done)} instruments in {out_root}. Open Roomtone: they're under My Instruments (Browse > Instruments).")
+    print(f"\nDone: {len(done)} instruments in {os.path.join(out_root, legal(cfg.get('name', 'Sampled')))}")
 
 
 def pick():
@@ -333,6 +452,8 @@ def devices():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if "--roomtone" in sys.argv:
+        sys.argv.remove("--roomtone")
     if cmd == "pick":
         pick()
     elif cmd == "devices":
