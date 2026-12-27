@@ -189,6 +189,23 @@ void LooperPanel::Cell::paint (juce::Graphics& g)
 
 void LooperPanel::Cell::mouseUp (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu() || isLongPress (e))
+    {
+        // make sounds out of a loop: its hits as one-shots on pads, one hit played across the keys, or slices on the keys
+        const auto l = owner.all[(size_t) loop];
+        juce::PopupMenu m;
+        m.addSectionHeader (l.name);
+        m.addItem (1, "Chop into one-shots on pads (each hit on its own pad)");
+        m.addItem (2, l.root < 0 ? "Make an instrument from its first hit (plays across the keys)"
+                                 : "Make an instrument from its first note (plays across the keys)");
+        m.addItem (3, "Slice it across the keys (each hit on its own key)");
+        auto& v = owner.view;
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [&v, l] (int r) {
+            if (r == 1 && v.chopToNewPads) v.chopToNewPads (l.path, l.name);
+            if ((r == 2 || r == 3) && v.makeInstrument) v.makeInstrument (l.path, l.name, r == 2 ? 0 : 1);
+        });
+        return;
+    }
     if (! e.mouseWasClicked()) return;
     owner.choose (column, owner.active[column] == loop ? -1 : loop);
 }

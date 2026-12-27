@@ -159,6 +159,10 @@ public:
     int padLastPlayed (int track) const;
     // chops a sound onto pads from firstPad: mode 0 = at its hits (up to 16), 1 = 8 equal parts, 2 = 16 equal parts
     int chopToPads (int track, const std::string& audioFile, int firstPad, int mode);
+    // one hit of a sound (a loop's first note or drum hit, say) saved on its own in the song's Samples folder, with a
+    // short fade at the end: for a one-shot instrument. hit = which hit (0 = first). Returns the file ("" = none found)
+    std::string oneShotFrom (const std::string& audioFile, int hit = 0);
+    int countHits (const std::string& audioFile);
     // sampling: records from an audio input (index into audioInputs()) until stopSampling, which trims the
     // silence at both ends, saves it next to the song (Samples/) and puts it on the pad. Returns the file ("" = nothing)
     bool startSampling (int input);
@@ -186,6 +190,10 @@ public:
     int trackInput (int track) const;              // index into audioInputs(); 0 by default
     void setTrackInput (int track, int input);      // re-arms the track on the new input if it was armed
     float inputLevel() const;                        // 0..1, the audio device's input right now (for a meter)
+    Level trackInputLevel (int track);               // what the track's input is hearing (peak since the last call)
+    bool trackMonitoring (int track) const;          // hear the input through the track while it's armed (default on)
+    void setTrackMonitoring (int track, bool);
+    static std::string inputLabel (const std::vector<int>& deviceChannels);   // "Input 1 (mono)", "Inputs 1 + 2 (stereo)"
     void playTestSound();                            // a short beep on the outputs
     std::string audioDeviceSummary() const;          // the device type, devices, rate and buffer in words
     // live playing: MIDI keyboards and Roomtone's own keyboard (computer keys / on-screen) play this instrument track

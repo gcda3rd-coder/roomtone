@@ -905,6 +905,18 @@ int main()
             CHECK (st.chopToPads (t, dir.getChildFile ("melody.wav").getFullPathName().toStdString(), 16, 1) == 8);
             CHECK (std::abs (st.pad (t, 19).start - 3.0 / 8) < 1e-4 && std::abs (st.pad (t, 19).end - 4.0 / 8) < 1e-4);
             CHECK (st.chopToPads (t, dir.getChildFile ("melody.wav").getFullPathName().toStdString(), 32, 0) >= 4);   // 4 notes: 4 hits
+            {
+                // one note of the melody on its own, for a one-shot instrument
+                const auto mel = dir.getChildFile ("melody.wav").getFullPathName().toStdString();
+                const auto one = st.oneShotFrom (mel, 1);
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> rd (one.empty() ? nullptr : fm.createReaderFor (juce::File (one)));
+                const double len = rd ? rd->lengthInSamples / rd->sampleRate : 0;
+                std::printf ("  one-shot from a loop: hit 2 of %d, %.2f s, in %s\n", st.countHits (mel), len, juce::File (one).getParentDirectory().getFileName().toRawUTF8());
+                CHECK (st.countHits (mel) >= 4 && len > 0.1 && len < 1.6 && juce::File (one).getParentDirectory().getFileName() == "Samples");
+                const int s1 = st.addSamplerTrack ("One-shot", one, 0);
+                CHECK (s1 >= 0 && st.samplerInfo (s1).mode == 0);
+            }
             // resample the song onto pad 48
             const auto res = st.resampleSong (t, 48);
             CHECK (! res.empty() && juce::File (res).existsAsFile() && st.padSeconds (t, 48) > 1);
@@ -1358,6 +1370,7 @@ int main()
 
     // ---- loops: follow the song's tempo and key; lengthening repeats them
     {
+        CHECK (roomtone::Studio::inputLabel ({ 0, 0 }) == "Input 1 (mono)" && roomtone::Studio::inputLabel ({ 2, 3 }) == "Inputs 3 + 4 (stereo)");
         CHECK (roomtone::Studio::setLoopsFolder (ROOMTONE_LOOPS));
         auto all = roomtone::Studio::loops();
         std::printf ("  loops: %d\n", (int) all.size());

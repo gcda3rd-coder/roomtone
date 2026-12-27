@@ -141,6 +141,18 @@ TrackHeader::TrackHeader (View& v, int t) : track (t), view (v)
                 "No audio input was found. Choose one in Menu > Audio settings, then arm the track again.");
         }
     };
+    input.setColour (juce::TextButton::buttonColourId, col::line);
+    input.setTooltip ("Which input this track records from: one input on its own (mono, heard in the middle - a mic) "
+                      "or two together (stereo - a keyboard or stereo source)");
+    input.onClick = [this] { showInputs(); };
+    addChildComponent (input);
+    monitor.setClickingTogglesState (true);
+    monitor.setColour (juce::TextButton::buttonColourId, col::line);
+    monitor.setColour (juce::TextButton::buttonOnColourId, col::play.darker (0.25f));
+    monitor.setTooltip ("Monitoring: hear your input through this track while it's armed. Turn it off if you hear yourself "
+                        "twice or late (for example when your interface has its own direct monitoring).");
+    monitor.onClick = [this] { view.st.setTrackMonitoring (track, monitor.getToggleState()); };
+    addChildComponent (monitor);
     sound.setColour (juce::TextButton::buttonColourId, col::line);
     sound.setTooltip ("This instrument's sound: click to edit it (layers, macros, morph wheel) or choose another");
     sound.onClick = [this] {
@@ -188,6 +200,16 @@ void TrackHeader::update()
     if (! pan.isMouseButtonDown()) pan.setValue (info.pan, juce::dontSendNotification);
     const auto snd = view.st.trackSound (track);
     sound.setVisible (info.instrument);
+    input.setVisible (! info.instrument);
+    monitor.setVisible (! info.instrument);
+    if (! info.instrument)
+    {
+        const auto ins = view.st.audioInputs();
+        const int i = view.st.trackInput (track);
+        auto label = ins.empty() ? juce::String ("No input") : juce::String (ins[(size_t) juce::jlimit (0, (int) ins.size() - 1, i)]);
+        input.setButtonText (label.replace ("Inputs ", "In ").replace ("Input ", "In ").replace (" + ", "+"));
+        monitor.setToggleState (view.st.trackMonitoring (track), juce::dontSendNotification);
+    }
     sound.setButtonText (view.st.isPadTrack (track) ? juce::String ("Open the pads") :
                          view.st.isFullBlendaTrack (track) ? (snd.empty() || snd == "New patch" ? juce::String ("Open Blenda") : juce::String (snd)) : snd.empty() ? juce::String ("Choose sound") : juce::String (snd));
     repaint();
@@ -211,10 +233,61 @@ void TrackHeader::paint (juce::Graphics& g)
         g.setColour (col::accent);
         g.drawRect (getLocalBounds(), 2);
     }
-    g.setColour (col::dim);
-    g.setFont (font (10.5f, true));
-    if (! info.instrument)
-        g.drawText ("AUDIO", 18, getHeight() - 22, 90, 16, juce::Justification::centredLeft);
+    // the meter, under the volume slider: green, then yellow, red near the top; the input's level while armed
+    {
+        const float x0 = 16, x1 = (float) getWidth() - 72, y = 55;
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.fillRoundedRectangle (x0, y, x1 - x0, 5, 1.5f);
+        auto bar = [&] (float v, float hold, float yy) {
+            const float wv = (x1 - x0) * juce::jlimit (0.0f, 1.0f, v);
+            juce::ColourGradient gr (col::play, x0, 0, col::record, x1, 0, false);
+            gr.addColour (0.7, juce::Colour (0xfff2d35a));
+            g.setGradientFill (gr);
+            g.fillRect (x0, yy, wv, 2.0f);
+            if (hold > 0.01f) { g.setColour (hold > 0.97f ? col::record : col::text.withAlpha (0.7f)); g.fillRect (x0 + (x1 - x0) * hold - 1, yy, 2.0f, 2.0f); }
+        };
+        bar (meterL, holdL, y + 0.5f);
+        bar (meterR, holdR, y + 2.5f);
+        if (meterIsInput)
+        {
+            g.setColour (meterL > 0.02f || meterR > 0.02f ? col::record : col::dim);
+            g.setFont (font (9.5f, true));
+            g.drawText ("IN", (int) x1 + 2, (int) y - 4, 18, 12, juce::Justification::centredLeft);
+        }
+    }
+}
+
+void TrackHeader::setLevel (Level l, bool fromInput)
+{
+    meterIsInput = fromInput;
+    // dB to 0..1 over -60..+6 dB, falling smoothly
+    auto toPos = [] (float db) { return juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 66.0f); };
+    const float l0 = toPos (l.leftDb), r0 = toPos (l.rightDb);
+    meterL = juce::jmax (l0, meterL - 0.035f);
+    meterR = juce::jmax (r0, meterR - 0.035f);
+    holdL = juce::jmax (l0, holdL - 0.006f);
+    holdR = juce::jmax (r0, holdR - 0.006f);
+    repaint (14, 50, getWidth() - 50, 12);
+}
+
+void TrackHeader::showInputs()
+{
+    juce::PopupMenu ins;
+    auto names = view.st.audioInputs();
+    bool anyMono = false, anyStereo = false;
+    for (auto& n : names) (juce::String (n).contains ("(mono)") ? anyMono : anyStereo) = true;
+    if (anyMono) ins.addSectionHeader ("One input (mono) - a mic or guitar");
+    for (int i = 0; i < (int) names.size(); ++i)
+        if (juce::String (names[(size_t) i]).contains ("(mono)"))
+            ins.addItem (100 + i, names[(size_t) i], true, view.st.trackInput (track) == i);
+    if (anyStereo) ins.addSectionHeader ("Two inputs (stereo) - a keyboard or stereo source");
+    for (int i = 0; i < (int) names.size(); ++i)
+        if (! juce::String (names[(size_t) i]).contains ("(mono)"))
+            ins.addItem (100 + i, names[(size_t) i], true, view.st.trackInput (track) == i);
+    if (names.empty()) ins.addItem (99, "No audio inputs - see Menu > Audio settings", false);
+    ins.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&input), [this] (int r) {
+        if (r >= 100) { view.st.setTrackInput (track, r - 100); update(); if (view.changed) view.changed(); }
+    });
 }
 
 void TrackHeader::resized()
@@ -224,9 +297,11 @@ void TrackHeader::resized()
     mute.setBounds (bx, 8, 26, 22);
     solo.setBounds (bx + 30, 8, 26, 22);
     arm.setBounds (bx + 60, 8, 26, 22);
-    volume.setBounds (14, 36, getWidth() - 70, 22);
+    volume.setBounds (14, 31, getWidth() - 70, 22);
     eq.setBounds (getWidth() - 94, getHeight() - 26, 40, 20);
     sound.setBounds (14, getHeight() - 26, getWidth() - 116, 20);
+    input.setBounds (14, getHeight() - 26, getWidth() - 116, 20);
+    monitor.setBounds (getWidth() - 50, getHeight() - 26, 38, 20);
     pan.setBounds (getWidth() - 50, 32, 34, 34);
 }
 
@@ -326,6 +401,28 @@ void Lane::paint (juce::Graphics& g)
         g.setColour (col::accent.withAlpha (0.06f));
         const float a = view.timeToX (view.st.loopStart()), b = view.timeToX (view.st.loopEnd());
         g.fillRect (a, 0.0f, b - a, h);
+    }
+
+    // what's being recorded on this track right now: a red take with its waveform, growing as it comes in
+    if (auto it = view.liveTakes.find (track); it != view.liveTakes.end() && it->second.size() > 1)
+    {
+        const auto& pts = it->second;
+        const float x0 = view.timeToX (pts.front().first), x1 = view.timeToX (pts.back().first);
+        g.setColour (col::record.withAlpha (0.18f));
+        g.fillRoundedRectangle (x0, 4, juce::jmax (3.0f, x1 - x0), h - 8, 5);
+        g.setColour (col::record.withAlpha (0.8f));
+        g.drawRoundedRectangle (x0, 4, juce::jmax (3.0f, x1 - x0), h - 8, 5, 1.2f);
+        juce::Path wave;
+        const float mid = h * 0.5f, amp = (h - 16) * 0.5f;
+        wave.startNewSubPath (x0, mid);
+        for (auto& [t, p] : pts) wave.lineTo (view.timeToX (t), mid - amp * std::sqrt (p));
+        for (auto r = pts.rbegin(); r != pts.rend(); ++r) wave.lineTo (view.timeToX (r->first), mid + amp * std::sqrt (r->second));
+        wave.closeSubPath();
+        g.setColour (col::record.withAlpha (0.75f));
+        g.fillPath (wave);
+        g.setColour (juce::Colours::white.withAlpha (0.85f));
+        g.setFont (font (11, true));
+        g.drawText ("Recording", (int) x0 + 6, 6, 80, 14, juce::Justification::centredLeft);
     }
 
     auto drawRegion = [&] (const Region& r, double start, double len, float alpha) {
@@ -759,6 +856,27 @@ void TracksArea::update()
 {
     for (auto* h : headers) h->update();
     for (auto* l : lanes) l->repaint();
+}
+
+void TracksArea::meters()
+{
+    const bool rec = view.st.isRecording();
+    if (! rec && ! view.liveTakes.empty()) { view.liveTakes.clear(); for (auto* l : lanes) l->repaint(); }
+    const double now = view.st.position();
+    for (auto* h : headers)
+    {
+        const auto info = view.st.trackInfo (h->track);
+        const bool fromInput = info.armed && ! info.instrument;
+        const auto lv = fromInput ? view.st.trackInputLevel (h->track) : view.st.trackLevel (h->track);
+        h->setLevel (lv, fromInput);
+        if (rec && fromInput)
+        {
+            auto& take = view.liveTakes[h->track];
+            const float peak = juce::Decibels::decibelsToGain (juce::jmax (lv.leftDb, lv.rightDb), -100.0f);
+            if (take.empty() || now > take.back().first) take.push_back ({ now, juce::jlimit (0.0f, 1.0f, peak) });
+            if (h->track < lanes.size()) lanes[h->track]->repaint();
+        }
+    }
 }
 
 void TracksArea::paint (juce::Graphics& g)
@@ -1302,6 +1420,32 @@ StudioView::StudioView (Studio& s) : st (s)
         }
         showEdition (t, fx, what + " - " + (t == Studio::masterTrack ? juce::String ("Master") : juce::String (st.trackInfo (t).name)));
     };
+    view.makeInstrument = [this] (const std::string& file, const std::string& name, int mode) {
+        std::string src = file;
+        if (mode == 0)
+        {
+            src = st.oneShotFrom (file, 0);
+            if (src.empty()) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No hit found", "Couldn't find a clear hit or note in " + juce::String (name) + "."); return; }
+        }
+        const int t = st.addSamplerTrack ((mode == 0 ? "One-shot: " : "Slices: ") + name, src, mode);
+        if (t < 0) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't load", juce::String (src)); return; }
+        const int per = st.timeSigNumerator();
+        st.addMidiRegion (t, std::floor (st.secondsToBeats (st.position()) / per) * per, per * 4.0, {});
+        view.selectedTrack = t;
+        closePanels();
+        refresh();
+        showSampler (t);
+    };
+    view.chopToNewPads = [this] (const std::string& file, const std::string& name) {
+        const int t = st.addPadTrack ("Pads: " + name);
+        if (t < 0) return;
+        const int made = st.chopToPads (t, file, 0, 0);
+        if (made == 0) st.chopToPads (t, file, 0, 1);   // no clear hits: 8 equal parts
+        view.selectedTrack = t;
+        closePanels();
+        refresh();
+        showPads (t);
+    };
     view.makeSampler = [this] (const std::string& file, const std::string& name) {
         // short sounds play across the keys; longer ones (a loop, a phrase) are sliced at their hits
         juce::AudioFormatManager fm; fm.registerBasicFormats();
@@ -1757,6 +1901,7 @@ void StudioView::timerCallback()
         }
     }
     if (showMixer) mixer.meters();
+    tracks.meters();
     if (roll && st.isPlaying()) roll->tick();
     if (drumPanel && st.isPlaying()) drumPanel->tick();
     static int n = 0;

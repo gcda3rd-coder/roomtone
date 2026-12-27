@@ -44,8 +44,11 @@ struct RoomtoneBehaviour : te::EngineBehaviour
         auto nameOf = [&] (int i) { return names[i].isNotEmpty() ? names[i] : juce::String ("Input ") + juce::String (i + 1); };
         if (isInput)
         {
+            // a mono input feeds both sides of the track from its one channel, so a mic is heard (and recorded) in the
+            // middle, not just on the left
             for (int i = 0; i < n; ++i)
-                out.push_back (te::WaveDeviceDescription::withNumChannels (nameOf (i), (uint32_t) i, 1, true));
+                out.push_back (te::WaveDeviceDescription (nameOf (i), te::ChannelConfiguration ({ te::ChannelIndex (i, juce::AudioChannelSet::left),
+                                                                                                    te::ChannelIndex (i, juce::AudioChannelSet::right) }), true));
             for (int i = 0; i + 1 < n; i += 2)
                 out.push_back (te::WaveDeviceDescription::withNumChannels (nameOf (i) + " + " + nameOf (i + 1) + " (stereo)", (uint32_t) i, 2, true));
         }
@@ -64,6 +67,13 @@ struct Studio::Impl : private juce::ChangeListener
     juce::File file;
     std::map<uint64_t, std::unique_ptr<Meter>> meters;   // by track id
     std::unique_ptr<Meter> masterMeter;
+    std::map<te::InputDevice*, std::unique_ptr<Meter>> inputMeters;
+    std::map<te::InputDevice*, std::pair<juce::uint32, Level>> inputReadings;
+    te::InputDeviceInstance* inputFor (te::Track*);
+    void applyMonitoring();
+    // the audio inputs can be swapped for new ones when the audio device changes: their meter hooks are let go
+    // without touching the (maybe gone) inputs
+    void dropInputMeters() { for (auto& [d, m] : inputMeters) (void) m.release(); inputMeters.clear(); inputReadings.clear(); }
     te::LevelMeasurer* masterMeasurer = nullptr;
     std::map<std::string, std::vector<float>> peakCache;
     juce::AudioFormatManager formats;
@@ -90,6 +100,7 @@ struct Studio::Impl : private juce::ChangeListener
         explicit DeviceWatch (Impl& o) : owner (o) {}
         void changeListenerCallback (juce::ChangeBroadcaster*) override
         {
+            owner.dropInputMeters();
             juce::Timer::callAfterDelay (300, [this, alive = std::weak_ptr<int> (owner.alive)] { if (! alive.expired()) owner.rearm(); });
         }
         Impl& owner;
@@ -262,6 +273,7 @@ struct Studio::Impl : private juce::ChangeListener
     void close()
     {
         meters.clear();
+        dropInputMeters();
         masterMeter.reset();
         masterMeasurer = nullptr;
         if (edit)
@@ -872,6 +884,7 @@ bool Studio::setTrackArmed (int ti, bool armed)
     impl->edit->getTransport().ensureContextAllocated();
     const auto wanted = impl->isInstrument (t) ? te::InputDevice::physicalMidiDevice : te::InputDevice::waveDevice;
     t->state.setProperty ("roomtoneArmed", armed, nullptr);   // re-armed when the audio device changes
+    struct Then { Impl& i; ~Then() { i.applyMonitoring(); } } then { *impl };
     bool any = false;
     // an audio track records from its chosen input (or the first one); clear any other audio input first
     te::InputDeviceInstance* chosen = nullptr;
@@ -917,13 +930,96 @@ bool Studio::setTrackArmed (int ti, bool armed)
     return armed ? any : true;
 }
 
+std::string Studio::inputLabel (const std::vector<int>& deviceChannels)
+{
+    std::vector<int> u (deviceChannels);
+    std::sort (u.begin(), u.end());
+    u.erase (std::unique (u.begin(), u.end()), u.end());
+    if (u.empty()) return "Input";
+    if (u.size() == 1) return "Input " + std::to_string (u[0] + 1) + " (mono)";
+    std::string s = "Inputs ";
+    for (size_t i = 0; i < u.size(); ++i) s += (i ? " + " : "") + std::to_string (u[i] + 1);
+    return s + (u.size() == 2 ? " (stereo)" : "");
+}
+
 std::vector<std::string> Studio::audioInputs() const
 {
     std::vector<std::string> out;
     for (auto* in : impl->edit->getAllInputDevices())
         if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice && in->getInputDevice().isEnabled())
-            out.push_back (in->getInputDevice().getName().toStdString());
+        {
+            std::vector<int> chans;
+            if (auto* w = dynamic_cast<te::WaveInputDevice*> (&in->getInputDevice()))
+                for (auto& c : w->getChannels()) chans.push_back (c.indexInDevice);
+            out.push_back (chans.empty() ? in->getInputDevice().getName().toStdString() : inputLabel (chans));
+        }
     return out;
+}
+
+te::InputDeviceInstance* Studio::Impl::inputFor (te::Track* t)
+{
+    if (! t || ! edit) return nullptr;
+    std::vector<te::InputDeviceInstance*> waves;
+    for (auto* in : edit->getAllInputDevices())
+        if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice && in->getInputDevice().isEnabled()) waves.push_back (in);
+    if (waves.empty()) return nullptr;
+    return waves[(size_t) juce::jlimit (0, (int) waves.size() - 1, (int) t->state.getProperty ("roomtoneInput", 0))];
+}
+
+void Studio::Impl::applyMonitoring()
+{
+    if (! edit) return;
+    // each audio input: heard through its armed tracks unless every armed track using it has monitoring off
+    std::map<te::InputDevice*, bool> want;
+    for (int i = 0; i < owner.numTracks(); ++i)
+    {
+        auto* t = track (i);
+        if (! t || isInstrument (t) || ! (bool) t->state.getProperty ("roomtoneArmed", false)) continue;
+        if (auto* in = inputFor (t))
+        {
+            auto& w = want[&in->getInputDevice()];
+            w = w || (bool) t->state.getProperty ("roomtoneMonitor", true);
+        }
+    }
+    for (auto* in : edit->getAllInputDevices())
+    {
+        auto& d = in->getInputDevice();
+        if (d.getDeviceType() != te::InputDevice::waveDevice) continue;
+        const auto it = want.find (&d);
+        const auto mode = it == want.end() || it->second ? te::InputDevice::MonitorMode::automatic : te::InputDevice::MonitorMode::off;
+        if (d.getMonitorMode() != mode) d.setMonitorMode (mode);
+    }
+}
+
+bool Studio::trackMonitoring (int ti) const
+{
+    auto* t = impl->track (ti);
+    return t ? (bool) t->state.getProperty ("roomtoneMonitor", true) : true;
+}
+
+void Studio::setTrackMonitoring (int ti, bool on)
+{
+    auto* t = impl->track (ti);
+    if (! t) return;
+    t->state.setProperty ("roomtoneMonitor", on, nullptr);
+    impl->applyMonitoring();
+}
+
+Level Studio::trackInputLevel (int ti)
+{
+    auto* t = impl->track (ti);
+    if (! t || impl->isInstrument (t)) return {};
+    auto* in = impl->inputFor (t);
+    if (! in) return {};
+    auto& m = impl->inputMeters[&in->getInputDevice()];
+    if (! m) m = std::make_unique<Meter> (in->getInputDevice().levelMeasurer);
+    auto l = m->read();
+    // several tracks may share one input: keep the reading for the others in this tick
+    auto& last = impl->inputReadings[&in->getInputDevice()];
+    const auto now = juce::Time::getMillisecondCounter();
+    if (now - last.first < 15) return last.second;
+    last = { now, l };
+    return l;
 }
 
 int Studio::trackInput (int ti) const
@@ -1978,6 +2074,66 @@ int Studio::chopToPads (int ti, const std::string& file, int first, int mode)
         ++made;
     }
     return made;
+}
+
+namespace {
+bool readMono (const std::string& file, juce::AudioBuffer<float>& b, std::vector<float>& mono, double& sr)
+{
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (file)));
+    if (! r || r->lengthInSamples < 64) return false;
+    const int n = (int) std::min<juce::int64> (r->lengthInSamples, (juce::int64) (r->sampleRate * 120));
+    b.setSize ((int) r->numChannels, n);
+    r->read (&b, 0, n, 0, true, true);
+    mono.assign ((size_t) n, 0.0f);
+    for (int c = 0; c < b.getNumChannels(); ++c)
+        for (int i = 0; i < n; ++i) mono[(size_t) i] += b.getSample (c, i) / (float) b.getNumChannels();
+    sr = r->sampleRate;
+    return true;
+}
+}
+
+int Studio::countHits (const std::string& file)
+{
+    juce::AudioBuffer<float> b; std::vector<float> mono; double sr = 0;
+    return readMono (file, b, mono, sr) ? (int) findAudioHits (mono, sr).size() : 0;
+}
+
+std::string Studio::oneShotFrom (const std::string& file, int hit)
+{
+    juce::AudioBuffer<float> b; std::vector<float> mono; double sr = 0;
+    if (! readMono (file, b, mono, sr)) return {};
+    auto at = findAudioHits (mono, sr);
+    if (at.empty()) at.push_back (0);
+    hit = juce::jlimit (0, (int) at.size() - 1, hit);
+    const int n = b.getNumSamples();
+    const int from = juce::jmax (0, at[(size_t) hit] - (int) (sr * 0.002));   // 2 ms before, to keep the attack
+    int to = hit + 1 < (int) at.size() ? at[(size_t) hit + 1] : n;
+    to = juce::jmin (to, from + (int) (sr * 4.0));                              // 4 s at most
+    // the end: where it has died away (below -50 dB of its peak for 20 ms), else the next hit
+    float peak = 0;
+    for (int i = from; i < to; ++i) peak = juce::jmax (peak, std::abs (mono[(size_t) i]));
+    const float quiet = peak * 0.003f;
+    const int hold = (int) (sr * 0.02);
+    int run = 0;
+    for (int i = from + (int) (sr * 0.03); i < to; ++i)
+    {
+        run = std::abs (mono[(size_t) i]) < quiet ? run + 1 : 0;
+        if (run > hold) { to = i; break; }
+    }
+    const int len = to - from;
+    if (len < (int) (sr * 0.01)) return {};
+    juce::AudioBuffer<float> out (b.getNumChannels(), len);
+    for (int c = 0; c < b.getNumChannels(); ++c) out.copyFrom (c, 0, b, c, from, len);
+    const int fade = juce::jmin (len / 4, (int) (sr * 0.03));
+    out.applyGainRamp (len - fade, fade, 1.0f, 0.0f);
+    auto dir = juce::File (juce::String (songFolder())).getChildFile ("Samples");
+    dir.createDirectory();
+    auto dest = dir.getNonexistentChildFile (juce::File (file).getFileNameWithoutExtension() + " hit " + juce::String (hit + 1), ".wav", false);
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (dest.createOutputStream().release(), sr, (unsigned) out.getNumChannels(), 24, {}, 0));
+    if (! w || ! w->writeFromAudioSampleBuffer (out, 0, len)) return {};
+    return dest.getFullPathName().toStdString();
 }
 
 bool Studio::startSampling (int input)

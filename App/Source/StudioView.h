@@ -30,6 +30,11 @@ struct View
     std::function<void (int track)> openPads;
     std::function<void (int track, int fx)> openEdition;   // fx < 0: the track's full Blenda
     std::function<void (const std::string& file, const std::string& name)> makeSampler;
+    std::function<void (const std::string& file, const std::string& name, int mode)> makeInstrument;   // 0 one-shot across the keys, 1 slices
+    std::function<void (const std::string& file, const std::string& name)> chopToNewPads;
+
+    // what's being recorded right now, drawn as it comes in: (time, peak 0..1) per armed track
+    std::map<int, std::vector<std::pair<double, float>>> liveTakes;
 
     double xToTime (float x) const { return viewStart + x / pps; }
     float timeToX (double t) const { return (float) ((t - viewStart) * pps); }
@@ -64,11 +69,15 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void setLevel (Level l, bool fromInput);   // the meter: the input while armed, else what the track plays
     int track;
 private:
     View& view;
     juce::Label name;
-    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, eq { "FX" }, sound;
+    juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, eq { "FX" }, sound, input, monitor { "MON" };
+    float meterL = 0, meterR = 0, holdL = 0, holdR = 0;   // 0..1
+    bool meterIsInput = false;
+    void showInputs();
     juce::Slider volume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox },
                  pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     TrackInfo info;
@@ -119,6 +128,7 @@ public:
     explicit TracksArea (View& v);
     void rebuild();     // track count changed
     void update();      // values changed
+    void meters();      // meters and what's being recorded (about 30 times a second)
     void paint (juce::Graphics&) override;
     void resized() override;
     static constexpr int headerW = 230, rowH = 88;
