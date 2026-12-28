@@ -156,16 +156,19 @@ class App:
             values=["sounds I added from its window", ".vstpreset files in a folder", "MIDI program changes / screen (below)", "just the current sound"]))
         row(ps, "Preset folder", lambda f: ttk.Entry(f, textvariable=self.v["preset_folder"], width=26))
         ttk.Button(ps, text="Choose preset folder...", command=self.choose_presets).pack(anchor="w")
-        row(ps, "Change presets by", lambda f: ttk.Combobox(f, textvariable=self.v["how"], state="readonly", width=28,
+        self.how_box = row(ps, "Change presets by", lambda f: ttk.Combobox(f, textvariable=self.v["how"], state="readonly", width=28,
             values=["MIDI program change", "a key press", "a mouse click", "don't change (one preset)"]))
-        row(ps, "Key", lambda f: ttk.Entry(f, textvariable=self.v["key"], width=14), "e.g. right, pagedown, ctrl+right")
-        row(ps, "Click at x / y", lambda f: self._pair(f, "click_x", "click_y", pick=True))
-        row(ps, "Focus window x / y", lambda f: self._pair(f, "focus_x", "focus_y", pick=True))
-        row(ps, "First program / bank", lambda f: self._pair(f, "first_program", "bank_msb"))
+        # a key press or mouse click on the screen: only for hardware synths (a VST3's window is closed while it records)
+        self.screen_rows = [
+            row(ps, "Key", lambda f: ttk.Entry(f, textvariable=self.v["key"], width=14), "e.g. right, pagedown, ctrl+right").master,
+            row(ps, "Click at x / y", lambda f: self._pair(f, "click_x", "click_y", pick=True)).master,
+            row(ps, "Focus window x / y", lambda f: self._pair(f, "focus_x", "focus_y", pick=True)).master]
+        self.first_row = row(ps, "First program / bank", lambda f: self._pair(f, "first_program", "bank_msb")).master
         row(ps, "Wait after change", lambda f: ttk.Entry(f, textvariable=self.v["wait"], width=6), "seconds")
 
         rd = ttk.LabelFrame(left, text="Ready check (pixel colour)", padding=8)
         rd.pack(fill="x", pady=4)
+        self.ready_box, self.presets_box = rd, ps
         ttk.Checkbutton(rd, text="Wait for a pixel before sampling each preset", variable=self.use_pixel).pack(anchor="w")
         row(rd, "Pixel x / y", lambda f: self._pair(f, "pix_x", "pix_y", pick=True, colour=True))
         row(rd, "Colour (r,g,b)", lambda f: ttk.Entry(f, textvariable=self.v["pix_color"], width=14))
@@ -213,7 +216,9 @@ class App:
                  "Or point it at a folder of .vstpreset files. MIDI instruments: set the connection, how presets change, Start.\n"
                  "'Pick' buttons: point at the spot within 3 seconds.\n")
 
+        self.v["engine"].trace_add("write", self.engine_changed)
         self.load(LAST if os.path.exists(LAST) else None)
+        self.engine_changed()
         self.restore_sounds()
         self.refresh_devices()
         root.after(100, self.pump)
@@ -334,6 +339,25 @@ class App:
 
     def vst(self):
         return self.v["engine"].get().startswith("a VST3")
+
+    def engine_changed(self, *_):
+        """a VST3 changes presets by MIDI or by the sounds you added; the screen options are for hardware synths"""
+        if not hasattr(self, "screen_rows"):
+            return
+        if self.vst():
+            self.how_box["values"] = ["MIDI program change", "don't change (one preset)"]
+            if self.v["how"].get().startswith(("a key", "a mouse")):
+                self.v["how"].set("MIDI program change")
+            for r in self.screen_rows:
+                r.pack_forget()
+            self.ready_box.pack_forget()
+        else:
+            self.how_box["values"] = ["MIDI program change", "a key press", "a mouse click", "don't change (one preset)"]
+            for r in self.screen_rows:
+                if not r.winfo_manager():
+                    r.pack(fill="x", pady=2, before=self.first_row)
+            if not self.ready_box.winfo_manager():
+                self.ready_box.pack(fill="x", pady=4, after=self.presets_box)
 
     def choose_plugin(self):
         p = filedialog.askopenfilename(title="Choose a VST3 instrument", initialdir=r"C:\Program Files\Common Files\VST3" if os.name == "nt" else "~",
@@ -493,7 +517,7 @@ class App:
             cfg["presets"] = [{"name": n} for n in names]
         else:
             cfg["preset_count"] = int(g("count", "1")) if how else 1
-        if self.use_pixel.get() and g("pix_x"):
+        if self.use_pixel.get() and g("pix_x") and not self.vst():
             chk = {"x": int(g("pix_x")), "y": int(g("pix_y", "0")), "tolerance": 30, "timeout": float(g("pix_timeout", "15"))}
             if g("pix_mode", "it changes").startswith("it changes"):
                 chk["changes"] = True
