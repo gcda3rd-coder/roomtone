@@ -341,6 +341,7 @@ private:
     juce::OwnedArray<EditionWindow> editions;
     void showEdition (int track, int fx, const juce::String& title);
     void checkEditions();
+    void closeEditions (juce::AudioProcessor* onlyThis);   // nullptr: every plug-in window
     int editionTicks = 0;
     juce::Label status;
 };

@@ -18,7 +18,7 @@ public:
     std::function<void (const std::string& kind)> addEffect;   // double-click on an effect: on the selected track
     static std::string effectFor (const juce::var& dragDescription);   // "fx:<kind>" -> the kind
     static std::string soundFor (const juce::var& dragDescription);    // "snd:..." -> a preset path or "vsti:<id>"
-    std::function<void (const std::string& sound)> addSound;            // double-click: onto the selected track
+    std::function<void (const std::string& sound)> addSound;            // double-click: on a new track
 private:
     int getNumRows() override { return fxMode ? (int) shownFx.size() : insMode ? (int) shownIns.size() : (int) shown.size(); }
     struct InsRow { bool header = false; juce::String title, sub; std::string what; };   // what: preset path or "vsti:<id>"

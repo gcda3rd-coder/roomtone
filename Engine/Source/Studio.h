@@ -387,6 +387,9 @@ public:
     void* engineForTests();                       // the tracktion::Engine (tests drive a simulated audio interface)
 
     std::function<void()> onChange;   // fires (on the message thread) after the song changes
+    // a hosted plug-in is about to go (its instrument is swapped), or with nullptr all of them (the song is closing):
+    // its window must close now, while the plug-in still exists
+    std::function<void (juce::AudioProcessor*)> onPluginClosing;
 
 private:
     struct Impl;

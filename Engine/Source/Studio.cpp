@@ -226,7 +226,14 @@ struct Studio::Impl : private juce::ChangeListener
             if (dynamic_cast<te::FourOscPlugin*> (p) || dynamic_cast<BlendaPlugin*> (p) || dynamic_cast<BlendaFullPlugin*> (p)
                 || (dynamic_cast<te::ExternalPlugin*> (p) && p == vstInstrument (t)))
                 gone.add (p);
-        for (auto* p : gone) p->deleteFromParent();
+        for (auto* p : gone)
+        {
+            juce::AudioProcessor* proc = nullptr;
+            if (auto* e = dynamic_cast<te::ExternalPlugin*> (p)) proc = e->getAudioPluginInstance();
+            else if (auto* f = dynamic_cast<BlendaFullPlugin*> (p)) proc = f->processor();
+            if (proc != nullptr && owner.onPluginClosing) owner.onPluginClosing (proc);
+            p->deleteFromParent();
+        }
     }
 
     BlendaFullPlugin* fullBlenda (te::AudioTrack* t) const
@@ -308,6 +315,8 @@ struct Studio::Impl : private juce::ChangeListener
 
     void close()
     {
+        if (edit && owner.onPluginClosing) owner.onPluginClosing (nullptr);
+        live = -1;
         meters.clear();
         dropInputMeters();
         masterMeter.reset();

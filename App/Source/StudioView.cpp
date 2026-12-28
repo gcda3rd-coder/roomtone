@@ -1766,6 +1766,10 @@ StudioView::StudioView (Studio& s) : st (s)
     view.viewMoved = [this] { updateScroll(); ruler.repaint(); tracks.update(); playhead.repaint(); };
     st.onChange = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this)] {
         if (sp) sp->refresh(); }); };
+    st.onPluginClosing = [this] (juce::AudioProcessor* p) {
+        if (p == nullptr) closePanels();   // the song is closing: nothing may keep showing it
+        closeEditions (p);
+    };
     top.onMenu = [this] { showMenu(); };
     top.onAddTrack = [this] { showAddTrack(); };
     tracks.addTrackMenu = [this] { showAddTrack(); };
@@ -1816,7 +1820,7 @@ StudioView::StudioView (Studio& s) : st (s)
         if (top.loopsButton.getToggleState())
         {
             loopBrowser = std::make_unique<LoopBrowser> (view);
-            loopBrowser->addSound = [this] (const std::string& what) { dropSoundOn (what, view.selectedTrack); };
+            loopBrowser->addSound = [this] (const std::string& what) { dropSoundOn (what, -1); };   // always its own new track
             loopBrowser->addAtPlayhead = [this] (const LoopEntry& l) {
                 double at = st.position();
                 if (l.endsOnDrop)   // a riser / build: ends on the next bar line (the drop), so it starts that much earlier
@@ -1844,7 +1848,7 @@ StudioView::StudioView (Studio& s) : st (s)
     view.openPads = [this] (int t) { showPads (t); };
     view.openEdition = [this] (int t, int fx) {
         const auto fxs = st.trackEffects (t);
-        const juce::String what = fx < 0 ? juce::String ("Blenda") : juce::isPositiveAndBelow (fx, (int) fxs.size()) && fxs[(size_t) fx].kind == "plugin"
+        const juce::String what = fx < 0 ? juce::String (st.isPluginInstrumentTrack (t) ? st.trackSound (t) : std::string ("Blenda")) : juce::isPositiveAndBelow (fx, (int) fxs.size()) && fxs[(size_t) fx].kind == "plugin"
                                                                        ? juce::String (fxs[(size_t) fx].name) : juce::String ("Lyricore");
         if (fx >= 0 && ! st.hostedEdition (t, fx))
         {
@@ -1924,6 +1928,7 @@ StudioView::StudioView (Studio& s) : st (s)
 StudioView::~StudioView()
 {
     st.onChange = nullptr;
+    st.onPluginClosing = nullptr;
     removeKeyListener (this);
 }
 
@@ -2035,9 +2040,11 @@ void StudioView::dropSoundOn (const std::string& what, int t)
     }
     else
     {
+        const bool namedAfterIt = st.trackInfo (t).name == st.trackSound (t);   // not renamed by you: the name follows the instrument
         if (vst) st.setTrackPluginInstrument (t, what.substr (5));
         else st.setTrackSound (t, what);
         if (drums) st.setTrackIsDrums (t, true);
+        if (namedAfterIt) st.setTrackName (t, name);
     }
     view.selectedTrack = t;
     st.setLiveTrack (t);
@@ -2147,6 +2154,12 @@ void StudioView::showEdition (int t, int fx, const juce::String& title)
     w->onClose = [this] (EditionWindow* win) {
         juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<StudioView> (this), win] { if (sp) sp->editions.removeObject (win); });
     };
+}
+
+void StudioView::closeEditions (juce::AudioProcessor* p)
+{
+    for (int i = editions.size(); --i >= 0;)
+        if (p == nullptr || editions[i]->proc == p) editions.remove (i);
 }
 
 void StudioView::checkEditions()
@@ -2594,6 +2607,7 @@ void StudioView::newSong()
 {
     confirmDiscard ([this] {
         auto f = songsFolder().getNonexistentChildFile ("Untitled", ".roomtone", false);
+        endLive();   // a live session follows one open song
         st.newProject (f.getFullPathName().toStdString());
         view.selected = 0; view.selectedTrack = -1; view.viewStart = 0;
         lastTrackCount = -1;
