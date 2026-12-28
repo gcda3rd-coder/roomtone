@@ -254,6 +254,10 @@ def change_preset(rig, how, index, dry=False, preset=None):
         else:
             import base64
             rig.plugin.raw_state = base64.b64decode(preset["state"])
+        try:   # a reset after a new sound: some instruments only play again after one
+            rig.plugin([], duration=0.05, sample_rate=rig.sr, num_channels=rig.ch, reset=True)
+        except Exception:
+            pass
         rig.settle(float((how or {}).get("wait", 1.0)))
         return
     if not how or how.get("type") == "state":
@@ -495,6 +499,25 @@ def sample_preset(rig, cfg, name, out_root):
     vels = [int(v) for v in cfg.get("velocities", [100])]
     hold, release = float(cfg.get("hold", 2.0)), float(cfg.get("release", 1.5))
     takes = {}
+    if rig.plugin is not None and not rig.dry:
+        # one test note first: big instruments can take a while to load a new sound, and would record silence
+        mid, v = notes[len(notes) // 2], vels[-1]
+        for attempt in range(8):
+            if STOP["now"]:
+                return None
+            x = rig.record_note(mid, v, min(hold, 0.6), 0.2)
+            if x.size and float(np.abs(x).max()) >= 1e-4:
+                break
+            if attempt == 0:
+                print(f"    waiting for {name} to load (no sound yet)...", flush=True)
+            if attempt == 3:
+                try:
+                    rig.plugin([], duration=0.05, sample_rate=rig.sr, num_channels=rig.ch, reset=True)
+                except Exception:
+                    pass
+            rig.settle(2.0)
+        else:
+            print(f"    (still no sound after about 20 s; recording anyway)", flush=True)
     for li, v in enumerate(vels):
         for n in notes:
             if STOP["now"]:
