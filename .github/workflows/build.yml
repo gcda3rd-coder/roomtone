@@ -61,7 +61,7 @@ jobs:
           # AutoSampler, the sampling app that comes with it (also its own download)
           if [ "$RUNNER_OS" = "Windows" ]; then
             python -m pip install -q pyinstaller numpy soundfile mido python-rtmidi sounddevice pyautogui pedalboard
-            (cd AutoSampler && python -m PyInstaller --noconfirm --onedir --windowed --collect-all pedalboard --name AutoSampler autosampler_app.py)
+            (cd AutoSampler && python -m PyInstaller --noconfirm --onedir --windowed --collect-all pedalboard --collect-all sounddevice --hidden-import mido.backends.rtmidi --name AutoSampler autosampler_app.py)
             cp -r AutoSampler/dist/AutoSampler pkg/Roomtone/AutoSampler
             cp AutoSampler/README.md pkg/Roomtone/AutoSampler/
           fi

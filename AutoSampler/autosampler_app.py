@@ -62,12 +62,13 @@ class App:
             "midi_out", "audio_in", "channel", "low", "high", "step", "vels", "hold", "release", "gap", "output",
             "how", "key", "click_x", "click_y", "focus_x", "focus_y", "first_program", "bank_msb", "wait",
             "pix_x", "pix_y", "pix_color", "pix_mode", "pix_timeout", "name", "count",
-            "engine", "plugin", "plugin_name", "source", "preset_folder", "sound_name", "channels_mode")}
+            "engine", "plugin", "plugin_name", "source", "preset_folder", "sound_name", "channels_mode", "listen_on")}
         self.plugin = None          # the loaded VST3
         self.captured = []          # sounds picked in its window: {"name", "state"}
         self.loop = tk.BooleanVar(value=True)
         self.decent = tk.BooleanVar(value=True)
         self.use_pixel = tk.BooleanVar(value=False)
+        self.realtime = tk.BooleanVar(value=True)
         self.mpc = tk.BooleanVar(value=True)
         self.maschine = tk.BooleanVar(value=False)
         self.to_roomtone = tk.BooleanVar(value="--roomtone" in sys.argv)
@@ -125,6 +126,10 @@ class App:
         ttk.Button(pb, text="Open its window", command=self.open_editor).pack(side="left")
         self.plug_lbl = ttk.Label(en, text="No plug-in loaded", style="Dim.TLabel")
         self.plug_lbl.pack(anchor="w", pady=(4, 0))
+        self.listen_box = row(en, "Listen on", lambda f: ttk.Combobox(f, textvariable=self.v["listen_on"], state="readonly", width=34,
+            values=["don't listen", "default speakers"]))
+        ttk.Checkbutton(en, text="Play in real time (Arturia, Kontakt and other streaming instruments need this)",
+                        variable=self.realtime).pack(anchor="w")
 
         io = ttk.LabelFrame(left, text="MIDI instrument connection (not needed for a VST3)", padding=8)
         io.pack(fill="x", pady=4)
@@ -422,6 +427,8 @@ class App:
         try:
             import sounddevice as sd
             self.audio_box["values"] = [f"{i}: {d['name']}" for i, d in enumerate(sd.query_devices()) if d["max_input_channels"] > 0]
+            self.listen_box["values"] = ["don't listen", "default speakers"] + [
+                f"{i}: {d['name']}" for i, d in enumerate(sd.query_devices()) if d["max_output_channels"] > 0]
         except Exception as e:
             self.say(f"(audio not available: {e})")
 
@@ -457,6 +464,7 @@ class App:
             "auto_loop": self.loop.get(), "decent_sampler": self.decent.get(),
             "channels_mode": g("channels_mode", "auto").split(" ")[0], "roomtone": self.to_roomtone.get(), "mpc": self.mpc.get(), "maschine": self.maschine.get(),
             "output": g("output", "~/Documents/AutoSampler"), "next_preset": how,
+            "realtime": self.realtime.get(), "listen": self.listen_device(),
         }
         src = g("source", "")
         if self.vst():
@@ -489,11 +497,19 @@ class App:
             cfg["ready_pixel"] = chk
         return cfg
 
+    def listen_device(self):
+        """None = don't listen, -1 = the default speakers, else the output device's number"""
+        v = self.v["listen_on"].get()
+        if not v or v.startswith("don't"):
+            return None
+        head = v.split(":")[0]
+        return int(head) if head.isdigit() else -1
+
     def load(self, path):
         d = {"midi_out": "", "audio_in": "", "channel": "1", "low": "C2", "high": "C7", "step": "3", "vels": "64,120", "hold": "2.0",
              "release": "1.5", "gap": "0.15", "output": "~/Documents/AutoSampler", "how": "MIDI program change", "key": "right",
              "engine": "a VST3 plug-in (loaded here)", "source": "sounds I added from its window",
-             "channels_mode": "auto (mono when the sound is mono, e.g. bass)",
+             "channels_mode": "auto (mono when the sound is mono, e.g. bass)", "listen_on": "default speakers",
              "wait": "1.5", "first_program": "0", "pix_mode": "it changes", "pix_timeout": "15", "name": "My Synth", "count": "8"}
         if path:
             try:
@@ -507,6 +523,7 @@ class App:
         self.loop.set(bool(d.get("loop", True)))
         self.decent.set(bool(d.get("decent", True)))
         self.use_pixel.set(bool(d.get("use_pixel", False)))
+        self.realtime.set(bool(d.get("realtime", True)))
         self.mpc.set(bool(d.get("mpc", True)))
         self.maschine.set(bool(d.get("maschine", False)))
         if "--roomtone" not in sys.argv:
@@ -514,7 +531,7 @@ class App:
 
     def snapshot(self):
         d = {k: var.get() for k, var in self.v.items()}
-        d.update(names=self.names.get("1.0", "end").strip(), loop=self.loop.get(), decent=self.decent.get(), use_pixel=self.use_pixel.get(),
+        d.update(names=self.names.get("1.0", "end").strip(), loop=self.loop.get(), decent=self.decent.get(), use_pixel=self.use_pixel.get(), realtime=self.realtime.get(),
                  roomtone=self.to_roomtone.get(), mpc=self.mpc.get(), maschine=self.maschine.get())
         return d
 

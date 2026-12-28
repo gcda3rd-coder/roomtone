@@ -66,6 +66,8 @@ class Rig:
         self.chan = int(cfg.get("midi_channel", 1)) - 1
         self.plugin = plugin
         self.pending = []   # MIDI to send with the next note (a plug-in's program change)
+        self.listen = cfg.get("listen")          # None, -1 (default speakers) or an output device index
+        self.realtime = bool(cfg.get("realtime", True)) or self.listen is not None
         if plugin is None and cfg.get("plugin") and not dry:
             self.plugin = load_plugin(cfg["plugin"], cfg.get("plugin_name"))
         if self.plugin is not None:
@@ -99,8 +101,19 @@ class Rig:
         """after a preset change: let it load (sample-based instruments stream their samples in the background)"""
         if self.plugin is not None and not self.dry:
             msgs, self.pending = [(b, 0.0) for b in self.pending], []
+            if self.realtime:   # the plug-in runs while it loads the new sound (no need to wait twice)
+                self._render(msgs, max(0.5, seconds), False, listen=False)
+                return
             self.plugin(msgs, duration=max(0.2, seconds), sample_rate=self.sr, num_channels=self.ch, reset=False)
         time.sleep(max(0.0, seconds))
+
+    def _render(self, msgs, duration, reset, listen=True):
+        dev = self.listen if listen else None
+        if self.realtime and hasattr(self.plugin, "render_live"):
+            return self.plugin.render_live(msgs, duration, self.sr, self.ch, reset, dev)
+        if self.realtime:
+            return render_live(self.plugin, msgs, duration, self.sr, self.ch, reset, dev)
+        return self.plugin(msgs, duration=duration, sample_rate=self.sr, num_channels=self.ch, reset=reset)
 
     def record_note(self, note, vel, hold, release):
         """plays one note and records it: hold seconds pressed, then up to `release` more until it's quiet"""
@@ -117,8 +130,11 @@ class Rig:
             off = [0x80 | self.chan, note, 0]
             msgs = [(b, 0.0) for b in self.pending] + [(on, 0.01), (off, 0.01 + hold)]
             self.pending = []
-            y = self.plugin(msgs, duration=total, sample_rate=self.sr, num_channels=self.ch, reset=False)
-            self.plugin([], duration=0.05, sample_rate=self.sr, num_channels=self.ch, reset=True)   # nothing carried into the next note
+            y = self._render(msgs, total, False)
+            if self.realtime:   # let the tail die away with every note off, without resetting (a reset can make streaming instruments reload)
+                self._render([([0xB0 | self.chan, 123, 0], 0.0)], 0.25, False, listen=False)
+            else:
+                self.plugin([], duration=0.05, sample_rate=self.sr, num_channels=self.ch, reset=True)   # nothing carried into the next note
             return np.asarray(y, dtype=np.float32).T
         rec = self.sd.rec(int(total * self.sr), samplerate=self.sr, channels=self.ch, dtype="float32")
         time.sleep(0.05)
@@ -139,6 +155,53 @@ def load_plugin(path, name=None):
     if not getattr(p, "is_instrument", True):
         raise SystemExit(f"{path} is an effect, not an instrument.")
     return p
+
+
+def render_live(plugin, msgs, duration, sample_rate, num_channels, reset=False, out_device=None, block=0.04):
+    """renders the plug-in in real time, a small block at a time: instruments that stream their samples from disk
+    (Arturia, Kontakt and the like) only make sound when they're given time to load them. With out_device set
+    (an index, or -1 for the default speakers) each block is also played, so you can listen while it samples."""
+    import numpy as _np
+    sr, n = int(sample_rate), int(round(duration * sample_rate))
+    bs = max(64, int(block * sr))
+    stream = None
+    if out_device is not None:
+        try:
+            import sounddevice as sd
+            stream = sd.OutputStream(samplerate=sr, channels=num_channels, dtype="float32",
+                                     device=None if int(out_device) < 0 else int(out_device))
+            stream.start()
+        except Exception as e:
+            print(f"  (can't play to that output: {e})", flush=True)
+            stream = None
+    out, pos, t0 = [], 0, time.perf_counter()
+    msgs = sorted(msgs, key=lambda m: m[1])
+    try:
+        while pos < n:
+            k = min(bs, n - pos)
+            a, b = pos / sr, (pos + k) / sr
+            last = pos + k >= n
+            part = [(m, max(0.0, t - a)) for m, t in msgs if a <= t < b or (last and t >= b)]
+            y = _np.asarray(plugin(part, duration=k / sr, sample_rate=sr, num_channels=num_channels,
+                                   reset=bool(reset and pos == 0)), dtype=_np.float32)
+            if y.ndim == 1:
+                y = y[None, :]
+            y = y[:, :k] if y.shape[1] >= k else _np.pad(y, ((0, 0), (0, k - y.shape[1])))
+            out.append(y)
+            pos += k
+            if stream is not None:
+                stream.write(_np.ascontiguousarray(y.T))      # the sound card keeps the time
+            else:
+                wait = t0 + pos / sr - time.perf_counter()
+                if wait > 0:
+                    time.sleep(wait)
+    finally:
+        if stream is not None:
+            try:
+                stream.stop(); stream.close()
+            except Exception:
+                pass
+    return _np.concatenate(out, 1) if out else _np.zeros((num_channels, 0), _np.float32)
 
 
 def plugin_names(path):
@@ -407,7 +470,7 @@ def sample_preset(rig, cfg, name, out_root):
     rig.panic()
     peak = max(float(np.abs(x).max()) for x in takes.values())
     if peak < 1e-4:
-        print(f"  !! {name}: no sound came out (check the instrument plays: a sound loaded, the audio input). Skipped.")
+        print(f"  !! {name}: no sound came out. Skipped. Check: 'Play in real time' is ticked, the sound plays when you click its keyboard in 'Open its window', and (hardware synth) the audio input.")
         return None
     gain = 10 ** (-1 / 20) / peak   # one level for the whole instrument, so soft stays soft
     mono = want_mono(cfg, name, list(takes.values()))

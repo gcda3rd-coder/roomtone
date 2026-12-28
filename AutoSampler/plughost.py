@@ -66,6 +66,11 @@ class PluginProxy:
         msgs = [(bytes(m), t) for m, t in msgs]
         return self.ask("render", msgs, dict(duration=duration, sample_rate=sample_rate, num_channels=num_channels, reset=reset))
 
+    def render_live(self, msgs, duration, sample_rate, num_channels, reset=False, out_device=None):
+        msgs = [(bytes(m), t) for m, t in msgs]
+        return self.ask("render_live", msgs, dict(duration=duration, sample_rate=sample_rate, num_channels=num_channels,
+                                                  reset=reset, out_device=out_device))
+
     def load_preset(self, path):
         self.ask("preset", path)
 
@@ -133,6 +138,11 @@ def serve(port):
             elif what == "render":
                 window = False          # no window while sampling
                 value = plugin([(list(m), t) for m, t in args[0]], **args[1])
+            elif what == "render_live":
+                window = False
+                a = args[1]
+                value = core.render_live(plugin, [(list(m), t) for m, t in args[0]], a["duration"], a["sample_rate"],
+                                         a["num_channels"], a["reset"], a["out_device"])
             elif what == "preset":
                 plugin.load_preset(args[0])
             elif what == "get_state":
