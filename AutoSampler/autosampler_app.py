@@ -35,7 +35,7 @@ class App:
         root.configure(bg=BG)
         # open at a size that fits the screen (the taskbar takes some of it)
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        root.geometry("%dx%d+20+10" % (min(1140, sw - 40), min(900, sh - 110)))
+        root.geometry("%dx%d+20+10" % (min(1240, sw - 40), min(900, sh - 110)))
         root.minsize(900, 500)
         self.log_q = queue.Queue()
         self.worker = None
