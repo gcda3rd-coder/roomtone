@@ -15,17 +15,17 @@ workflows:
           xcodebuild -version
           xcodebuild -showsdks | grep -q iphoneos || xcodebuild -downloadPlatform iOS
           xcodebuild -showsdks | grep -q iphoneos
-      - name: Configure for iPad (arm64, iPadOS 17+)
+      - name: Configure for iPad (arm64)
         script: |
           # ROOMTONE_COMMUNITY_URL / _KEY: set them in Codemagic (app settings > Environment variables) to build the server in
-          cmake -S . -B build-ipad -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
+          cmake -S . -B build-ipad -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             "-DROOMTONE_COMMUNITY_URL=${ROOMTONE_COMMUNITY_URL:-}" "-DROOMTONE_COMMUNITY_KEY=${ROOMTONE_COMMUNITY_KEY:-}" \
             -DCMAKE_OSX_ARCHITECTURES=arm64
       - name: Build the app
         script: |
           set -o pipefail
           xcodebuild -project build-ipad/Roomtone.xcodeproj -target roomtone_app -configuration Release \
-            -sdk iphoneos IPHONEOS_DEPLOYMENT_TARGET=17.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -jobs 8 build | grep -E "error:|BUILD|\*\*" | tail -n 80
+            -sdk iphoneos IPHONEOS_DEPLOYMENT_TARGET=18.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -jobs 8 build | grep -E "error:|BUILD|\*\*" | tail -n 80
       - name: Package Roomtone.ipa
         script: |
           set -e
@@ -39,7 +39,7 @@ workflows:
           test -d "$APP/Loops" || echo "WARNING: no Loops folder in the app"
           MINOS=$(/usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist")
           echo "minimum iPadOS: $MINOS"
-          case "$MINOS" in 17.*) ;; *) echo "ERROR: the app needs iPadOS $MINOS (should be 17.0)"; exit 1;; esac
+          case "$MINOS" in 1[5-8].*) ;; *) echo "ERROR: the app needs iPadOS $MINOS (should be 18.0 or lower)"; exit 1;; esac
           mkdir -p ipa/Payload out
           cp -R "$APP" ipa/Payload/
           (cd ipa && zip -qry ../out/Roomtone.ipa Payload)
