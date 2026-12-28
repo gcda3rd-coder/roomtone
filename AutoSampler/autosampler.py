@@ -452,6 +452,44 @@ def decent_sampler(path, name, regions, release):
 """)
 
 
+def fill_notes(takes, notes, n_layers, sr, extra=12, log=print):
+    """Makes a sample for every key from an octave below the lowest recorded note to an octave above the highest,
+    each one pitch-shifted from the nearest recorded note with its length kept. A sampler then never has to speed a
+    sample up or slow it down, so high notes don't come out short and low notes long."""
+    import pedalboard
+    lo, hi = max(0, notes[0] - extra), min(127, notes[-1] + extra)
+    out = {}
+    made = 0
+    for li in range(n_layers):
+        for k in range(lo, hi + 1):
+            if (k, li) in takes:
+                out[(k, li)] = takes[(k, li)]
+                continue
+            src = min(notes, key=lambda n: (abs(n - k), n < k))   # nearest; on a tie the one above (shifting down sounds better)
+            x = takes.get((src, li))
+            if x is None:
+                continue
+            y = pedalboard.time_stretch(np.ascontiguousarray(x.T, dtype=np.float32), sr, stretch_factor=1.0,
+                                        pitch_shift_in_semitones=float(k - src), high_quality=True, preserve_formants=True)
+            y = np.asarray(y, dtype=np.float32).T
+            n = x.shape[0]
+            y = y[:n] if y.shape[0] >= n else np.pad(y, ((0, n - y.shape[0]), (0, 0)))
+            # same start and end as the note it came from, so every key is the same length
+            mono = np.abs(x).max(1)
+            idx = np.nonzero(mono > 10 ** (-60 / 20) * max(1e-9, mono.max()))[0]
+            if len(idx):
+                a, b = max(0, idx[0] - int(0.002 * sr)), min(n, idx[-1] + int(0.02 * sr))
+                f = min(max(1, (b - a) // 4), int(0.03 * sr))
+                y[:a] = 0
+                y[b:] = 0
+                y[max(a, b - f):b] *= np.linspace(1, 0, b - max(a, b - f))[:, None]
+            out[(k, li)] = y
+            made += 1
+    if made:
+        log(f"  filled in {made} notes (pitch-shifted, same length): every key from {note_name(lo)} to {note_name(hi)} has its own sample")
+    return out, list(range(lo, hi + 1))
+
+
 def sample_preset(rig, cfg, name, out_root):
     notes = list(range(note_number(cfg["notes"]["low"]), note_number(cfg["notes"]["high"]) + 1, int(cfg["notes"].get("step", 3))))
     vels = [int(v) for v in cfg.get("velocities", [100])]
@@ -477,6 +515,12 @@ def sample_preset(rig, cfg, name, out_root):
     if mono:
         takes = {k: x.mean(1, keepdims=True) if x.shape[1] > 1 else x for k, x in takes.items()}
         print(f"  {name}: mono (" + ("the sound has no stereo width" if cfg.get("channels_mode", "auto") == "auto" else "as set") + ")")
+    recorded = len(notes) * len(vels)
+    if cfg.get("fill_notes", True):
+        try:
+            takes, notes = fill_notes(takes, notes, len(vels), rig.sr)
+        except Exception as e:
+            print(f"  (couldn't fill in the notes between: {e}; using the recorded ones)", flush=True)
     inst = os.path.join(out_root, legal(cfg.get("name", "Sampled")))
     wav_dir = os.path.join(inst, name)
     os.makedirs(wav_dir, exist_ok=True)
@@ -508,7 +552,7 @@ def sample_preset(rig, cfg, name, out_root):
         mpc_program(os.path.join(inst, "MPC", name), name, regions, min(3.0, max(0.05, release * 0.5)), rig.sr, samples)
     if cfg.get("maschine"):
         maschine_sound(cfg, inst, name)
-    print(f"  ok {name}: {len(notes) * len(vels)} samples -> {inst}", flush=True)
+    print(f"  ok {name}: {recorded} recorded, {len(notes) * len(vels)} samples in all -> {inst}", flush=True)
     if cfg.get("roomtone"):
         add_to_roomtone(cfg, name, inst, release, len(vels))
     return name

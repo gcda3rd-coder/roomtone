@@ -69,6 +69,7 @@ class App:
         self.decent = tk.BooleanVar(value=True)
         self.use_pixel = tk.BooleanVar(value=False)
         self.realtime = tk.BooleanVar(value=True)
+        self.fill = tk.BooleanVar(value=True)
         self.mpc = tk.BooleanVar(value=True)
         self.maschine = tk.BooleanVar(value=False)
         self.to_roomtone = tk.BooleanVar(value="--roomtone" in sys.argv)
@@ -147,6 +148,7 @@ class App:
         row(nt, "Channels", lambda f: ttk.Combobox(f, textvariable=self.v["channels_mode"], state="readonly", width=34,
             values=["auto (mono when the sound is mono, e.g. bass)", "mono", "stereo"]))
         ttk.Checkbutton(nt, text="Auto-loop sustained notes", variable=self.loop).pack(anchor="w")
+        ttk.Checkbutton(nt, text="Fill in every key (same note length at every pitch)", variable=self.fill).pack(anchor="w")
 
         ps = ttk.LabelFrame(left, text="Presets", padding=8)
         ps.pack(fill="x", pady=4)
@@ -464,7 +466,7 @@ class App:
             "auto_loop": self.loop.get(), "decent_sampler": self.decent.get(),
             "channels_mode": g("channels_mode", "auto").split(" ")[0], "roomtone": self.to_roomtone.get(), "mpc": self.mpc.get(), "maschine": self.maschine.get(),
             "output": g("output", "~/Documents/AutoSampler"), "next_preset": how,
-            "realtime": self.realtime.get(), "listen": self.listen_device(),
+            "realtime": self.realtime.get(), "listen": self.listen_device(), "fill_notes": self.fill.get(),
         }
         src = g("source", "")
         if self.vst():
@@ -524,6 +526,7 @@ class App:
         self.decent.set(bool(d.get("decent", True)))
         self.use_pixel.set(bool(d.get("use_pixel", False)))
         self.realtime.set(bool(d.get("realtime", True)))
+        self.fill.set(bool(d.get("fill", True)))
         self.mpc.set(bool(d.get("mpc", True)))
         self.maschine.set(bool(d.get("maschine", False)))
         if "--roomtone" not in sys.argv:
@@ -531,7 +534,7 @@ class App:
 
     def snapshot(self):
         d = {k: var.get() for k, var in self.v.items()}
-        d.update(names=self.names.get("1.0", "end").strip(), loop=self.loop.get(), decent=self.decent.get(), use_pixel=self.use_pixel.get(), realtime=self.realtime.get(),
+        d.update(names=self.names.get("1.0", "end").strip(), loop=self.loop.get(), decent=self.decent.get(), use_pixel=self.use_pixel.get(), realtime=self.realtime.get(), fill=self.fill.get(),
                  roomtone=self.to_roomtone.get(), mpc=self.mpc.get(), maschine=self.maschine.get())
         return d
 
