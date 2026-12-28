@@ -227,6 +227,13 @@ public:
     Level trackInputLevel (int track);               // what the track's input is hearing (peak since the last call)
     bool trackMonitoring (int track) const;          // hear the input through the track while it's armed (default on)
     void setTrackMonitoring (int track, bool);
+    // monitoring for tracks that haven't been set either way (a setting; on unless changed)
+    static void setDefaultMonitoring (bool on);
+    static bool defaultMonitoring();
+    // what's being played into an armed instrument track while recording (shown live; end < 0 = still held)
+    struct LiveNote { int pitch = 60, velocity = 100; double start = 0, end = -1; };
+    std::vector<LiveNote> liveRecordedNotes (int track) const;
+    double recordStartedAt() const;   // seconds, where the current recording began
     static std::string inputLabel (const std::vector<int>& deviceChannels);   // "Input 1 (mono)", "Inputs 1 + 2 (stereo)"
     void playTestSound();                            // a short beep on the outputs
     std::string audioDeviceSummary() const;          // the device type, devices, rate and buffer in words

@@ -60,6 +60,8 @@ struct RoomtoneBehaviour : te::EngineBehaviour
     }
 };
 
+static std::atomic<bool> defaultMonitor { true };   // monitoring for tracks not set either way (Recording menu)
+
 struct Studio::Impl : private juce::ChangeListener
 {
     Studio& owner;
@@ -126,6 +128,32 @@ struct Studio::Impl : private juce::ChangeListener
 
     static constexpr const char* kKeyboardName = "Roomtone keyboard";
     int live = -1;
+    // notes played into tracks while recording (for the live view): from Tracktion's key-change dispatcher
+    struct LiveMidi : te::MidiInputDevice::MidiKeyChangeDispatcher::Listener
+    {
+        Impl& impl;
+        juce::SharedResourcePointer<te::MidiInputDevice::MidiKeyChangeDispatcher> dispatcher;
+        std::map<int, std::vector<Studio::LiveNote>> notes;
+        explicit LiveMidi (Impl& i) : impl (i) { dispatcher->listeners.add (this); }
+        ~LiveMidi() override { dispatcher->listeners.remove (this); }
+        void midiKeyStateChanged (te::AudioTrack* at, const juce::Array<int>& on, const juce::Array<int>& vels, const juce::Array<int>& off) override
+        {
+            if (! impl.edit || ! impl.edit->getTransport().isRecording() || at == nullptr || &at->edit != impl.edit.get()) return;
+            if (! (bool) at->state.getProperty ("roomtoneArmed", false)) return;
+            int idx = -1;
+            for (int i = 0; i < impl.owner.numTracks(); ++i) if (impl.track (i) == at) { idx = i; break; }
+            if (idx < 0) return;
+            const double now = impl.edit->getTransport().getPosition().inSeconds();
+            auto& v = notes[idx];
+            for (int k = 0; k < off.size(); ++k)
+                for (auto it = v.rbegin(); it != v.rend(); ++it)
+                    if (it->pitch == off[k] && it->end < 0) { it->end = juce::jmax (it->start + 0.02, now); break; }
+            for (int k = 0; k < on.size(); ++k)
+                v.push_back ({ on[k], k < vels.size() ? vels[k] : 100, now, -1.0 });
+        }
+    };
+    std::unique_ptr<LiveMidi> liveMidi;
+    double recordStart = 0;
     int routedInputs = -1;   // MIDI inputs when live play was routed (re-route when one is added)
 
     int midiInputCount() const
@@ -1045,6 +1073,8 @@ bool Studio::setTrackArmed (int ti, bool armed)
     impl->edit->getTransport().ensureContextAllocated();
     const auto wanted = impl->isInstrument (t) ? te::InputDevice::physicalMidiDevice : te::InputDevice::waveDevice;
     t->state.setProperty ("roomtoneArmed", armed, nullptr);   // re-armed when the audio device changes
+    if (armed && impl->isInstrument (t) && impl->live != ti)
+        setLiveTrack (ti);   // you hear what you play on the armed instrument
     struct Then { Impl& i; ~Then() { i.applyMonitoring(); } } then { *impl };
     bool any = false;
     // an audio track records from its chosen input (or the first one); clear any other audio input first
@@ -1141,8 +1171,23 @@ void Studio::Impl::applyMonitoring()
         if (auto* in = inputFor (t))
         {
             auto& w = want[&in->getInputDevice()];
-            w = w || (bool) t->state.getProperty ("roomtoneMonitor", true);
+            w = w || (bool) t->state.getProperty ("roomtoneMonitor", defaultMonitor.load());
         }
+    }
+    // MIDI keyboards: heard through the armed / live instrument track, unless its monitoring is off
+    {
+        bool anyInst = false, hear = false;
+        for (int i = 0; i < owner.numTracks(); ++i)
+        {
+            auto* t = track (i);
+            if (! t || ! isInstrument (t)) continue;
+            if (! (bool) t->state.getProperty ("roomtoneArmed", false) && i != live) continue;
+            anyInst = true;
+            hear = hear || (bool) t->state.getProperty ("roomtoneMonitor", defaultMonitor.load());
+        }
+        const auto mm = ! anyInst || hear ? te::InputDevice::MonitorMode::on : te::InputDevice::MonitorMode::off;
+        for (auto& d : engine.getDeviceManager().getMidiInDevices())
+            if (d->getMonitorMode() != mm) d->setMonitorMode (mm);
     }
     for (auto* in : edit->getAllInputDevices())
     {
@@ -1154,11 +1199,22 @@ void Studio::Impl::applyMonitoring()
     }
 }
 
+void Studio::setDefaultMonitoring (bool on) { defaultMonitor = on; }
+bool Studio::defaultMonitoring() { return defaultMonitor.load(); }
+
 bool Studio::trackMonitoring (int ti) const
 {
     auto* t = impl->track (ti);
-    return t ? (bool) t->state.getProperty ("roomtoneMonitor", true) : true;
+    return t ? (bool) t->state.getProperty ("roomtoneMonitor", defaultMonitor.load()) : defaultMonitor.load();
 }
+
+std::vector<Studio::LiveNote> Studio::liveRecordedNotes (int ti) const
+{
+    if (! impl->liveMidi || ! isRecording()) return {};
+    auto it = impl->liveMidi->notes.find (ti);
+    return it == impl->liveMidi->notes.end() ? std::vector<LiveNote> {} : it->second;
+}
+double Studio::recordStartedAt() const { return impl->recordStart; }
 
 void Studio::setTrackMonitoring (int ti, bool on)
 {
@@ -1228,8 +1284,6 @@ bool Studio::setLiveTrack (int ti)
     if (ti >= 0 && ! impl->isInstrument (t))
         return false;
     impl->edit->getTransport().ensureContextAllocated();
-    for (auto& d : impl->engine.getDeviceManager().getMidiInDevices())
-        d->setMonitorMode (te::InputDevice::MonitorMode::on);
     for (auto* in : impl->edit->getAllInputDevices())
     {
         const auto type = in->getInputDevice().getDeviceType();
@@ -1243,6 +1297,7 @@ bool Studio::setLiveTrack (int ti)
     }
     impl->live = t ? ti : -1;
     impl->routedInputs = impl->midiInputCount();
+    impl->applyMonitoring();   // MIDI keyboards heard through it (unless its monitoring is off)
     return true;
 }
 
@@ -2084,9 +2139,12 @@ void Studio::record()
         setPosition (juce::jmax (0.0, loopStart() - preRoll() * impl->barSeconds()));
     impl->applyLowLatency (true);
     impl->wasRecording = true;
+    if (! impl->liveMidi) impl->liveMidi = std::make_unique<Impl::LiveMidi> (*impl);
+    impl->liveMidi->notes.clear();
     auto& tr = impl->edit->getTransport();
     tr.ensureContextAllocated();
     tr.record (false);
+    impl->recordStart = position();
 }
 
 bool Studio::isPlaying() const { return impl->edit && impl->edit->getTransport().isPlaying(); }

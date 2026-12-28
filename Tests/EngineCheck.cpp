@@ -1344,6 +1344,24 @@ int main()
         CHECK (again.hostedEdition (1, 0) != nullptr);
     }
 
+    // ---- arming: an armed instrument track is the one you play and hear; monitoring follows the setting
+    {
+        roomtone::Studio st;
+        st.newProject (dir.getChildFile ("arm.roomtone").getFullPathName().toStdString());
+        const int a = st.addInstrumentTrack ("Keys A", "");
+        const int b = st.addInstrumentTrack ("Keys B", "");
+        st.setTrackArmed (b, true);
+        std::printf ("  arm: live %d armed %d instrument %d\n", st.liveTrack(), (int) st.trackInfo (b).armed, (int) st.trackInfo (b).instrument);
+        CHECK (st.liveTrack() == b);
+        CHECK (st.trackMonitoring (a));                       // on by default
+        roomtone::Studio::setDefaultMonitoring (false);
+        CHECK (! st.trackMonitoring (a));                     // the setting, for tracks not set either way
+        st.setTrackMonitoring (a, true);
+        CHECK (st.trackMonitoring (a));
+        roomtone::Studio::setDefaultMonitoring (true);
+        CHECK (st.liveRecordedNotes (b).empty());             // nothing while not recording
+    }
+
     // ---- Master Session (the mastering suite) on a track: plays, its Output knob works, its settings are saved
     {
         auto file = dir.getChildFile ("mastersession.roomtone");

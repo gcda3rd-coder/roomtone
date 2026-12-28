@@ -535,6 +535,35 @@ void Lane::paint (juce::Graphics& g)
         g.drawText ("Recording", (int) x0 + 6, 6, 80, 14, juce::Justification::centredLeft);
     }
 
+    // an instrument track being recorded: a red take with the notes as they're played (held notes grow)
+    if (view.st.isRecording() && view.st.trackInfo (track).armed && view.st.trackInfo (track).instrument)
+    {
+        const auto notes = view.st.liveRecordedNotes (track);
+        const double now = view.st.position();
+        const double from = notes.empty() ? view.st.recordStartedAt() : juce::jmin (view.st.recordStartedAt(), notes.front().start);
+        const float x0 = view.timeToX (from), x1 = view.timeToX (now);
+        if (x1 > x0)
+        {
+            g.setColour (col::record.withAlpha (0.18f));
+            g.fillRoundedRectangle (x0, 4, juce::jmax (3.0f, x1 - x0), h - 8, 5);
+            g.setColour (col::record.withAlpha (0.8f));
+            g.drawRoundedRectangle (x0, 4, juce::jmax (3.0f, x1 - x0), h - 8, 5, 1.2f);
+            int lo = 127, hi = 0;
+            for (auto& n : notes) { lo = juce::jmin (lo, n.pitch); hi = juce::jmax (hi, n.pitch); }
+            if (hi - lo < 12) { const int mid = (lo + hi) / 2; lo = mid - 6; hi = mid + 6; }
+            const float top = 22, bottom = h - 8.0f, rowH = juce::jmax (2.0f, (bottom - top) / (float) (hi - lo + 1));
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            for (auto& n : notes)
+            {
+                const float nx0 = view.timeToX (n.start), nx1 = view.timeToX (n.end < 0 ? now : n.end);
+                const float y = bottom - (float) (n.pitch - lo + 1) * rowH;
+                g.fillRoundedRectangle (nx0, y, juce::jmax (2.0f, nx1 - nx0), juce::jmax (2.0f, rowH - 1), 1.5f);
+            }
+            g.setFont (font (11, true));
+            g.drawText ("Recording", (int) x0 + 6, 6, 80, 14, juce::Justification::centredLeft);
+        }
+    }
+
     auto drawRegion = [&] (const Region& r, double start, double len, float alpha) {
         const float x = view.timeToX (start), rw = (float) (len * view.pps);
         if (x > w || x + rw < 0) return;
@@ -1207,6 +1236,8 @@ void TracksArea::meters()
         const bool fromInput = info.armed && ! info.instrument;
         const auto lv = fromInput ? view.st.trackInputLevel (h->track) : view.st.trackLevel (h->track);
         h->setLevel (lv, fromInput);
+        if (rec && info.armed && info.instrument && h->track < lanes.size())
+            lanes[h->track]->repaint();   // the notes being played in, drawn as they come
         if (rec && fromInput)
         {
             auto& take = view.liveTakes[h->track];
@@ -1445,6 +1476,8 @@ TopBar::TopBar (View& v) : view (v)
         m.addItem (5, "Low-latency monitoring  (bypass delaying plug-ins while recording)", true, st.lowLatencyMonitoring());
         m.addSeparator();
         m.addItem (6, "Write automation  (moving faders and knobs while playing records them)", true, st.automationWrite());
+        m.addSeparator();
+        m.addItem (7, "Monitoring on for tracks  (hear what you play or sing through armed tracks)", true, Studio::defaultMonitoring());
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&recMode), [this, rolls] (int r) {
             auto& st = view.st;
             if (r == 1) st.setOverdub (true);
@@ -1455,6 +1488,14 @@ TopBar::TopBar (View& v) : view (v)
             if (r == 4) st.setAutoCrossfade (! st.autoCrossfade());
             if (r == 5) st.setLowLatencyMonitoring (! st.lowLatencyMonitoring());
             if (r == 6) st.setAutomationWrite (! st.automationWrite());
+            if (r == 7)
+            {
+                const bool on = ! Studio::defaultMonitoring();
+                Studio::setDefaultMonitoring (on);
+                appSettings().setValue ("monitorDefault", on);
+                appSettings().saveIfNeeded();
+                for (int t = 0; t < st.numTracks(); ++t) st.setTrackMonitoring (t, on);   // every track follows the setting
+            }
             update();
             if (view.changed) view.changed();
         });
@@ -1725,6 +1766,7 @@ void TopBar::resized()
 
 StudioView::StudioView (Studio& s) : st (s)
 {
+    Studio::setDefaultMonitoring (appSettings().getBoolValue ("monitorDefault", true));   // Recording menu setting
     setLookAndFeel (nullptr);
     // the first time: offer the tour (once; it's in the menu after that)
     juce::Timer::callAfterDelay (1500, [sp = juce::Component::SafePointer<StudioView> (this)] {
@@ -2472,6 +2514,15 @@ void StudioView::showAddTrack()
     m.addItem (5, "Sampler  (one sound across the keys)");
     m.addItem (3, "Import audio file...");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (top.mixerButton), [this] (int r) {
+        // a new track starts armed (record button on) and the others are disarmed, ready to record; imported files don't
+        const int before = st.numTracks();
+        auto armNew = [this] (int from) {
+            if (from >= st.numTracks()) return;   // nothing was added
+            for (int t = 0; t < from; ++t) if (st.trackInfo (t).armed) st.setTrackArmed (t, false);
+            for (int t = from; t < st.numTracks(); ++t) st.setTrackArmed (t, true);
+            refresh();
+        };
+        struct ArmAtEnd { std::function<void()> f; ~ArmAtEnd() { if (f) f(); } } armAtEnd { r == 3 ? std::function<void()>() : [armNew, before] { armNew (before); } };
         if (r == 1) view.selectedTrack = st.addAudioTrack ("Audio " + std::to_string (st.numTracks() + 1));
         auto newInstrument = [this] (const std::string& name, bool drums) {
             const int t = st.addFullBlendaTrack (name);
@@ -2493,7 +2544,12 @@ void StudioView::showAddTrack()
                     "Find your plug-ins first: Browse > Effects > \"Find your plug-ins\" (double-click). Then they're listed here and in Browse > Instruments.");
                 return;
             }
-            pm.showMenuAsync ({}, [this, ins] (int k) { if (k > 0) dropSoundOn ("vsti:" + ins[(size_t) k - 1].id, -1); });
+            pm.showMenuAsync ({}, [this, ins, armNew] (int k) {
+                if (k <= 0) return;
+                const int b = st.numTracks();
+                dropSoundOn ("vsti:" + ins[(size_t) k - 1].id, -1);
+                armNew (b);
+            });
         }
         if (r == 7)
             showSounds ([this] (std::string path) {
@@ -2501,6 +2557,8 @@ void StudioView::showAddTrack()
                 const bool drums = f.getParentDirectory().getFileName() == "Drums";
                 const int t = st.addInstrumentTrack (f.getFileNameWithoutExtension().toStdString(), path);
                 if (t < 0) return;
+                for (int o = 0; o < st.numTracks(); ++o) if (o != t && st.trackInfo (o).armed) st.setTrackArmed (o, false);
+                st.setTrackArmed (t, true);
                 if (drums) { st.setTrackIsDrums (t, true); st.setTrackColour (t, 0xffe8607a); }
                 const int per = st.timeSigNumerator();
                 const double at = std::floor (st.secondsToBeats (st.position()) / per) * per;
