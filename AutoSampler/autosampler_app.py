@@ -33,7 +33,10 @@ class App:
         self.root = root
         root.title(APP)
         root.configure(bg=BG)
-        root.geometry("1120x900")
+        # open at a size that fits the screen (the taskbar takes some of it)
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        root.geometry("%dx%d+20+10" % (min(1140, sw - 40), min(900, sh - 110)))
+        root.minsize(900, 500)
         self.log_q = queue.Queue()
         self.worker = None
         self.busy = False           # waiting for the plug-in
@@ -71,13 +74,32 @@ class App:
 
         top = ttk.Frame(root, padding=(14, 10))
         top.pack(fill="x")
+        self.top = top
         ttk.Label(top, text=APP, style="Head.TLabel").pack(side="left")
         ttk.Label(top, text="   samples your VST3s and hardware synths, preset by preset, on its own", style="Dim.TLabel").pack(side="left")
 
         body = ttk.Frame(root, padding=(14, 0))
         body.pack(fill="both", expand=True)
-        left = ttk.Frame(body)
-        left.pack(side="left", fill="y")
+        # the left column scrolls: on a smaller screen its lower boxes (presets, ready check) were cut off
+        lw = ttk.Frame(body)
+        lw.pack(side="left", fill="y")
+        canvas = tk.Canvas(lw, bg=BG, highlightthickness=0, width=540)
+        sb = ttk.Scrollbar(lw, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="y", expand=True)
+        left = ttk.Frame(canvas)
+        canvas.create_window((0, 0), window=left, anchor="nw")
+        left.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all"), width=left.winfo_reqwidth()))
+
+        def wheel(e):
+            canvas.yview_scroll(-1 if (getattr(e, "delta", 0) > 0 or getattr(e, "num", 0) == 4) else 1, "units")
+        for w in (canvas, left):
+            w.bind("<Enter>", lambda e: (canvas.bind_all("<MouseWheel>", wheel), canvas.bind_all("<Button-4>", wheel),
+                                         canvas.bind_all("<Button-5>", wheel)))
+            w.bind("<Leave>", lambda e: (canvas.unbind_all("<MouseWheel>"), canvas.unbind_all("<Button-4>"),
+                                         canvas.unbind_all("<Button-5>")))
+        self.left_canvas = canvas
         right = ttk.Frame(body)
         right.pack(side="left", fill="both", expand=True, padx=(14, 0))
 
