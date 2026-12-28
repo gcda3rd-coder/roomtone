@@ -62,7 +62,7 @@ class App:
             "midi_out", "audio_in", "channel", "low", "high", "step", "vels", "hold", "release", "gap", "output",
             "how", "key", "click_x", "click_y", "focus_x", "focus_y", "first_program", "bank_msb", "wait",
             "pix_x", "pix_y", "pix_color", "pix_mode", "pix_timeout", "name", "count",
-            "engine", "plugin", "plugin_name", "source", "preset_folder", "sound_name", "channels_mode", "listen_on")}
+            "engine", "plugin", "plugin_name", "source", "preset_folder", "sound_name", "channels_mode", "listen_on", "inst_type")}
         self.plugin = None          # the loaded VST3
         self.captured = []          # sounds picked in its window: {"name", "state"}
         self.loop = tk.BooleanVar(value=True)
@@ -177,6 +177,8 @@ class App:
         nm = ttk.LabelFrame(right, text="Names and output", padding=8)
         nm.pack(fill="x", pady=4)
         row(nm, "Instrument name", lambda f: ttk.Entry(f, textvariable=self.v["name"], width=28))
+        row(nm, "Type in Roomtone", lambda f: ttk.Combobox(f, textvariable=self.v["inst_type"], state="readonly", width=24,
+            values=["auto (from the name)", "Pianos", "Electric Pianos", "Keys", "Organs", "Basses", "Guitars", "Strings", "Brass", "Woodwinds", "Choirs and Vocals", "Bells and Mallets", "Plucked", "Pads", "Leads", "Synths", "Drums and Percussion", "FX", "Other"]))
         row(nm, "How many presets", lambda f: ttk.Entry(f, textvariable=self.v["count"], width=6), "(or list names below)")
         cap = ttk.Frame(nm)
         cap.pack(fill="x", pady=(4, 2))
@@ -467,6 +469,7 @@ class App:
             "channels_mode": g("channels_mode", "auto").split(" ")[0], "roomtone": self.to_roomtone.get(), "mpc": self.mpc.get(), "maschine": self.maschine.get(),
             "output": g("output", "~/Documents/AutoSampler"), "next_preset": how,
             "realtime": self.realtime.get(), "listen": self.listen_device(), "fill_notes": self.fill.get(),
+            "type": "" if g("inst_type", "auto").startswith("auto") else g("inst_type"),
         }
         src = g("source", "")
         if self.vst():
@@ -511,7 +514,7 @@ class App:
         d = {"midi_out": "", "audio_in": "", "channel": "1", "low": "C2", "high": "C7", "step": "3", "vels": "64,120", "hold": "2.0",
              "release": "1.5", "gap": "0.15", "output": "~/Documents/AutoSampler", "how": "MIDI program change", "key": "right",
              "engine": "a VST3 plug-in (loaded here)", "source": "sounds I added from its window",
-             "channels_mode": "auto (mono when the sound is mono, e.g. bass)", "listen_on": "default speakers",
+             "channels_mode": "auto (mono when the sound is mono, e.g. bass)", "listen_on": "default speakers", "inst_type": "auto (from the name)",
              "wait": "1.5", "first_program": "0", "pix_mode": "it changes", "pix_timeout": "15", "name": "My Synth", "count": "8"}
         if path:
             try:

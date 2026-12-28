@@ -584,6 +584,8 @@ def add_to_roomtone(cfg, name, inst, release, layers):
                          "l1.a.dec": 1.0, "l1.a.sus": 100, "l1.a.rel": rel, "l1.velAmp": 40 if layers > 1 else 85, "l1.send1": 0,
                          "l1.voices": 24, "l1.volume": 0.0, "l1.f.type": 0, "l2.on": 0, "l3.on": 0, "l4.on": 0, "master.volume": 0.0},
               "sources": {"l1": full}}
+    if cfg.get("type"):
+        preset["type"] = cfg["type"]   # Roomtone lists it under this kind (else it goes by the name)
     pdir = os.path.join(rt, "Presets", "My Instruments")
     os.makedirs(pdir, exist_ok=True)
     json.dump(preset, open(os.path.join(pdir, full + ".json"), "w"), indent=1)

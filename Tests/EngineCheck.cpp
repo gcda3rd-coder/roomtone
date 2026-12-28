@@ -1632,6 +1632,19 @@ int main()
                 int listed = 0;
                 for (auto& s : roomtone::Studio::sounds()) if (s.pack == "My Instruments" && s.name == "Sampled Piano") ++listed;
                 CHECK (listed == 1);
+                // My Instruments sorted by kind: from the name, or the kind chosen when it was made
+                {
+                    auto pd = dir.getChildFile ("My Instruments/Presets/My Instruments");
+                    pd.getChildFile ("Augmented BRASS Sound 01.json").replaceWithText ("{\"name\":\"x\"}");
+                    pd.getChildFile ("Night Thing.json").replaceWithText ("{\"name\":\"y\",\"type\":\"Pads\"}");
+                    std::map<std::string, std::string> kind;
+                    for (auto& s : roomtone::Studio::sounds()) if (s.pack == "My Instruments") kind[s.name] = s.category;
+                    std::printf ("    My Instruments kinds: piano=%s brass=%s chosen=%s\n", kind["Sampled Piano"].c_str(),
+                                 kind["Augmented BRASS Sound 01"].c_str(), kind["Night Thing"].c_str());
+                    CHECK (kind["Sampled Piano"] == "Pianos" && kind["Augmented BRASS Sound 01"] == "Brass" && kind["Night Thing"] == "Pads");
+                    pd.getChildFile ("Augmented BRASS Sound 01.json").deleteFile();
+                    pd.getChildFile ("Night Thing.json").deleteFile();
+                }
                 juce::AudioBuffer<float> sb;
                 const double r2 = renderOne (preset, { { 60, 0, 1.0, 100 } }, sb);
                 const double got = r2 > 0 ? pitchOf (sb, r2, 0.2, 0.08) : 0;
