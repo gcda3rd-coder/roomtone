@@ -93,6 +93,56 @@ class PluginProxy:
             pass
 
 
+def make_movable(seconds=8.0):
+    """Windows: once the plug-in's window shows up, give it a normal frame (title bar, border, minimise and close) so
+    it can be dragged anywhere. Some plug-in windows open without one and then can't be moved."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    import time
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    pid = os.getpid()
+    GWL_STYLE, GWL_EXSTYLE = -16, -20
+    WS_CAPTION, WS_SYSMENU, WS_THICKFRAME, WS_MINIMIZEBOX, WS_POPUP = 0x00C00000, 0x00080000, 0x00040000, 0x00020000, 0x80000000
+    WS_EX_TOPMOST = 0x00000008
+    SWP = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020    # no size, no move, no z-order, no activate, frame changed
+    get = getattr(u, "GetWindowLongPtrW", u.GetWindowLongW)
+    put = getattr(u, "SetWindowLongPtrW", u.SetWindowLongW)
+    get.restype = ctypes.c_ssize_t
+    put.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    put.restype = ctypes.c_ssize_t
+    done = set()
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def each(hwnd, _):
+        owner = wintypes.DWORD()
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        r = wintypes.RECT()
+        u.GetWindowRect(hwnd, ctypes.byref(r))
+        big = (r.right - r.left) >= 300 and (r.bottom - r.top) >= 200    # the editor, not a pop-up menu
+        if owner.value == pid and u.IsWindowVisible(hwnd) and big and not done:
+            st = get(hwnd, GWL_STYLE)
+            want = (st & ~WS_POPUP) | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+            if want != st:
+                put(hwnd, GWL_STYLE, want)
+            ex = get(hwnd, GWL_EXSTYLE)
+            if ex & WS_EX_TOPMOST:
+                u.SetWindowPos(hwnd, ctypes.c_void_p(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)   # not always-on-top
+            u.SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP)
+            done.add(hwnd)
+        return True
+
+    end = time.time() + seconds
+    cb = proto(each)
+    while time.time() < end and not done:
+        try:
+            u.EnumWindows(cb, 0)
+        except Exception:
+            return
+        time.sleep(0.25)
+
+
 def serve(port):
     """the helper process"""
     try:
@@ -135,6 +185,7 @@ def serve(port):
                 value = (names, plugin.name, getattr(plugin, "manufacturer_name", ""))
             elif what == "open":
                 window = True
+                threading.Thread(target=make_movable, daemon=True).start()
             elif what == "render":
                 window = False          # no window while sampling
                 value = plugin([(list(m), t) for m, t in args[0]], **args[1])
