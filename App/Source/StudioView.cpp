@@ -2522,7 +2522,7 @@ void StudioView::showAddTrack()
             for (int t = from; t < st.numTracks(); ++t) st.setTrackArmed (t, true);
             refresh();
         };
-        struct ArmAtEnd { std::function<void()> f; ~ArmAtEnd() { if (f) f(); } } armAtEnd { r == 3 ? std::function<void()>() : [armNew, before] { armNew (before); } };
+        const juce::ScopeGuard armAtEnd { [armNew, before, r] { if (r != 3) armNew (before); } };
         if (r == 1) view.selectedTrack = st.addAudioTrack ("Audio " + std::to_string (st.numTracks() + 1));
         auto newInstrument = [this] (const std::string& name, bool drums) {
             const int t = st.addFullBlendaTrack (name);
