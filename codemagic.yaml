@@ -19,7 +19,6 @@ workflows:
         script: |
           # ROOMTONE_COMMUNITY_URL / _KEY: set them in Codemagic (app settings > Environment variables) to build the server in
           cmake -S . -B build-ipad -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
-            -DCMAKE_XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET=17.0 \
             "-DROOMTONE_COMMUNITY_URL=${ROOMTONE_COMMUNITY_URL:-}" "-DROOMTONE_COMMUNITY_KEY=${ROOMTONE_COMMUNITY_KEY:-}" \
             -DCMAKE_OSX_ARCHITECTURES=arm64
       - name: Build the app
