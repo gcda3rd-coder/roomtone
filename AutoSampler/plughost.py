@@ -94,8 +94,8 @@ class PluginProxy:
 
 
 def make_movable(seconds=8.0):
-    """Windows: once the plug-in's window shows up, give it a normal frame (title bar, border, minimise and close) so
-    it can be dragged anywhere. Some plug-in windows open without one and then can't be moved."""
+    """Windows: the plug-in's window gets a normal frame, opens beside AutoSampler (not on top of it), and follows the
+    mouse when you drag its title bar. Some plug-in windows can't be moved the usual way, so the drag is done here."""
     if sys.platform != "win32":
         return
     import ctypes
@@ -104,43 +104,82 @@ def make_movable(seconds=8.0):
     u = ctypes.windll.user32
     pid = os.getpid()
     GWL_STYLE, GWL_EXSTYLE = -16, -20
-    WS_CAPTION, WS_SYSMENU, WS_THICKFRAME, WS_MINIMIZEBOX, WS_POPUP = 0x00C00000, 0x00080000, 0x00040000, 0x00020000, 0x80000000
-    WS_EX_TOPMOST = 0x00000008
-    SWP = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020    # no size, no move, no z-order, no activate, frame changed
+    WS_CAPTION, WS_SYSMENU, WS_MINIMIZEBOX, WS_POPUP, WS_EX_TOPMOST = 0x00C00000, 0x00080000, 0x00020000, 0x80000000, 0x8
+    NOSIZE, NOMOVE, NOZORDER, NOACTIVATE, FRAMECHANGED = 0x1, 0x2, 0x4, 0x10, 0x20
     get = getattr(u, "GetWindowLongPtrW", u.GetWindowLongW)
     put = getattr(u, "SetWindowLongPtrW", u.SetWindowLongW)
     get.restype = ctypes.c_ssize_t
     put.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
     put.restype = ctypes.c_ssize_t
-    done = set()
+    u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    found = []
     proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def rect(h):
+        r = wintypes.RECT()
+        u.GetWindowRect(h, ctypes.byref(r))
+        return r
 
     def each(hwnd, _):
         owner = wintypes.DWORD()
         u.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        r = wintypes.RECT()
-        u.GetWindowRect(hwnd, ctypes.byref(r))
-        big = (r.right - r.left) >= 300 and (r.bottom - r.top) >= 200    # the editor, not a pop-up menu
-        if owner.value == pid and u.IsWindowVisible(hwnd) and big and not done:
-            st = get(hwnd, GWL_STYLE)
-            want = (st & ~WS_POPUP) | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
-            if want != st:
-                put(hwnd, GWL_STYLE, want)
-            ex = get(hwnd, GWL_EXSTYLE)
-            if ex & WS_EX_TOPMOST:
-                u.SetWindowPos(hwnd, ctypes.c_void_p(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)   # not always-on-top
-            u.SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP)
-            done.add(hwnd)
+        r = rect(hwnd)
+        if owner.value == pid and u.IsWindowVisible(hwnd) and (r.right - r.left) >= 300 and (r.bottom - r.top) >= 200:
+            found.append(hwnd)
+            return False
         return True
 
-    end = time.time() + seconds
     cb = proto(each)
-    while time.time() < end and not done:
-        try:
-            u.EnumWindows(cb, 0)
-        except Exception:
-            return
-        time.sleep(0.25)
+    end = time.time() + seconds
+    while time.time() < end and not found:
+        u.EnumWindows(cb, 0)
+        time.sleep(0.2)
+    if not found:
+        return
+    hwnd = found[0]
+    st = get(hwnd, GWL_STYLE)
+    want = (st & ~WS_POPUP) | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+    if want != st:
+        put(hwnd, GWL_STYLE, want)
+    if get(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST:
+        u.SetWindowPos(hwnd, wintypes.HWND(-2), 0, 0, 0, 0, NOSIZE | NOMOVE | NOACTIVATE)   # not always-on-top
+    # open it beside AutoSampler's window, so neither covers the other (as far as the screen allows)
+    try:
+        r = rect(hwnd)
+        w, h = r.right - r.left, r.bottom - r.top
+        sw, sh = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+        app = u.FindWindowW(None, "AutoSampler")
+        x, y = max(0, sw - w), 0
+        if app:
+            a = rect(app)
+            if a.right + w <= sw:
+                x, y = a.right, max(0, a.top)
+            elif a.left - w >= 0:
+                x, y = a.left - w, max(0, a.top)
+        u.SetWindowPos(hwnd, None, x, min(y, max(0, sh - h)), 0, 0, NOSIZE | NOZORDER | FRAMECHANGED)
+    except Exception:
+        pass
+    # drag by the title bar, done here: while the left button is held on it, the window follows the mouse
+    pt = wintypes.POINT()
+    VK_LBUTTON = 0x01
+    was_down, grab = False, None
+    while u.IsWindow(hwnd) and u.IsWindowVisible(hwnd):
+        down = bool(u.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
+        u.GetCursorPos(ctypes.byref(pt))
+        r = rect(hwnd)
+        if down and not was_down:
+            top = wintypes.POINT(0, 0)
+            u.ClientToScreen(hwnd, ctypes.byref(top))     # where the plug-in's own picture starts: above it is the title bar
+            on_bar = r.left <= pt.x < r.right - 140 and r.top <= pt.y < max(top.y, r.top + 8)
+            grab = (pt.x - r.left, pt.y - r.top) if on_bar and u.WindowFromPoint(pt) == hwnd else None
+        if down and grab:
+            nx, ny = pt.x - grab[0], pt.y - grab[1]
+            if (nx, ny) != (r.left, r.top):
+                u.SetWindowPos(hwnd, None, nx, ny, 0, 0, NOSIZE | NOZORDER | NOACTIVATE)
+        if not down:
+            grab = None
+        was_down = down
+        time.sleep(0.012)
 
 
 def serve(port):
