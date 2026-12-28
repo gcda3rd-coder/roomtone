@@ -130,6 +130,71 @@ void CommunityPlayer::seek (double s) { transport.setPosition (s); }
 
 // ============================================================================ rows
 
+// profile pictures: downloaded once, kept in memory and in the cache folder
+namespace {
+std::map<juce::String, juce::Image>& avatarCache() { static std::map<juce::String, juce::Image> m; return m; }
+
+void imageFor (const juce::String& bucket, const juce::String& path, std::function<void (juce::Image)> done)
+{
+    if (path.isEmpty()) return;
+    auto& c = avatarCache();
+    if (auto it = c.find (path); it != c.end()) { done (it->second); return; }
+    auto f = cacheFolder().getChildFile ("pictures").getChildFile (bucket + "_" + path.replaceCharacters ("/\\:", "___"));
+    auto load = [path, f, done] {
+        auto img = juce::ImageFileFormat::loadFrom (f);
+        if (img.isValid()) { avatarCache()[path] = img; done (img); }
+    };
+    if (f.existsAsFile()) { load(); return; }
+    f.getParentDirectory().createDirectory();
+    download (bucket, path, f, [load] (const Result& r) { if (r.ok()) load(); });
+}
+void avatarFor (const juce::String& path, std::function<void (juce::Image)> done) { imageFor ("avatars", path, std::move (done)); }
+
+// a round picture, or the first letter of the name on a coloured circle when there's none
+void drawAvatar (juce::Graphics& g, juce::Rectangle<float> r, const juce::Image& img, const juce::String& name)
+{
+    juce::Path circle;
+    circle.addEllipse (r);
+    if (img.isValid())
+    {
+        juce::Graphics::ScopedSaveState s (g);
+        g.reduceClipRegion (circle);
+        const float sc = juce::jmax (r.getWidth() / (float) img.getWidth(), r.getHeight() / (float) img.getHeight());
+        g.drawImageTransformed (img, juce::AffineTransform::scale (sc).translated (r.getCentreX() - img.getWidth() * sc / 2,
+                                                                                  r.getCentreY() - img.getHeight() * sc / 2));
+    }
+    else
+    {
+        g.setColour (col::accent.withAlpha (0.55f));
+        g.fillPath (circle);
+        g.setColour (col::text);
+        g.setFont (font (r.getHeight() * 0.45f, true));
+        g.drawText (name.trimCharactersAtStart ("@").substring (0, 1).toUpperCase(), r, juce::Justification::centred, false);
+    }
+}
+
+// a square 256 x 256 JPEG of the middle of a picture, for uploading
+juce::File squarePicture (const juce::File& src, int size = 256)
+{
+    auto img = juce::ImageFileFormat::loadFrom (src);
+    if (! img.isValid()) return {};
+    const int side = juce::jmin (img.getWidth(), img.getHeight());
+    auto crop = img.getClippedImage ({ (img.getWidth() - side) / 2, (img.getHeight() - side) / 2, side, side });
+    juce::Image out (juce::Image::RGB, size, size, true);
+    {
+        juce::Graphics g (out);
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (crop, out.getBounds().toFloat());
+    }
+    auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("avatar", ".jpg");
+    juce::FileOutputStream os (f);
+    juce::JPEGImageFormat jpg;
+    jpg.setQuality (0.88f);
+    if (! os.openedOk() || ! jpg.writeImageToStream (out, os)) return {};
+    return f;
+}
+} // namespace
+
 struct SongRow : juce::Component
 {
     SongRow (CommunityView& v, juce::var s) : view (v), song (s)
@@ -147,6 +212,8 @@ struct SongRow : juce::Component
         play->setTooltip ("Play / stop (plays through your audio output)");
         update();
     }
+    juce::Image avatar, cover;
+    static constexpr int pic = 92, face = 22;   // the album cover (or the owner's picture when there's none), the small picture by the name
     void update()
     {
         const bool on = view.player.isPlaying (id);
@@ -167,6 +234,21 @@ struct SongRow : juce::Component
             g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 10, 1.5f);
         }
         auto t = r.reduced (16, 10);
+        {
+            auto c = t.removeFromLeft (pic).withSizeKeepingCentre (pic, pic).toFloat();
+            if (cover.isValid())
+            {
+                juce::Graphics::ScopedSaveState ss (g);
+                juce::Path rr; rr.addRoundedRectangle (c, 8);
+                g.reduceClipRegion (rr);
+                g.drawImage (cover, c, juce::RectanglePlacement::fillDestination);
+            }
+            else
+                drawAvatar (g, c.reduced (12), avatar, song["username"].toString());
+            t.removeFromLeft (14);
+            if (cover.isValid())   // the owner's picture beside the @name
+                drawAvatar (g, juce::Rectangle<float> ((float) t.getX(), (float) t.getY() + 25, (float) face, (float) face), avatar, song["username"].toString());
+        }
         g.setColour (col::text);
         g.setFont (font (17, true));
         g.drawText (song["title"].toString(), t.removeFromTop (24), juce::Justification::centredLeft, true);
@@ -219,6 +301,8 @@ struct SongRow : juce::Component
     void resized() override
     {
         auto r = getLocalBounds().reduced (16, 12);
+        r.removeFromLeft (pic + 14);
+        if (cover.isValid()) r.removeFromLeft (face + 6);
         user->setBounds (r.getX() - 6, r.getY() + 24, juce::jmin (220, 20 + (int) user->getButtonText().length() * 8), 22);
         auto b = r.removeFromRight (460).withSizeKeepingCentre (460, 32).withY (getHeight() / 2 - 16);
         more->setBounds (b.removeFromRight (40)); b.removeFromRight (6);
@@ -460,6 +544,7 @@ void SongRow::showMore()
             m.addItem (2, "Report this song...");
             m.addItem (3, "Block @" + uname + "...");
         }
+        if (mine) m.addItem (6, "Album cover...");
         if (mine) m.addItem (4, "Delete this song...");
         if (me().admin && ! mine) m.addItem (5, "Hide this song (admin)");
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (sp->more), [sp, owner, uname, following] (int r) {
@@ -468,6 +553,7 @@ void SongRow::showMore()
             const auto songId = sp->id;
             auto after = [&v] (const juce::String& what) { return [&v, what] (const Result& res) {
                 if (! res.ok()) problem ("Couldn't " + what, res.error); else v.refresh(); }; };
+            if (r == 6) { v.chooseCover (songId); return; }
             if (r == 1)
             {
                 if (following) del ("follows?follower=eq." + me().id + "&followee=eq." + owner, after ("unfollow"));
@@ -645,6 +731,11 @@ struct TextRow : juce::Component
         if (card) { g.setColour (col::panel2); g.fillRoundedRectangle (r.toFloat(), 10); }
         auto t = r.reduced (16, 8);
         t.removeFromRight (rightSpace);
+        if (showAvatar)
+        {
+            drawAvatar (g, t.removeFromLeft (64).withSizeKeepingCentre (64, 64).toFloat(), avatar, head);
+            t.removeFromLeft (14);
+        }
         g.setColour (headColour);
         g.setFont (font (headSize, true));
         g.drawText (head, t.removeFromTop ((int) headSize + 8), juce::Justification::centredLeft, true);
@@ -665,6 +756,8 @@ struct TextRow : juce::Component
         for (auto* b : buttons) { x -= b->getWidth(); b->setTopLeftPosition (x, getHeight() / 2 - 16); x -= 6; }
     }
     juce::String head, sub;
+    juce::Image avatar;
+    bool showAvatar = false;
     juce::Colour headColour { col::text };
     float headSize = 16;
     bool card = true;
@@ -963,6 +1056,15 @@ void CommunityView::loadFeed (bool following, bool mine)
     if (mine && ! own)
     {
         auto follow = std::make_unique<TextRow> ("@" + userFilterName, "Their published songs.");
+        follow->showAvatar = true;
+        {
+            juce::Component::SafePointer<TextRow> fp (follow.get());
+            get ("profiles?select=avatar_path,bio&id=eq." + who, [fp] (const Result& r) {
+                if (! fp || ! r.ok() || r.json.size() == 0) return;
+                if (r.json[0]["bio"].toString().isNotEmpty()) { fp->sub = r.json[0]["bio"].toString(); fp->repaint(); }
+                avatarFor (r.json[0]["avatar_path"].toString(), [fp] (juce::Image img) { if (fp) { fp->avatar = img; fp->repaint(); } });
+            });
+        }
         auto* fb = follow->add ("Follow", {});
         juce::Component::SafePointer<juce::TextButton> sb (fb);
         const auto uid = who;
@@ -994,6 +1096,7 @@ void CommunityView::loadFeed (bool following, bool mine)
                     {
                         if (auto* o = s.getDynamicObject()) o->setProperty ("heatRank", ++rank);
                         hsp->addRow (std::make_unique<SongRow> (*hsp, s), 116);
+                    hsp->fillAvatars();
                     }
             }
             hsp->loadHome (0, following, mine);
@@ -1025,6 +1128,7 @@ void CommunityView::loadFeedRows (bool following, bool mine)
         }
         if (auto* a = r.json.getArray())
             for (auto& s : *a) sp->addRow (std::make_unique<SongRow> (*sp, s), 116);
+            sp->fillAvatars();
     });
 }
 
@@ -1170,10 +1274,12 @@ void CommunityView::publish()
                + juce::String (remixOf.isNotEmpty() ? "\n\nThis is a remix: it shows which song it came from." : ""),
                { { "title", "Title", name }, { "description", "About it (optional)", "", false, true },
                  { "tags", "Tags, separated by commas (optional)", "" },
-                 { "remix", "Let people remix it (shares its tracks too)", "0", false, false, true } },
+                 { "remix", "Let people remix it (shares its tracks too)", "0", false, false, true },
+                 { "cover", "Add an album cover (pick a picture after it's published)", "1", false, false, true } },
                "Publish", [this, remixOf] (auto f) {
         const auto t = f["title"].trim().isEmpty() ? juce::String ("Untitled") : f["title"].trim().substring (0, 100);
         const bool remixable = f["remix"] == "1";
+        const bool wantCover = f["cover"] == "1";
         auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory);
         auto ogg = tmp.getNonexistentChildFile ("publish", ".ogg", false);
         auto pack = tmp.getNonexistentChildFile ("publish", ".roomtonepack", false);
@@ -1203,12 +1309,13 @@ void CommunityView::publish()
         if (remixable) body.getDynamicObject()->setProperty ("project_path", base + ".roomtonepack");
         if (remixOf.isNotEmpty()) body.getDynamicObject()->setProperty ("remix_of", remixOf);
         juce::Component::SafePointer<CommunityView> sp (this);
-        auto insertRow = [sp, body] {
-            post ("songs", body, [sp] (const Result& r) {
+        auto insertRow = [sp, body, wantCover] {
+            post ("songs", body, [sp, wantCover] (const Result& r) {
                 if (! sp) return;
                 if (! r.ok()) { sp->setStatus (r.error, true); problem ("Couldn't publish", r.error); return; }
                 sp->setStatus ("Published");
                 sp->showPage (mySongs);
+                if (wantCover && r.json.size() > 0) sp->chooseCover (r.json[0]["id"].toString());
             });
         };
         upload ("songs", base + ".ogg", ogg, "audio/ogg", [sp, ogg, pack, base, remixable, insertRow] (const Result& u) {
@@ -1272,11 +1379,104 @@ void CommunityView::loadInvites()
     });
 }
 
+void CommunityView::fillAvatars()
+{
+    juce::StringArray owners, songs;
+    for (auto* c : rows)
+        if (auto* sr = dynamic_cast<SongRow*> (c)) { owners.addIfNotAlreadyThere (sr->song["owner"].toString()); songs.addIfNotAlreadyThere (sr->id); }
+    owners.removeEmptyStrings();
+    songs.removeEmptyStrings();
+    if (owners.isEmpty()) return;
+    juce::Component::SafePointer<CommunityView> sp (this);
+    get ("songs?select=id,cover_path&cover_path=not.is.null&id=in.(" + songs.joinIntoString (",") + ")", [sp] (const Result& r) {
+        if (! sp || ! r.ok()) return;
+        if (auto* a = r.json.getArray())
+            for (auto& c : *a)
+            {
+                const auto sid = c["id"].toString();
+                imageFor ("songs", c["cover_path"].toString(), [sp, sid] (juce::Image img) {
+                    if (! sp) return;
+                    for (auto* row : sp->rows)
+                        if (auto* sr = dynamic_cast<SongRow*> (row); sr && sr->id == sid) { sr->cover = img; sr->resized(); sr->repaint(); }
+                });
+            }
+    });
+    get ("profiles?select=id,avatar_path&avatar_path=not.is.null&id=in.(" + owners.joinIntoString (",") + ")", [sp] (const Result& r) {
+        if (! sp || ! r.ok()) return;
+        if (auto* a = r.json.getArray())
+            for (auto& p : *a)
+            {
+                const auto who = p["id"].toString();
+                avatarFor (p["avatar_path"].toString(), [sp, who] (juce::Image img) {
+                    if (! sp) return;
+                    for (auto* c : sp->rows)
+                        if (auto* sr = dynamic_cast<SongRow*> (c); sr && sr->song["owner"].toString() == who) { sr->avatar = img; sr->repaint(); }
+                });
+            }
+    });
+}
+
+// an album cover for one of your songs: the middle of the picture, 600 x 600, in the songs bucket under your id
+void CommunityView::chooseCover (const juce::String& songId)
+{
+    chooser = std::make_unique<juce::FileChooser> ("Choose an album cover", juce::File::getSpecialLocation (juce::File::userPicturesDirectory),
+                                                   "*.jpg;*.jpeg;*.png;*.gif;*.bmp");
+    juce::Component::SafePointer<CommunityView> sp (this);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [sp, songId] (const juce::FileChooser& fc) {
+        const auto src = fc.getResult();
+        if (! sp || ! src.existsAsFile()) return;
+        const auto pic = squarePicture (src, 600);
+        if (! pic.existsAsFile()) { problem ("Can't use this picture", "Roomtone reads JPEG, PNG, GIF and BMP pictures."); return; }
+        sp->setStatus ("Uploading the cover...", false);
+        const auto path = me().id + "/" + uuid() + "-cover.jpg";
+        get ("songs?select=cover_path&id=eq." + songId, [sp, pic, path, songId] (const Result& old) {
+            const auto before = old.ok() && old.json.size() > 0 ? old.json[0]["cover_path"].toString() : juce::String();
+            upload ("songs", path, pic, "image/jpeg", [sp, pic, path, before, songId] (const Result& up) {
+                pic.deleteFile();
+                if (! up.ok()) { problem ("Couldn't upload it", up.error); if (sp) sp->setStatus ({}, false); return; }
+                patch ("songs?id=eq." + songId, obj ({ { "cover_path", path } }), [sp, before, path] (const Result& res) {
+                    if (! res.ok()) { problem ("Couldn't save the cover", res.error); return; }
+                    if (before.isNotEmpty() && before != path) removeFile ("songs", before, [] (const Result&) {});
+                    if (sp) { sp->setStatus ({}, false); sp->refresh(); }
+                });
+            });
+        });
+    });
+}
+
+// a new profile picture: the middle of the picture you choose, 256 x 256, in the avatars bucket under your id
+void CommunityView::changePicture()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Choose a profile picture", juce::File::getSpecialLocation (juce::File::userPicturesDirectory),
+                                                   "*.jpg;*.jpeg;*.png;*.gif;*.bmp");
+    juce::Component::SafePointer<CommunityView> sp (this);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [sp] (const juce::FileChooser& fc) {
+        const auto src = fc.getResult();
+        if (! sp || ! src.existsAsFile()) return;
+        const auto pic = squarePicture (src);
+        if (! pic.existsAsFile()) { problem ("Can't use this picture", "Roomtone reads JPEG, PNG, GIF and BMP pictures."); return; }
+        sp->setStatus ("Uploading your picture...", false);
+        const auto path = me().id + "/" + uuid() + ".jpg";
+        get ("profiles?select=avatar_path&id=eq." + me().id, [sp, pic, path] (const Result& old) {
+            const auto before = old.ok() && old.json.size() > 0 ? old.json[0]["avatar_path"].toString() : juce::String();
+            upload ("avatars", path, pic, "image/jpeg", [sp, pic, path, before] (const Result& up) {
+                pic.deleteFile();
+                if (! up.ok()) { problem ("Couldn't upload it", up.error); if (sp) sp->setStatus ({}, false); return; }
+                patch ("profiles?id=eq." + me().id, obj ({ { "avatar_path", path } }), [sp, path, before] (const Result& res) {
+                    if (! res.ok()) { problem ("Couldn't save", res.error); return; }
+                    if (before.isNotEmpty() && before != path) removeFile ("avatars", before, [] (const Result&) {});
+                    if (sp) { sp->setStatus ({}, false); sp->refresh(); }
+                });
+            });
+        });
+    });
+}
+
 void CommunityView::loadProfile()
 {
     title.setText ("Profile", juce::dontSendNotification);
     juce::Component::SafePointer<CommunityView> sp (this);
-    get ("profiles?select=username,display_name,bio,created_at&id=eq." + me().id, [sp, gen = generation] (const Result& r) {
+    get ("profiles?select=username,display_name,bio,created_at,avatar_path&id=eq." + me().id, [sp, gen = generation] (const Result& r) {
         if (! sp || sp->generation != gen) return;
         if (! r.ok() || r.json.size() == 0) { sp->setStatus (r.error, true); return; }
         auto p = r.json[0];
@@ -1284,6 +1484,10 @@ void CommunityView::loadProfile()
                                               (p["bio"].toString().isEmpty() ? juce::String ("No bio yet.") : p["bio"].toString())
                                                   + "\nMember since " + juce::Time::fromISO8601 (p["created_at"].toString()).formatted ("%B %Y"));
         row->headSize = 19;
+        row->showAvatar = true;
+        juce::Component::SafePointer<TextRow> rp (row.get());
+        avatarFor (p["avatar_path"].toString(), [rp] (juce::Image img) { if (rp) { rp->avatar = img; rp->repaint(); } });
+        row->add ("Picture...", [sp] { if (sp) sp->changePicture(); });
         row->add ("Edit...", [sp, p] {
             Ask::show ("Your profile", {}, { { "name", "Name shown", p["display_name"].toString() }, { "bio", "About you", p["bio"].toString(), false, true } },
                        "Save", [sp] (auto f) {

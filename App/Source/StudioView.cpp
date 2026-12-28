@@ -2825,6 +2825,27 @@ void StudioView::exportMix()
     });
 }
 
+void StudioView::exportStems()
+{
+    const auto song = juce::File (st.projectPath()).getFileNameWithoutExtension();
+    chooser = std::make_unique<juce::FileChooser> ("Choose where the stems go (a \"" + song + " Stems\" folder is made there)", songsFolder());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                          [this, song] (const juce::FileChooser& fc) {
+        auto d = fc.getResult();
+        if (! d.isDirectory()) return;
+        auto dir = d.getNonexistentChildFile (song + " Stems", {}, false);
+        st.stop();
+        juce::MouseCursor::showWaitCursor();
+        const int n = st.renderStems (dir.getFullPathName().toStdString());
+        juce::MouseCursor::hideWaitCursor();
+        juce::AlertWindow::showMessageBoxAsync (n > 0 ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,
+            n > 0 ? "Stems exported" : "Export failed",
+            n > 0 ? juce::String (n) + " stems (one WAV per track, with its own effects and level; the master's mastering left off) in\n"
+                        + dir.getFullPathName()
+                  : "No stems could be written. Tracks that are muted or empty are skipped.");
+    });
+}
+
 namespace {
 // Audio settings: the device chooser (driver type - ASIO, Windows Audio, DirectSound - devices, channels, rate,
 // buffer), what's open right now, a test beep and a live input meter, and help for the usual Windows problems.
@@ -2983,6 +3004,7 @@ void StudioView::showMenu()
     m.addItem (11, "Auto-mix (a starting balance for every track)");
     m.addItem (10, "Master the song (mastering on the master)...");
     m.addItem (5, "Export mix (WAV)...");
+    m.addItem (16, "Export stems (one WAV per track)...");
     m.addItem (6, "Audio settings...");
     {
         juce::PopupMenu sm;
@@ -3005,6 +3027,7 @@ void StudioView::showMenu()
             case 3: saveSong (false); break;
             case 4: saveSong (true); break;
             case 5: exportMix(); break;
+            case 16: exportStems(); break;
             case 6: audioSettings(); break;
             case 9: chooseLibrary(); break;
             case 10: openMastering(); break;

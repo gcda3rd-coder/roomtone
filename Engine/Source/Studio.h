@@ -384,6 +384,9 @@ public:
     void beginEdit();   // groups the following changes into one undo step (called by each change anyway)
 
     bool renderTo (const std::string& wavPath);   // offline mixdown of the whole song
+    // stems: one WAV per track ("01 Drums.wav"...) in the folder, with the track's own effects and level; the master's
+    // effects (mastering) are left off unless withMaster. Muted tracks are skipped. Returns how many were written
+    int renderStems (const std::string& folder, bool withMaster = false, std::function<void (int, int)> progress = {});
     bool renderToOgg (const std::string& oggPath, double* seconds = nullptr);   // the mixdown, compressed (~1 MB a minute)
     // auto-mix: a starting balance. Each track is measured on its own and its fader set so drums, bass, vocals
     // and the other parts sit at usual levels; other parts are spread left and right. One undo step.

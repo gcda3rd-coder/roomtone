@@ -2293,6 +2293,48 @@ bool Studio::renderTo (const std::string& wav)
            && out.existsAsFile();
 }
 
+int Studio::renderStems (const std::string& folder, bool withMaster, std::function<void (int, int)> progress)
+{
+    juce::File dir (folder);
+    if (! dir.createDirectory()) return 0;
+    // as for the mix: reversed or transposed audio plays from a prepared copy; wait for those (at most 2 minutes)
+    const auto until = juce::Time::getMillisecondCounter() + 120000u;
+    for (;;)
+    {
+        bool ready = true;
+        for (auto* t : te::getAudioTracks (*impl->edit))
+            for (auto* c : t->getClips())
+                if (auto* w = dynamic_cast<te::WaveAudioClip*> (c))
+                    if (! w->getPlaybackFile().isValid()) ready = false;
+        if (ready || juce::Time::getMillisecondCounter() > until) break;
+        if (auto* mm = juce::MessageManager::getInstanceWithoutCreating())
+            mm->runDispatchLoopUntil (50);
+    }
+    // the master's effects off for the stems (they'd squash each stem on its own), put back after
+    std::vector<std::pair<te::Plugin*, bool>> master;
+    if (! withMaster)
+        for (auto* p : impl->edit->getMasterPluginList()) { master.push_back ({ p, p->isEnabled() }); p->setEnabled (false); }
+    auto tracks = te::getAudioTracks (*impl->edit);
+    int done = 0, n = 0;
+    for (auto* t : tracks)
+    {
+        ++n;
+        if (progress) progress (n, tracks.size());
+        if (t->isMuted (false) || t->getClips().isEmpty()) continue;
+        juce::String name = juce::File::createLegalFileName (t->getName()).trim();
+        if (name.isEmpty()) name = "Track";
+        auto out = dir.getChildFile (juce::String (n).paddedLeft ('0', 2) + " " + name + ".wav");
+        out.deleteFile();
+        juce::Array<te::Track*> one { t };
+        double tail = 0;
+        for (auto* p : t->pluginList) if (p->isEnabled()) tail = juce::jmax (tail, p->getTailLength());
+        const te::TimeRange range (te::TimePosition(), te::TimePosition::fromSeconds (impl->edit->getLength().inSeconds() + juce::jlimit (0.0, 10.0, tail)));
+        if (te::Renderer::renderToFile ({}, out, *impl->edit, range, te::toBitSet (one), true, true, {}, false) && out.existsAsFile()) ++done;
+    }
+    for (auto& [p, on] : master) p->setEnabled (on);
+    return done;
+}
+
 juce::AudioDeviceManager& Studio::audioDevices() { return impl->engine.getDeviceManager().deviceManager; }
 void* Studio::engineForTests() { return &impl->engine; }
 

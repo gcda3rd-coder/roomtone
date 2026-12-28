@@ -1984,6 +1984,48 @@ int main()
         CHECK (b.save() && b.renderTo (db.getChildFile ("mix.wav").getFullPathName().toStdString()));
     }
 
+    // stems: one WAV per track that plays, with its own sound; muted tracks are skipped
+    {
+        auto tone = [&] (const char* name, double hz) {
+            auto f = dir.getChildFile (name);
+            f.deleteFile();
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), 44100, 1, 16, {}, 0));
+            juce::AudioBuffer<float> b (1, 44100 * 2);
+            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (0, i, 0.4f * (float) std::sin (2 * juce::MathConstants<double>::pi * hz * i / 44100));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            return f;
+        };
+        roomtone::Studio sm;
+        sm.newProject (dir.getChildFile ("stems.roomtone").getFullPathName().toStdString());
+        const int a = sm.addAudioTrack ("Low"), b = sm.addAudioTrack ("High"), c = sm.addAudioTrack ("Muted");
+        sm.addAudioRegion (a, tone ("stem_low.wav", 220).getFullPathName().toStdString(), 0);
+        sm.addAudioRegion (b, tone ("stem_high.wav", 880).getFullPathName().toStdString(), 0);
+        sm.addAudioRegion (c, tone ("stem_mute.wav", 440).getFullPathName().toStdString(), 0);
+        sm.setTrackMute (c, true);
+        auto sd = dir.getChildFile ("Stems");
+        sd.deleteRecursively();
+        const int n = sm.renderStems (sd.getFullPathName().toStdString());
+        auto files = sd.findChildFiles (juce::File::findFiles, false, "*.wav");
+        files.sort();
+        std::printf ("  stems: %d written:", n);
+        for (auto& f : files) std::printf (" \"%s\"", f.getFileName().toRawUTF8());
+        std::printf ("\n");
+        CHECK (n == 2 && files.size() == 2 && files[0].getFileName() == "01 Low.wav" && files[1].getFileName() == "02 High.wav");
+        if (files.size() == 2)
+        {
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (files[1]));
+            juce::AudioBuffer<float> buf (2, (int) r->lengthInSamples);
+            r->read (&buf, 0, (int) r->lengthInSamples, 0, true, true);
+            int crossings = 0;   // 880 Hz: about 880 upward crossings a second
+            const int sr = (int) r->sampleRate;
+            for (int i = sr / 4 + 1; i < sr / 4 + sr / 2; ++i) if (buf.getSample (0, i - 1) <= 0 && buf.getSample (0, i) > 0) ++crossings;
+            std::printf ("    02 High.wav: %.0f Hz\n", crossings * 2.0);
+            CHECK (std::abs (crossings * 2.0 - 880) < 30);
+        }
+    }
+
     std::printf ("%d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }

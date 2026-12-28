@@ -284,6 +284,7 @@ private:
     void showMenu();
     void showAddTrack();
     void exportMix();
+    void exportStems();   // one WAV per track
     void chooseLibrary();
     void showSounds (std::function<void (std::string)> picked);
     void audioSettings();

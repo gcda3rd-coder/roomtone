@@ -118,6 +118,7 @@ create table if not exists public.songs (
     created_at   timestamptz not null default now (),
     check (not allow_remix or project_path is not null)
 );
+alter table public.songs add column if not exists cover_path text;   -- the album cover, in the "songs" bucket: <owner>/<id>-cover.jpg
 create index if not exists songs_owner_idx on public.songs (owner, created_at desc);
 create index if not exists songs_created_idx on public.songs (created_at desc);
 

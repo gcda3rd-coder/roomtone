@@ -82,6 +82,9 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     void loadInvites();
     void loadProfile();
+    void fillAvatars();       // profile pictures on the song rows
+    void changePicture();
+    void chooseCover (const juce::String& songId);   // an album cover for one of your songs
     void setStatus (const juce::String&, bool error = false);
     juce::Component* addRow (std::unique_ptr<juce::Component>, int height);
     void clearRows();
