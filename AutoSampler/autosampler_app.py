@@ -12,10 +12,19 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import autosampler as core
+import plughost
 
 APP = "AutoSampler"
 HERE = os.path.dirname(os.path.abspath(__file__))
 LAST = os.path.join(os.path.expanduser("~"), ".autosampler.json")
+SOUNDS = os.path.join(os.path.expanduser("~"), ".autosampler-sounds.json")   # the sounds added from a plug-in's window
+
+
+def write_json(path, data):
+    """never leaves a half-written file behind"""
+    with open(path + ".tmp", "w") as f:
+        json.dump(data, f, indent=1)
+    os.replace(path + ".tmp", path)
 BG, PANEL, TEXT, DIM, ACCENT = "#121318", "#1c1e26", "#e8e8ee", "#8a8d99", "#8a7cf0"
 
 
@@ -27,6 +36,11 @@ class App:
         root.geometry("1120x900")
         self.log_q = queue.Queue()
         self.worker = None
+        self.busy = False           # waiting for the plug-in
+        self.results = queue.Queue()
+        self.saved, self.next_save = None, 0
+        root.report_callback_exception = self.oops
+        root.protocol("WM_DELETE_WINDOW", self.quit)
         st = ttk.Style()
         st.theme_use("clam")
         st.configure(".", background=BG, foreground=TEXT, fieldbackground=PANEL, bordercolor="#2a2d38")
@@ -169,6 +183,7 @@ class App:
                  "'Pick' buttons: point at the spot within 3 seconds.\n")
 
         self.load(LAST if os.path.exists(LAST) else None)
+        self.restore_sounds()
         self.refresh_devices()
         root.after(100, self.pump)
 
@@ -194,7 +209,83 @@ class App:
         if self.worker and not self.worker.is_alive():
             self.worker = None
             self.go.state(["!disabled"])
+        try:
+            while True:
+                then, value, err = self.results.get_nowait()
+                self.busy = False
+                then(value, err)
+        except queue.Empty:
+            pass
+        except Exception:
+            self.oops(*sys.exc_info())
+        if self.plugin is not None and not self.busy and not self.plugin.alive():
+            self.plugin_gone()
+        if time.time() > self.next_save:
+            self.next_save = time.time() + 2
+            self.autosave()
         self.root.after(150, self.pump)
+
+    def oops(self, kind, value, tb):
+        """an error in the app: shown in the log and written to a file, never fatal"""
+        import traceback
+        self.say(f"!! {kind.__name__}: {value}  (details in {plughost.CRASH_LOG})")
+        try:
+            with open(plughost.CRASH_LOG, "a") as f:
+                f.write(time.strftime("\n%Y-%m-%d %H:%M:%S\n") + "".join(traceback.format_exception(kind, value, tb)))
+        except OSError:
+            pass
+
+    def autosave(self):
+        try:
+            now = self.snapshot()
+            if now != self.saved:
+                write_json(LAST, now)
+                self.saved = now
+        except OSError:
+            pass
+
+    def quit(self):
+        self.autosave()
+        if self.plugin is not None:
+            self.plugin.close()
+        self.root.destroy()
+
+    def ask_plugin(self, work, then):
+        """does something slow with the plug-in in the background, then calls then(value, error) here"""
+        if self.busy or self.worker:
+            self.say("One moment: " + ("sampling is running." if self.worker else "the plug-in is still busy."))
+            return
+        self.busy = True
+
+        def go():
+            try:
+                self.results.put((then, work(), None))
+            except BaseException as e:
+                self.results.put((then, None, e))
+        threading.Thread(target=go, daemon=True).start()
+
+    def plugin_gone(self):
+        self.plugin.close()
+        self.plugin = None
+        self.plug_lbl.configure(text="The plug-in crashed. Press Load it to start it again")
+        self.say("!! The plug-in crashed. Your settings and added sounds are kept. Press Load it to start it again.")
+
+    def save_sounds(self):
+        try:
+            write_json(SOUNDS, {"plugin": self.v["plugin"].get().strip(), "sounds": self.captured})
+        except OSError as e:
+            self.say(f"(couldn't save the list of sounds: {e})")
+
+    def restore_sounds(self):
+        try:
+            with open(SOUNDS) as f:
+                d = json.load(f)
+            if d["plugin"] and d["plugin"] == self.v["plugin"].get().strip():
+                self.captured = [{"name": x["name"], "state": x["state"]} for x in d["sounds"]]
+                for x in self.captured:
+                    self.cap_list.insert("end", x["name"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
 
     def pick(self, a, b, colour):
         self.say("Point the mouse at the spot... 3")
@@ -222,56 +313,76 @@ class App:
             self.v["plugin"].set(p)
             self.load_plugin()
 
-    def load_plugin(self):
+    def load_plugin(self, then=None):
         path = self.v["plugin"].get().strip()
         if not path:
+            messagebox.showinfo(APP, "Choose a .vst3 file first.")
             return
-        names = core.plugin_names(path)
-        name = self.v["plugin_name"].get().strip() or None
-        if len(names) > 1 and name not in names:
-            name = names[0]
-            self.say(f"This file has {len(names)} plug-ins: {', '.join(names)}. Using {name} (type another name in settings to change).")
-        try:
-            self.say(f"Loading {os.path.basename(path)}...")
-            self.root.update()
-            self.plugin = core.load_plugin(path, name)
-            self.v["plugin_name"].set(name or "")
-            self.plug_lbl.configure(text=f"Loaded: {self.plugin.name}  ({getattr(self.plugin, 'manufacturer_name', '')})")
+        want = self.v["plugin_name"].get().strip() or None
+
+        def work():
+            if self.plugin is not None:
+                self.plugin.close()
+            return plughost.PluginProxy(path, want)
+
+        def done(plugin, err):
+            self.plugin = plugin
+            if err:
+                self.plug_lbl.configure(text="No plug-in loaded")
+                self.say(f"!! Couldn't load the plug-in: {err}")
+                messagebox.showerror(APP, f"Couldn't load the plug-in: {err}")
+                return
+            if len(plugin.names) > 1 and want not in plugin.names:
+                self.say(f"This file has {len(plugin.names)} plug-ins: {', '.join(plugin.names)}. Using {plugin.name}.")
+            self.v["plugin_name"].set(plugin.name if len(plugin.names) > 1 else "")
+            self.plug_lbl.configure(text=f"Loaded: {plugin.name}  ({plugin.manufacturer_name})")
             if not self.v["name"].get().strip() or self.v["name"].get() == "My Synth":
-                self.v["name"].set(self.plugin.name)
-            self.say(f"  ok: {self.plugin.name}")
-        except BaseException as e:
-            self.plugin = None
-            self.plug_lbl.configure(text="No plug-in loaded")
-            messagebox.showerror(APP, f"Couldn't load the plug-in: {e}")
+                self.v["name"].set(plugin.name)
+            self.say(f"  ok: {plugin.name}")
+            if then:
+                then()
+        if not (self.busy or self.worker):
+            self.say(f"Loading {os.path.basename(path)}... (big instruments can take a minute)")
+        self.ask_plugin(work, done)
 
     def open_editor(self):
         if self.plugin is None:
-            self.load_plugin()
-        if self.plugin is None:
+            self.load_plugin(then=self.open_editor)
             return
-        self.say("The plug-in's window is open: pick a sound, then close it (or keep it open and use Add current sound).")
-        try:
-            self.plugin.show_editor()   # until its window is closed
-        except Exception as e:
-            self.say(f"(couldn't open its window: {e})")
+        plugin = self.plugin
+
+        def done(_, err):
+            if err:
+                self.say(f"(couldn't open its window: {err})")
+            else:
+                self.say("The plug-in's window is open: pick a sound, then Add current sound. You can leave the window open.")
+        self.ask_plugin(plugin.show_editor, done)
 
     def add_sound(self):
         if self.plugin is None:
             messagebox.showinfo(APP, "Load the plug-in first (Choose .vst3...).")
             return
         import base64
+        plugin = self.plugin
         name = self.v["sound_name"].get().strip() or f"Sound {len(self.captured) + 1:02d}"
-        self.captured.append({"name": name, "state": base64.b64encode(self.plugin.raw_state).decode()})
-        self.cap_list.insert("end", name)
-        self.v["sound_name"].set("")
-        self.v["source"].set("sounds I added from its window")
-        self.say(f"  added '{name}'")
+
+        def done(state, err):
+            if err:
+                self.say(f"!! Couldn't add '{name}': {err}")
+                return
+            self.captured.append({"name": name, "state": base64.b64encode(state).decode()})
+            self.cap_list.insert("end", name)
+            self.v["sound_name"].set("")
+            self.v["source"].set("sounds I added from its window")
+            self.save_sounds()
+            self.say(f"  added '{name}'")
+        self.ask_plugin(lambda: plugin.raw_state, done)
 
     def remove_sound(self):
         for i in reversed(self.cap_list.curselection()):
             self.cap_list.delete(i)
             del self.captured[i]
+        self.save_sounds()
 
     def choose_presets(self):
         d = filedialog.askdirectory(title="Folder with .vstpreset files")
@@ -388,7 +499,7 @@ class App:
     def save_as(self):
         p = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("AutoSampler settings", "*.json")])
         if p:
-            json.dump(self.snapshot(), open(p, "w"), indent=1)
+            write_json(p, self.snapshot())
 
     def load_from(self):
         p = filedialog.askopenfilename(filetypes=[("AutoSampler settings", "*.json")])
@@ -399,16 +510,18 @@ class App:
     def start(self, dry=False):
         if self.worker:
             return
+        if self.busy:
+            self.say("One moment: the plug-in is still busy.")
+            return
         try:
             cfg = self.config()
         except Exception as e:
             messagebox.showerror(APP, f"Check the settings: {e}")
             return
-        json.dump(self.snapshot(), open(LAST, "w"), indent=1)
+        self.autosave()
         if not dry and self.vst() and self.plugin is None:
-            self.load_plugin()
-            if self.plugin is None:
-                return
+            self.load_plugin(then=self.start)
+            return
         if dry:
             cfg.pop("plugin", None); cfg.pop("preset_folder", None)
             cfg.update(midi_out="", next_preset=None, ready_pixel=None, hold=0.6, release=0.4,
@@ -416,10 +529,12 @@ class App:
         self.go.state(["disabled"])
         self.say(f"\n=== {'Test' if dry else 'Sampling'} started {time.strftime('%H:%M:%S')} ===")
 
+        plugin = None if dry or not self.vst() else self.plugin   # read here: only this thread may touch the window
+
         def work():
             try:
                 core.run(cfg, dry=dry, log=lambda *a, **k: self.log_q.put(" ".join(str(x) for x in a)),
-                         plugin=None if dry or not self.vst() else self.plugin)
+                         plugin=plugin)
             except SystemExit as e:
                 self.log_q.put(f"!! {e}")
             except Exception as e:
@@ -433,6 +548,14 @@ class App:
 
 
 if __name__ == "__main__":
+    if plughost.FLAG in sys.argv:   # the copy of the app that runs the plug-in
+        plughost.serve(int(sys.argv[sys.argv.index(plughost.FLAG) + 1]))
+        sys.exit()
+    try:
+        import faulthandler
+        faulthandler.enable(open(plughost.CRASH_LOG, "a"))
+    except Exception:
+        pass
     root = tk.Tk()
     App(root)
     root.mainloop()
