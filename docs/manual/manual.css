@@ -1,0 +1,33 @@
+@page { size: A4; margin: 18mm 16mm 18mm 16mm; @bottom-center { content: counter(page); } }
+html { font-family: "Inter", "Segoe UI", "DejaVu Sans", sans-serif; font-size: 10.6pt; color: #1b1d24; line-height: 1.45; }
+body { margin: 0; }
+h1 { font-size: 21pt; color: #5b4bd6; margin: 0 0 8pt; padding-top: 2pt; page-break-before: always; border-bottom: 2px solid #e4e1fb; padding-bottom: 4pt; }
+h2 { font-size: 13.5pt; color: #2a2d3a; margin: 16pt 0 6pt; page-break-after: avoid; }
+h3 { font-size: 11.5pt; margin: 12pt 0 4pt; page-break-after: avoid; }
+p, li { orphans: 3; widows: 3; }
+ul, ol { padding-left: 18pt; margin: 4pt 0 8pt; }
+li { margin: 2pt 0; }
+figure { margin: 8pt 0 12pt; page-break-inside: avoid; text-align: center; }
+figure img { max-width: 100%; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+figcaption { font-size: 9pt; color: #6a6e7c; margin-top: 4pt; }
+p > img { max-width: 100%; border-radius: 6px; }
+img[style*="width"] { vertical-align: top; margin-right: 6pt; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+table { border-collapse: collapse; width: 100%; margin: 6pt 0 12pt; font-size: 9.6pt; }
+tr { page-break-inside: avoid; }
+thead { display: table-header-group; }
+th, td { border: 1px solid #dcdde3; padding: 4pt 6pt; text-align: left; vertical-align: top; }
+th { background: #f0eefc; color: #2a2d3a; }
+tr:nth-child(even) td { background: #fafafc; }
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 9pt; background: #f2f2f5; padding: 0 3px; border-radius: 3px; }
+strong { color: #111; }
+.cover { height: 250mm; display: flex; flex-direction: column; justify-content: center; text-align: center; page-break-after: always; }
+.cover h1.t { page-break-before: avoid; border: none; font-size: 40pt; color: #5b4bd6; margin: 0; }
+.cover .s { font-size: 16pt; color: #2a2d3a; margin-top: 8pt; }
+.cover .v { font-size: 10pt; color: #6a6e7c; margin-top: 28pt; }
+nav#TOC { page-break-after: always; }
+nav#TOC > ul { list-style: none; padding-left: 0; columns: 2; column-gap: 18pt; }
+nav#TOC ul ul { list-style: none; padding-left: 12pt; font-size: 9.4pt; color: #444; }
+nav#TOC a { color: #1b1d24; text-decoration: none; }
+nav#TOC > ul > li { margin-top: 5pt; font-weight: 600; break-inside: avoid-column; }
+nav#TOC > ul > li li { font-weight: 400; }
+.toc-title { font-size: 18pt; color: #5b4bd6; margin-bottom: 8pt; }

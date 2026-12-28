@@ -1891,7 +1891,8 @@ StudioView::StudioView (Studio& s) : st (s)
     view.openEdition = [this] (int t, int fx) {
         const auto fxs = st.trackEffects (t);
         const juce::String what = fx < 0 ? juce::String (st.isPluginInstrumentTrack (t) ? st.trackSound (t) : std::string ("Blenda")) : juce::isPositiveAndBelow (fx, (int) fxs.size()) && fxs[(size_t) fx].kind == "plugin"
-                                                                       ? juce::String (fxs[(size_t) fx].name) : juce::String ("Lyricore");
+                                                                       ? juce::String (fxs[(size_t) fx].name)
+                             : juce::isPositiveAndBelow (fx, (int) fxs.size()) && fxs[(size_t) fx].kind == "masterSession" ? juce::String ("Master Session") : juce::String ("Lyricore");
         if (fx >= 0 && ! st.hostedEdition (t, fx))
         {
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, what,
@@ -2216,6 +2217,8 @@ void StudioView::checkEditions()
             for (int f = 0; f < (int) st.trackEffects (t).size() && ! alive; ++f)
                 if (st.hostedEdition (t, f) == editions[i]->proc) alive = true;
         }
+        for (int f = 0; f < (int) st.trackEffects (Studio::masterTrack).size() && ! alive; ++f)   // the master's (Master Session)
+            if (st.hostedEdition (Studio::masterTrack, f) == editions[i]->proc) alive = true;
         if (! alive) editions.remove (i);
     }
 }

@@ -129,7 +129,7 @@ class App:
         self.plug_lbl.pack(anchor="w", pady=(4, 0))
         self.listen_box = row(en, "Listen on", lambda f: ttk.Combobox(f, textvariable=self.v["listen_on"], state="readonly", width=34,
             values=["don't listen", "default speakers"]))
-        ttk.Checkbutton(en, text="Play in real time (Arturia, Kontakt and other streaming instruments need this)",
+        ttk.Checkbutton(en, text="Play in real time (streaming instruments like Arturia need it)",
                         variable=self.realtime).pack(anchor="w")
 
         io = ttk.LabelFrame(left, text="MIDI instrument connection (not needed for a VST3)", padding=8)
@@ -181,7 +181,7 @@ class App:
         nm.pack(fill="x", pady=4)
         row(nm, "Instrument name", lambda f: ttk.Entry(f, textvariable=self.v["name"], width=28))
         row(nm, "Type in Roomtone", lambda f: ttk.Combobox(f, textvariable=self.v["inst_type"], state="readonly", width=24,
-            values=["auto (from the name)", "Pianos", "Electric Pianos", "Keys", "Organs", "Basses", "Guitars", "Strings", "Brass", "Woodwinds", "Choirs and Vocals", "Bells and Mallets", "Plucked", "Pads", "Leads", "Synths", "Drums and Percussion", "FX", "Other"]))
+            values=["auto (from the name)", "Pianos", "Keys", "Basses", "Guitars", "Strings", "Brass", "Woodwinds", "Choirs & Vocals", "Mallets & Bells", "Plucked", "Pads", "Synths", "Drums", "FX", "Other"]))
         row(nm, "How many presets", lambda f: ttk.Entry(f, textvariable=self.v["count"], width=6), "(or list names below)")
         cap = ttk.Frame(nm)
         cap.pack(fill="x", pady=(4, 2))

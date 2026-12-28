@@ -529,24 +529,21 @@ namespace {
     // the kind of instrument, from its name: My Instruments are sorted into the same kinds of menus as Roomtone's
     std::string instrumentType (const juce::String& name)
     {
-        static const std::vector<std::pair<const char*, std::vector<const char*>>> kinds {
+        static const std::vector<std::pair<const char*, std::vector<const char*>>> kinds {   // Roomtone's own types, + a few
             { "Woodwinds", { "bassoon", "flute", "clarinet", "oboe", "sax", "woodwind", "recorder", "piccolo", "pan pipe" } },
             { "Brass", { "brass", "trumpet", "trombone", "tuba", "horn", "cornet", "flugel" } },
-            { "Electric Pianos", { "rhodes", "wurli", "e-piano", "epiano", "electric piano", "ep " } },
+            { "Keys", { "rhodes", "wurli", "e-piano", "epiano", "electric piano", "ep ", "organ", "hammond", "clav", "harpsichord", "celesta", "keys" } },
             { "Pianos", { "piano", "grand", "upright" } },
-            { "Organs", { "organ", "hammond" } },
-            { "Keys", { "clav", "harpsichord", "celesta", "keys" } },
             { "Basses", { "bass", "808", "sub " } },
             { "Guitars", { "guitar", "gtr", "strat", "acoustic" } },
             { "Strings", { "string", "violin", "viola", "cello", "orchestra", "contrabass" } },
-            { "Choirs and Vocals", { "choir", "vocal", "voice", "vox", "aah", "ooh" } },
-            { "Bells and Mallets", { "bell", "mallet", "marimba", "vibraphone", "vibes", "xylo", "glock", "kalimba", "music box" } },
+            { "Choirs & Vocals", { "choir", "vocal", "voice", "vox", "aah", "ooh" } },
+            { "Mallets & Bells", { "bell", "mallet", "marimba", "vibraphone", "vibes", "xylo", "glock", "kalimba", "music box" } },
             { "Plucked", { "pluck", "harp", "koto", "pizz", "sitar", "banjo", "mandolin", "ukulele" } },
             { "Pads", { "pad", "atmos", "ambient", "texture", "drone", "swell" } },
-            { "Leads", { "lead", "solo" } },
-            { "Drums and Percussion", { "drum", "kick", "snare", "perc", "hat", "tom", "cymbal", "conga", "shaker" } },
+            { "Drums", { "drum", "kick", "snare", "perc", "hat", "tom", "cymbal", "conga", "shaker", "kit" } },
             { "FX", { "fx", "sweep", "riser", "noise", "impact" } },
-            { "Synths", { "synth", "saw", "square", "analog", "poly", "arp", "juno", "moog", "wave" } } };
+            { "Synths", { "synth", "lead", "solo", "saw", "square", "analog", "poly", "arp", "juno", "moog", "wave" } } };
         auto n = name.toLowerCase() + " ";
         for (auto& [kind, words] : kinds)
             for (auto* w : words)

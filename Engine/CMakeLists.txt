@@ -47,3 +47,8 @@ target_link_libraries(roomtone_make_loops PRIVATE roomtone_engine)
 # recording through a simulated audio interface
 add_executable(roomtone_record_check ../Tests/RecordCheck.cpp)
 target_link_libraries(roomtone_record_check PRIVATE roomtone_engine)
+
+# makes the manual's demo song (run by hand)
+add_executable(roomtone_make_demo EXCLUDE_FROM_ALL ../Tools/MakeDemoSong.cpp)
+target_compile_definitions(roomtone_make_demo PRIVATE ROOMTONE_LOOPS="${CMAKE_SOURCE_DIR}/Loops")
+target_link_libraries(roomtone_make_demo PRIVATE roomtone_engine)
