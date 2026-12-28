@@ -24,7 +24,7 @@ jobs:
           test -f "test-output/Sampled/Test Tone A.sfz"
           pyinstaller --noconfirm --onefile --windowed --collect-all pedalboard --collect-all sounddevice --hidden-import mido.backends.rtmidi --name "AutoSampler" autosampler_app.py
           mkdir -p ../out
-          cp "dist/AutoSampler.exe" README.md example-config.json ../out/
+          cp "dist/AutoSampler.exe" README.md example-config.json "../docs/manual/pdf/AutoSampler Manual.pdf" ../out/
       - name: Publish to the autosampler-downloads branch
         shell: bash
         env:

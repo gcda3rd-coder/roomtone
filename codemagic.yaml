@@ -44,11 +44,13 @@ workflows:
           cp -R "$APP" ipa/Payload/
           (cd ipa && zip -qry ../out/Roomtone.ipa Payload)
           cp docs/README-iPad.txt out/
+          cp docs/manual/pdf/*.pdf out/
           ls -la out
           test $(stat -f%z out/Roomtone.ipa) -gt 1000000   # a real app, not an empty zip
     artifacts:
       - out/Roomtone.ipa
       - out/README-iPad.txt
+      - out/*.pdf
 
   ipad:
     name: Roomtone effects for iPad (compile check, unsigned)

@@ -52,7 +52,7 @@ set_target_properties(blenda_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Lyricore (the vocal tools: AutoPitch): its DSP core only. A local checkout (ROOMTONE_LYRICORE_DIR) or the pinned commit.
 set(ROOMTONE_LYRICORE_DIR "" CACHE PATH "Local Lyricore checkout (optional)")
 if (NOT ROOMTONE_LYRICORE_DIR)
-    FetchContent_Declare(lyricore GIT_REPOSITORY https://github.com/gcda3rd-coder/lyracore.git GIT_TAG 4c590238e13d42bb26f02c31706d3afb01f3ab9f)
+    FetchContent_Declare(lyricore GIT_REPOSITORY https://github.com/gcda3rd-coder/lyracore.git GIT_TAG 453736c18dd9c39975c16ed7d3861687682425e3)
     FetchContent_Populate(lyricore)
     set(ROOMTONE_LYRICORE_DIR ${lyricore_SOURCE_DIR})
 endif()

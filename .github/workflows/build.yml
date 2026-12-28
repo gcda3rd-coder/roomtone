@@ -54,6 +54,7 @@ jobs:
           mkdir -p pkg/Roomtone
           cp "$(find build -name 'Roomtone.exe' -type f | head -1)" pkg/Roomtone/
           cp docs/README-Windows.txt pkg/Roomtone/
+          mkdir -p pkg/Roomtone/Manuals && cp docs/manual/pdf/*.pdf pkg/Roomtone/Manuals/
           cp -r "$(find build -type d -path '*blenda-src/Presets' | head -1)" pkg/Roomtone/Sounds
           test -d pkg/Roomtone/Sounds/Pianos
           cp -r Loops pkg/Roomtone/Loops
@@ -64,6 +65,7 @@ jobs:
             (cd AutoSampler && python -m PyInstaller --noconfirm --onedir --windowed --collect-all pedalboard --collect-all sounddevice --hidden-import mido.backends.rtmidi --name AutoSampler autosampler_app.py)
             cp -r AutoSampler/dist/AutoSampler pkg/Roomtone/AutoSampler
             cp AutoSampler/README.md pkg/Roomtone/AutoSampler/
+            cp "docs/manual/pdf/AutoSampler Manual.pdf" pkg/Roomtone/AutoSampler/
           fi
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
@@ -113,6 +115,7 @@ jobs:
           (cd ipa && zip -qry ../Roomtone.ipa Payload)
           mkdir -p out && mv Roomtone.ipa out/
           cp docs/README-iPad.txt out/ 2>/dev/null || true
+          cp docs/manual/pdf/*.pdf out/ 2>/dev/null || true
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
