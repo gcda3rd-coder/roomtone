@@ -172,7 +172,25 @@ DrumPanel::DrumPanel (View& v, uint64_t r) : region (r), view (v), steps (v, r)
     resolution.addItem ("8th steps", 2);
     resolution.addItem ("16th triplets", 6);
     resolution.addItem ("32nd steps", 8);
-    resolution.setSelectedId (4, juce::dontSendNotification);
+    resolution.setSelectedId (4, juce::dontSendNotification);   // 16ths, unless the global grid is one of these
+    {
+        const double g = view.gridBeats;
+        const int id = std::abs (g - 0.5) < 1e-6 ? 2 : std::abs (g - 1.0 / 6) < 1e-6 ? 6 : std::abs (g - 0.125) < 1e-6 ? 8 : 4;
+        resolution.setSelectedId (id, juce::dontSendNotification);
+        steps.stepsPerBeat = id;
+    }
+    // swing for this track (the off-beat steps play late; same as the track menu's Swing)
+    swing.addItem ("Swing off", 50);
+    for (int a : { 54, 56, 58, 60, 62, 64, 66, 68, 70, 72, 75 }) swing.addItem ("Swing " + juce::String (a) + "%", a);
+    swing.setTooltip ("Swing for this track: the off-beat 16ths (or 8ths with 8th steps) play late. The steps stay where they are.");
+    swing.onChange = [this] {
+        const int t = trackOfRegion();
+        if (t < 0) return;
+        view.st.setTrackSwing (t, swing.getSelectedId(), steps.stepsPerBeat == 2 ? 8 : 16);
+        if (view.changed) view.changed();
+    };
+    if (const int t = trackOfRegion(); t >= 0) swing.setSelectedId (view.st.trackSwing (t), juce::dontSendNotification);
+    addAndMakeVisible (swing);
     resolution.onChange = [this] { steps.stepsPerBeat = resolution.getSelectedId(); resized(); steps.repaint(); };
     for (auto* c : { (juce::Component*) &close, (juce::Component*) &clear, (juce::Component*) &resolution }) addAndMakeVisible (*c);
     refresh();
@@ -200,6 +218,14 @@ void DrumPanel::paint (juce::Graphics& g)
                 getLocalBounds().removeFromBottom (18).reduced (10, 0), juce::Justification::centredLeft);
 }
 
+int DrumPanel::trackOfRegion() const
+{
+    for (int t = 0; t < view.st.numTracks(); ++t)
+        for (auto& r : view.st.regions (t))
+            if (r.id == region) return t;
+    return -1;
+}
+
 void DrumPanel::resized()
 {
     auto r = getLocalBounds().reduced (10, 6);
@@ -208,6 +234,7 @@ void DrumPanel::resized()
     close.setBounds (head.removeFromRight (70)); head.removeFromRight (8);
     clear.setBounds (head.removeFromRight (70)); head.removeFromRight (8);
     resolution.setBounds (head.removeFromRight (150)); head.removeFromRight (8);
+    swing.setBounds (head.removeFromRight (130)); head.removeFromRight (8);
     title.setBounds (head);
     r.removeFromTop (6);
     scroller.setBounds (r);

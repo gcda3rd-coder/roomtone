@@ -20,6 +20,8 @@ struct View
     uint64_t selected = 0;      // selected region
     int selectedTrack = -1;
     bool snap = true;
+    double gridBeats = 0;       // the global grid: 0 auto (beat, or bar when zoomed out), -1 a bar, else beats (0.25 = 1/16)
+    std::function<void()> gridChanged;
     std::function<void()> changed;     // song changed: refresh everything
     std::function<void()> viewMoved;   // zoom / scroll changed: repaint
     std::function<void (int track)> openEq;
@@ -247,7 +249,7 @@ private:
     TimeDisplay time;
     SupportButton support;
     juce::Label tempo;
-    juce::ComboBox key, sig;
+    juce::ComboBox key, sig, gridBox;
 };
 
 class FxPanel;

@@ -34,7 +34,10 @@ double View::snapTime (double t) const
 {
     if (! snap)
         return juce::jmax (0.0, t);
-    const double g = gridSeconds();
+    const double beat = st.beatsToSeconds (1);
+    const double g = gridBeats > 0 ? beat * gridBeats
+                   : gridBeats < 0 ? beat * st.timeSigNumerator() * 4.0 / st.timeSigDenominator()   // a bar
+                   : gridSeconds();
     return juce::jmax (0.0, std::round (t / g) * g);
 }
 
@@ -401,6 +404,17 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
             m.addSubMenu ("Note repeat", rp);
             m.addSubMenu ("Chords", ch);
         }
+        if (info.instrument)   // swing, this track only: the off-beats play late, the notes stay where they are
+        {
+            juce::PopupMenu sw;
+            const int cur = view.st.trackSwing (track), g = view.st.trackSwingGrid (track);
+            for (int a : { 50, 54, 56, 58, 60, 62, 64, 66, 68, 70, 72, 75 })
+                sw.addItem (700 + a, a == 50 ? juce::String ("Off (50%, straight)") : juce::String (a) + "%", true, cur == a);
+            sw.addSeparator();
+            sw.addItem (790, "On 1/8 notes", true, g == 8);
+            sw.addItem (791, "On 1/16 notes", true, g == 16);
+            m.addSubMenu (cur > 50 ? "Swing  (" + juce::String (cur) + "%)" : juce::String ("Swing"), sw);
+        }
         // automation: which lane is shown over the regions
         juce::PopupMenu am;
         const auto aps = view.st.automationParams (track);
@@ -456,6 +470,8 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
             else if (r == 2) { view.st.deleteTrack (track); view.selectedTrack = -1; }
             else if (r == 4) { const int t = view.st.duplicateTrack (track); if (t >= 0) view.selectedTrack = t; }
             else if (r == 5) sampleInstrument (view, track);
+            else if (r >= 750 && r <= 775) { view.st.setTrackSwing (track, r - 700, view.st.trackSwingGrid (track)); if (view.changed) view.changed(); }
+            else if (r == 790 || r == 791) { view.st.setTrackSwing (track, view.st.trackSwing (track), r == 790 ? 8 : 16); if (view.changed) view.changed(); }
             else if (r >= 300 && r < 400) view.st.setNoteRepeat (track, r - 300);
             else if (r >= 400 && r < 500) view.st.setChordType (track, r - 400);
             else if (r >= 100) view.st.setTrackInput (track, r - 100);
@@ -1464,7 +1480,7 @@ TopBar::TopBar (View& v) : view (v)
     communityButton.setTooltip ("Community: publish songs, the feed, comments, follows, remixes, and making songs together");
     samplerButton.onClick = [this] { if (onOpenSampler) onOpenSampler(); };
     samplerButton.setTooltip ("Sampler: sample, chop and play on 64 pads (opens your Pads track, or makes one)");
-    for (auto* b : { &loop, &click, &snap, &mixerButton, &keysButton, &loopsButton })
+    for (auto* b : { &loop, &click, &mixerButton, &keysButton, &loopsButton })
         b->setClickingTogglesState (true);
     rec.setColour (juce::TextButton::buttonOnColourId, col::record);
     play.setColour (juce::TextButton::buttonOnColourId, col::play.darker (0.2f));
@@ -1554,7 +1570,37 @@ TopBar::TopBar (View& v) : view (v)
             if (view.changed) view.changed();
         });
     };
-    snap.onClick = [this] { view.snap = snap.getToggleState(); };
+    // Snap: a small menu with snap on/off and the global grid; the button shows the grid ("1/16")
+    snap.onClick = [this] {
+        juce::PopupMenu m;
+        m.addItem (1000, "Snap to the grid", true, view.snap);
+        m.addSeparator();
+        m.addSectionHeader ("Grid for the whole song");
+        for (int i = 0; i < gridBox.getNumItems(); ++i)
+            m.addItem (gridBox.getItemId (i), gridBox.getItemText (i).fromFirstOccurrenceOf ("Grid: ", false, false), true, gridBox.getSelectedId() == gridBox.getItemId (i));
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&snap), [this] (int r) {
+            if (r == 1000) view.snap = ! view.snap;
+            else if (r > 0) { gridBox.setSelectedId (r); view.snap = true; }
+            snap.setToggleState (view.snap, juce::dontSendNotification);
+            if (view.viewMoved) view.viewMoved();
+        });
+    };
+    // the global grid: what clips snap to, and what the piano roll, step grid and Quantize start with
+    gridBox.addItem ("Grid: auto", 1);
+    gridBox.addItem ("Grid: 1 bar", 2);
+    for (size_t i = 0; i < divisions().size(); ++i) gridBox.addItem ("Grid: " + juce::String (divisions()[i].name), 3 + (int) i);
+    gridBox.setTooltip ("The grid for the whole song: clips snap to it, and the piano roll, step grid and Quantize use it");
+    gridBox.onChange = [this] {
+        const int id = gridBox.getSelectedId();
+        view.gridBeats = id == 2 ? -1.0 : id >= 3 ? divisions()[(size_t) (id - 3)].beats : 0.0;
+        appSettings().setValue ("globalGrid", id);
+        snap.setButtonText (id == 1 ? juce::String ("Snap") : gridBox.getText().fromFirstOccurrenceOf ("Grid: ", false, false).replace (" triplet", "T").replace (" dotted", "."));
+        appSettings().saveIfNeeded();
+        if (view.gridChanged) view.gridChanged();
+        if (view.viewMoved) view.viewMoved();
+    };
+    gridBox.setSelectedId (juce::jlimit (1, 2 + (int) divisions().size(), appSettings().getIntValue ("globalGrid", 1)));
+    snap.setButtonText (gridBox.getSelectedId() == 1 ? juce::String ("Snap") : gridBox.getText().fromFirstOccurrenceOf ("Grid: ", false, false).replace (" triplet", "T").replace (" dotted", "."));
     add.onClick = [this] { if (onAddTrack) onAddTrack(); };
     mixerButton.onClick = [this] { if (onToggleMixer) onToggleMixer(); };
     keysButton.onClick = [this] { if (onToggleKeys) onToggleKeys(); };
@@ -1567,7 +1613,7 @@ TopBar::TopBar (View& v) : view (v)
     rec.setTooltip ("Record on armed tracks (R)");
     loop.setTooltip ("Loop (L). Drag in the top of the ruler to set the loop");
     click.setTooltip ("Metronome");
-    snap.setTooltip ("Snap regions to the beat grid");
+    snap.setTooltip ("Snap and the grid (1 bar .. 1/64, dotted, triplet): clips snap to it, and the piano roll, step grid and Quantize start with it");
 
     addAndMakeVisible (time);
     rec.iconColour = col::record;

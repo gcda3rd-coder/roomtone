@@ -293,6 +293,12 @@ public:
     bool setNote (uint64_t region, int index, const Note&);
     bool removeNote (uint64_t region, int index);
     bool quantizeNotes (uint64_t region, double gridBeats);  // note starts to the nearest grid line
+    // swing, one amount per track (MPC style): 50 = straight .. 75 = full swing, on the 1/8 or 1/16 grid.
+    // The notes stay where they are; the off-beats play late (drum steps, recorded notes, pads, every MIDI clip on it).
+    void setTrackSwing (int track, int percent, int gridDiv);   // gridDiv 8 or 16
+    int trackSwing (int track) const;                           // 50 = off
+    int trackSwingGrid (int track) const;                       // 8 or 16
+    void syncSwing();                                           // new clips pick up their track's swing (cheap; call any time)
     bool moveRegion (uint64_t region, double newStartSeconds, int newTrack);
     bool trimRegion (uint64_t region, double newStartSeconds, double newLengthSeconds);   // changes its edges
     bool splitRegion (uint64_t region, double atSeconds);

@@ -46,7 +46,8 @@ private:
     juce::Viewport scroller;
     juce::Label title;
     juce::TextButton close { "Close" }, clear { "Clear" };
-    juce::ComboBox resolution;
+    juce::ComboBox resolution, swing;
+    int trackOfRegion() const;
 };
 
 } // namespace roomtone::ui

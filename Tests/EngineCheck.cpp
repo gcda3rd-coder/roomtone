@@ -162,6 +162,79 @@ int main()
             const double atHalf = kd.padSeconds (pt, 0);
             std::printf ("  warped pad: %.2f s at its own tempo (+12 st), %.2f s at half the tempo\n", atSame, atHalf);
             CHECK (std::abs (atSame - 2.0) < 0.15 && std::abs (atHalf - 4.0) < 0.25);
+
+            // and its pitch stays put: a 440 Hz tone tuned +12 plays at 880 Hz, stretched to the slower tempo (a song with just the pad)
+            roomtone::Studio pp;
+            pp.newProject (dir.getChildFile ("padpitch.roomtone").getFullPathName().toStdString());
+            const int pt2 = pp.addPadTrack ("Pads");
+            CHECK (pp.loadPad (pt2, 0, tone.getFullPathName().toStdString()));
+            pp.setTempo (60);
+            auto q = pp.pad (pt2, 0); q.warp = true; q.bpm = 120; q.pitch = 12;
+            CHECK (pp.setPad (pt2, 0, q));
+            CHECK (pp.addMidiRegion (pt2, 0, 4, { { 36, 0, 4, 110 } }));
+            auto o = dir.getChildFile ("warp-pitch.wav");
+            CHECK (pp.renderTo (o.getFullPathName().toStdString()));
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rr (fm.createReaderFor (o));
+            juce::AudioBuffer<float> b (2, (int) rr->lengthInSamples);
+            rr->read (&b, 0, (int) rr->lengthInSamples, 0, true, true);
+            const int sr = (int) rr->sampleRate;
+            int crossings = 0, last = 0;
+            for (int i = (int) (1.0 * sr) + 1; i < (int) (1.5 * sr); ++i) if ((b.getSample (0, i - 1) < 0) != (b.getSample (0, i) < 0)) ++crossings;
+            for (int i = 0; i < b.getNumSamples(); ++i) if (std::abs (b.getSample (0, i)) > 0.01f) last = i;
+            const double hz = crossings / 2.0 / 0.5;
+            std::printf ("  warped pad: %.0f Hz for %.2f s (want 880 Hz for 4 s: Tune +12 at half the tempo, not sped up)\n", hz, last / (double) sr);
+            CHECK (std::abs (hz - 880) < 25 && std::abs (last / (double) sr - 4.0) < 0.3);
+        }
+
+        {
+            // the mixdown is what you hear: a muted track stays out of it
+            roomtone::Studio mu;
+            mu.newProject (dir.getChildFile ("mute.roomtone").getFullPathName().toStdString());
+            const int t = mu.addInstrumentTrack ("Keys");
+            CHECK (mu.addMidiRegion (t, 0, 4, { { 60, 0, 4, 110 } }));
+            const int t2 = mu.addInstrumentTrack ("Lead");
+            CHECK (mu.addMidiRegion (t2, 8, 4, { { 72, 0, 4, 110 } }));   // later in the song
+            auto lvl = [&] (const char* name) {
+                auto f = dir.getChildFile (name);
+                mu.renderTo (f.getFullPathName().toStdString());
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+                if (! r) return -1.0f;
+                juce::AudioBuffer<float> b (2, (int) r->lengthInSamples);
+                r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+                return b.getMagnitude (0, 0, (int) (1.5 * r->sampleRate)); };   // the first track's part
+            const float on = lvl ("mute-on.wav");
+            mu.setTrackMute (t, true);
+            const float off = lvl ("mute-off.wav");
+            std::printf ("  mixdown: first part %.3f with the track, %.4f with it muted (other track still there)\n", on, off);
+            CHECK (on > 0.05f && off >= 0 && off < 0.001f);
+        }
+
+        {
+            // swing per track: the off-beat 1/16 plays late, the notes themselves don't move
+            auto onsetAfter = [&] (const juce::File& f, double from) {
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> rr (fm.createReaderFor (f));
+                juce::AudioBuffer<float> b (2, (int) rr->lengthInSamples);
+                rr->read (&b, 0, (int) rr->lengthInSamples, 0, true, true);
+                const int sr = (int) rr->sampleRate;
+                for (int i = (int) (from * sr); i < b.getNumSamples(); ++i) if (std::abs (b.getSample (0, i)) > 0.02f) return i / (double) sr;
+                return -1.0; };
+            roomtone::Studio sw;
+            sw.newProject (dir.getChildFile ("swing.roomtone").getFullPathName().toStdString());
+            sw.setTempo (120);
+            const int t = sw.addInstrumentTrack ("Keys");
+            CHECK (sw.addMidiRegion (t, 0, 4, { { 72, 0.25, 0.1, 110 } }));   // the off-beat 1/16
+            auto straight = dir.getChildFile ("swing0.wav"), swung = dir.getChildFile ("swing75.wav");
+            CHECK (sw.renderTo (straight.getFullPathName().toStdString()));
+            sw.setTrackSwing (t, 75, 16);
+            CHECK (sw.trackSwing (t) == 75 && sw.trackSwingGrid (t) == 16);
+            CHECK (sw.renderTo (swung.getFullPathName().toStdString()));
+            const double a = onsetAfter (straight, 0.0), b2 = onsetAfter (swung, 0.0);
+            std::printf ("  swing 75%% on 1/16: off-beat at %.3f s straight, %.3f s swung (want +0.062)\n", a, b2);
+            CHECK (a > 0 && std::abs ((b2 - a) - 0.0625) < 0.008);
+            CHECK (sw.regionNotes (sw.regions (t)[0].id)[0].startBeat == 0.25);   // the note didn't move
         }
 
         {

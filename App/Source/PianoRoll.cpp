@@ -241,12 +241,15 @@ PianoRoll::PianoRoll (View& v, uint64_t r) : region (r), view (v), grid (v, r), 
     for (auto* b : { &close, &quantize, &zoomIn, &zoomOut }) addAndMakeVisible (*b);
     // every division: 1/4 .. 1/64, straight, dotted and triplet
     for (size_t i = 0; i < divisions().size(); ++i) gridBox.addItem (juce::String ("Grid ") + divisions()[i].name, (int) i + 1);
-    gridBox.setSelectedId (7, juce::dontSendNotification);   // 1/16
+    gridBox.setSelectedId (7, juce::dontSendNotification);   // 1/16, unless the global grid says otherwise
+    for (size_t i = 0; i < divisions().size(); ++i)
+        if (view.gridBeats > 0 && std::abs (divisions()[i].beats - view.gridBeats) < 1e-6) gridBox.setSelectedId ((int) i + 1, juce::dontSendNotification);
     gridBox.onChange = [this] {
         grid.grid = divisions()[(size_t) gridBox.getSelectedId() - 1].beats;
         grid.repaint();
     };
     addAndMakeVisible (gridBox);
+    grid.grid = divisions()[(size_t) gridBox.getSelectedId() - 1].beats;
     refresh();
     // start scrolled to the notes (or middle C)
     auto notes = view.st.regionNotes (region);

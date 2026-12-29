@@ -98,6 +98,19 @@ struct Studio::Impl : private juce::ChangeListener
     explicit Impl (Studio& o) : owner (o)
     {
         if (auto* ui = dynamic_cast<RoomtoneUI*> (&engine.getUIBehaviour())) ui->current = [this] { return edit.get(); };
+        {   // Roomtone's swing grooves: the off-beat 1/8 or 1/16 moves up to half a step late (75% swing at full strength)
+            auto& gm = engine.getGrooveTemplateManager();
+            gm.useParameterizedGrooves (true);
+            for (int div : { 8, 16 })
+            {
+                const juce::String name = "Roomtone Swing " + juce::String (div);
+                if (gm.getTemplateByName (name)) continue;
+                auto xml = juce::parseXML ("<GROOVETEMPLATE name=\"" + name + "\" numberOfNotes=\"2\" notesPerBeat=\"" + juce::String (div / 4)
+                                           + "\" parameterized=\"1\"><SHIFT delta=\"0.0\"/><SHIFT delta=\"1.0\"/></GROOVETEMPLATE>");
+                te::GrooveTemplate gt (xml.get());
+                gm.updateTemplate (gm.getNumTemplates(), gt);
+            }
+        }
         formats.registerBasicFormats();
         engine.getPluginManager().createBuiltInType<EqPlugin>();
         engine.getPluginManager().createBuiltInType<FxPlugin>();
@@ -1702,6 +1715,45 @@ bool Studio::addAudioRegion (int ti, const std::string& path, double start)
     return clip != nullptr;
 }
 
+void Studio::setTrackSwing (int ti, int percent, int gridDiv)
+{
+    auto* t = impl->track (ti);
+    if (! t) return;
+    beginEdit();
+    t->state.setProperty ("roomtoneSwing", juce::jlimit (50, 75, percent), &impl->edit->getUndoManager());
+    t->state.setProperty ("roomtoneSwingGrid", gridDiv == 8 ? 8 : 16, &impl->edit->getUndoManager());
+    syncSwing();
+}
+
+int Studio::trackSwing (int ti) const
+{
+    auto* t = impl->track (ti);
+    return t ? juce::jlimit (50, 75, (int) t->state.getProperty ("roomtoneSwing", 50)) : 50;
+}
+
+int Studio::trackSwingGrid (int ti) const
+{
+    auto* t = impl->track (ti);
+    return t && (int) t->state.getProperty ("roomtoneSwingGrid", 16) == 8 ? 8 : 16;
+}
+
+void Studio::syncSwing()
+{
+    for (int ti = 0; ti < numTracks(); ++ti)
+        if (auto* t = impl->track (ti))
+        {
+            const int sw = trackSwing (ti);
+            const juce::String name = sw > 50 ? "Roomtone Swing " + juce::String (trackSwingGrid (ti)) : juce::String();
+            const float strength = (sw - 50) / 25.0f;
+            for (auto* c : t->getClips())
+                if (auto* m = dynamic_cast<te::MidiClip*> (c))
+                {
+                    if (m->getGrooveTemplate() != name) m->setGrooveTemplate (name);
+                    if (name.isNotEmpty() && std::abs (m->getGrooveStrength() - strength) > 0.001f) m->setGrooveStrength (strength);
+                }
+        }
+}
+
 bool Studio::addMidiRegion (int ti, double startBeat, double lenBeats, const std::vector<Note>& notes)
 {
     auto* t = impl->track (ti);
@@ -2108,6 +2160,7 @@ const std::vector<float>& Studio::peaks (const std::string& path, int pps)
 
 void Studio::play()
 {
+    syncSwing();
     auto& tr = impl->edit->getTransport();
     tr.ensureContextAllocated();
     tr.play (false);
@@ -2271,6 +2324,7 @@ void Studio::Impl::tidyNewTakes()
 
 void Studio::record()
 {
+    syncSwing();
     impl->applyRecordMode();
     // which recordings were already there (what's new afterwards gets tidied: fades and crossfades)
     impl->clipsBefore.clear();
@@ -2384,6 +2438,7 @@ bool Studio::renderToOgg (const std::string& oggPath, double* seconds)
 
 bool Studio::renderTo (const std::string& wav)
 {
+    syncSwing();
     juce::File out (wav);
     out.deleteFile();
     // reversed or transposed audio plays from a prepared copy, made in the background: wait for those first
@@ -2409,12 +2464,24 @@ bool Studio::renderTo (const std::string& wav)
         if (p->isEnabled()) tail = juce::jmax (tail, p->getTailLength());
     tail = juce::jlimit (0.0, 10.0, tail);
     const te::TimeRange range (te::TimePosition(), te::TimePosition::fromSeconds (impl->edit->getLength().inSeconds() + tail));
-    return te::Renderer::renderToFile ({}, out, *impl->edit, range, te::toBitSet (te::getAllTracks (*impl->edit)), true, true, {}, false)
+    // what you hear: muted tracks left out, and with any track soloed only the soloed ones
+    auto all = te::getAllTracks (*impl->edit);
+    bool anySolo = false;
+    for (auto* t : all) if (auto* a = dynamic_cast<te::AudioTrack*> (t)) anySolo = anySolo || a->isSolo (true);
+    juce::Array<te::Track*> heard;
+    for (auto* t : all)
+    {
+        if (auto* a = dynamic_cast<te::AudioTrack*> (t))
+            if (a->isMuted (true) || (anySolo && ! a->isSolo (true) && ! a->isSoloIsolate (true))) continue;
+        heard.add (t);
+    }
+    return te::Renderer::renderToFile ({}, out, *impl->edit, range, te::toBitSet (heard), true, true, {}, false)
            && out.existsAsFile();
 }
 
 int Studio::renderStems (const std::string& folder, bool withMaster, std::function<void (int, int)> progress)
 {
+    syncSwing();
     juce::File dir (folder);
     if (! dir.createDirectory()) return 0;
     // as for the mix: reversed or transposed audio plays from a prepared copy; wait for those (at most 2 minutes)
