@@ -2271,6 +2271,14 @@ void StudioView::checkEditions()
         }
         for (int f = 0; f < (int) st.trackEffects (Studio::masterTrack).size() && ! alive; ++f)   // the master's (Master Session)
             if (st.hostedEdition (Studio::masterTrack, f) == editions[i]->proc) alive = true;
+        for (int t = 0; t < st.numTracks() && ! alive; ++t)   // one clip's own (your plug-in on a clip)
+            for (auto& r : st.regions (t))
+            {
+                if (alive || st.numClipEffects (r.id) == 0) continue;
+                const int key = st.clipEffectsKey (r.id);
+                for (int f = 0; f < (int) st.trackEffects (key).size() && ! alive; ++f)
+                    if (st.hostedEdition (key, f) == editions[i]->proc) alive = true;
+            }
         if (! alive) editions.remove (i);
     }
 }

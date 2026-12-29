@@ -1043,6 +1043,11 @@ struct ExternalP : FxPlugin::Processor
             juce::AudioBuffer<float> view (buf.getArrayOfWritePointers(), buf.getNumChannels(), m);
             midi.clear();
             p->processBlock (view, midi);
+            for (int c = 0; c < juce::jmin (2, view.getNumChannels()); ++c)   // a plug-in that puts out NaN/inf must not silence the track
+            {
+                auto* d = view.getWritePointer (c);
+                for (int k = 0; k < m; ++k) if (! std::isfinite (d[k])) { view.copyFrom (0, 0, L + i, m); view.copyFrom (1, 0, R + i, m); c = 2; break; }
+            }
             std::copy (view.getReadPointer (0), view.getReadPointer (0) + m, L + i);
             if (R != L) std::copy (view.getReadPointer (outs > 1 ? 1 : 0), view.getReadPointer (outs > 1 ? 1 : 0) + m, R + i);
         }

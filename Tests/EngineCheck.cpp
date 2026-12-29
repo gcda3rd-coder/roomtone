@@ -1509,6 +1509,32 @@ int main()
         CHECK (again.openProject (file.getFullPathName().toStdString()));
         for (int i = 0; i < 40 && ! again.hostedEdition (0, 0); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
         CHECK (again.hostedEdition (0, 0) != nullptr && again.trackEffects (0)[0].kind == "plugin");
+
+        // the same VST3 on one MIDI clip only: that clip at half level, the other untouched
+        {
+            roomtone::Studio mv;
+            mv.newProject (dir.getChildFile ("plugmidi.roomtone").getFullPathName().toStdString());
+            const int t = mv.addInstrumentTrack ("Keys");
+            CHECK (mv.addMidiRegion (t, 0, 4, { { 60, 0, 4, 100 } }) && mv.addMidiRegion (t, 6, 4, { { 60, 0, 4, 100 } }));
+            CHECK (mv.renderTo (dir.getChildFile ("pm-dry.wav").getFullPathName().toStdString()));
+            const auto rs = mv.regions (t);
+            const int key = mv.clipEffectsKey (rs[0].id);
+            CHECK (mv.addTrackEffect (key, "plugin:" + id) == 0);
+            for (int i = 0; i < 40 && ! mv.hostedEdition (key, 0); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            CHECK (mv.hostedEdition (key, 0) != nullptr);
+            CHECK (mv.renderTo (dir.getChildFile ("pm-wet.wav").getFullPathName().toStdString()));
+            auto lv = [&] (const char* name, double at) {
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (dir.getChildFile (name)));
+                if (! r) return 0.0f;
+                juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+                r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+                return b.getRMSLevel (0, (int) (at * r->sampleRate), (int) (0.8 * r->sampleRate));
+            };
+            const float d1 = lv ("pm-dry.wav", 0.5), w1 = lv ("pm-wet.wav", 0.5), d2 = lv ("pm-dry.wav", 3.5), w2 = lv ("pm-wet.wav", 3.5);
+            std::printf ("  VST3 on one MIDI clip: first clip %.4f -> %.4f (want half), second %.4f -> %.4f (want same)\n", d1, w1, d2, w2);
+            CHECK (d1 > 0.001f && std::abs (w1 / d1 - 0.5f) < 0.05f && std::abs (w2 / d2 - 1.0f) < 0.05f);
+        }
     }
 
     // ---- Blenda instruments: sounds list, a synth sound and a sampled piano play in tune, saved with the song
