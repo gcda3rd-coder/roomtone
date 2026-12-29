@@ -2282,6 +2282,11 @@ void Studio::record()
     impl->wasRecording = true;
     if (! impl->liveMidi) impl->liveMidi = std::make_unique<Impl::LiveMidi> (*impl);
     impl->liveMidi->notes.clear();
+    // count-in: the engine plays the click for these beats first (from before bar 1 if need be), then records
+    {
+        const int beatsPerBar = impl->edit->tempoSequence.getTimeSig (0) ? impl->edit->tempoSequence.getTimeSig (0)->numerator.get() : 4;
+        impl->edit->state.setProperty ("roomtoneCountInBeats", countInBars() * beatsPerBar, nullptr);
+    }
     auto& tr = impl->edit->getTransport();
     tr.ensureContextAllocated();
     tr.record (false);
@@ -2307,6 +2312,13 @@ double Studio::loopStart() const { return impl->edit->getTransport().getLoopRang
 double Studio::loopEnd() const { return impl->edit->getTransport().getLoopRange().getEnd().inSeconds(); }
 void Studio::setMetronome (bool on) { impl->edit->clickTrackEnabled = on; }
 bool Studio::metronome() const { return impl->edit->clickTrackEnabled; }
+void Studio::setMetronomeRecordingOnly (bool on) { impl->edit->clickTrackRecordingOnly = on; }
+bool Studio::metronomeRecordingOnly() const { return impl->edit->clickTrackRecordingOnly; }
+void Studio::setMetronomeVolume (float v) { impl->edit->setClickTrackVolume (juce::jlimit (0.0f, 1.0f, v)); }
+float Studio::metronomeVolume() const { return impl->edit->getClickTrackVolume(); }
+static std::atomic<int> gCountInBars { 0 };
+void Studio::setCountInBars (int b) { gCountInBars = juce::jlimit (0, 8, b); }
+int Studio::countInBars() { return gCountInBars.load(); }
 
 // ---------------------------------------------------------------- undo
 

@@ -35,6 +35,18 @@ if (NOT ROOMTONE_TE_DIR)
     FetchContent_Populate(tracktion_engine)
     set(ROOMTONE_TE_DIR ${tracktion_engine_SOURCE_DIR})
 endif()
+# one small change to the engine: count-ins longer than its 2 bars (Roomtone offers 4 and 8), read from the song
+set(_te_edit_cpp ${ROOMTONE_TE_DIR}/modules/tracktion_engine/model/edit/tracktion_Edit.cpp)
+file(READ ${_te_edit_cpp} _te_edit_src)
+if (NOT _te_edit_src MATCHES "roomtoneCountInBeats")
+    string(REPLACE "int Edit::getNumCountInBeats() const\n{\n"
+                   "int Edit::getNumCountInBeats() const\n{\n    if (const int rb = (int) state.getProperty (\"roomtoneCountInBeats\", 0); rb > 0) return rb;   // Roomtone: 4 or 8 bar count-ins\n"
+                   _te_edit_new "${_te_edit_src}")
+    if (_te_edit_new STREQUAL _te_edit_src)
+        message(FATAL_ERROR "Roomtone: could not add the count-in change to tracktion_Edit.cpp")
+    endif()
+    file(WRITE ${_te_edit_cpp} "${_te_edit_new}")
+endif()
 add_subdirectory(${ROOMTONE_TE_DIR}/modules tracktion)
 
 # Blenda (the instruments): its engine core only. A local checkout (ROOMTONE_BLENDA_DIR) or the pinned commit.

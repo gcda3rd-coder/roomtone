@@ -1493,6 +1493,18 @@ TopBar::TopBar (View& v) : view (v)
         m.addItem (1, "Overdub  (record on top: both play)", true, st.overdub());
         m.addItem (2, "Replace  (record over what's there)", true, ! st.overdub());
         m.addSeparator();
+        juce::PopupMenu count, vol;
+        const int counts[] { 0, 1, 2, 4, 8 };
+        for (int i = 0; i < 5; ++i)
+            count.addItem (40 + i, counts[i] == 0 ? juce::String ("Off") : juce::String (counts[i]) + (counts[i] == 1 ? " bar" : " bars"), true, Studio::countInBars() == counts[i]);
+        const float vols[] { 0.25f, 0.5f, 0.75f, 1.0f };
+        for (int i = 0; i < 4; ++i)
+            vol.addItem (50 + i, juce::String (juce::roundToInt (vols[i] * 100)) + "%", true, std::abs (st.metronomeVolume() - vols[i]) < 0.06f);
+        m.addSubMenu ("Count-in before recording  (clicks first, then records)", count);
+        m.addItem (8, "Metronome  (click while playing and recording)", true, st.metronome());
+        m.addItem (9, "Metronome only while recording", st.metronome(), st.metronomeRecordingOnly());
+        m.addSubMenu ("Metronome volume", vol);
+        m.addSeparator();
         m.addItem (3, "Punch in / out  (record only inside the range on the ruler)", true, st.punch());
         juce::PopupMenu pre, post;
         const std::pair<double, const char*> rolls[] { { 0.0, "Off" }, { 0.25, "1 beat" }, { 0.5, "2 beats" }, { 1.0, "1 bar" }, { 2.0, "2 bars" }, { 4.0, "4 bars" } };
@@ -1515,6 +1527,16 @@ TopBar::TopBar (View& v) : view (v)
             if (r == 1) st.setOverdub (true);
             if (r == 2) st.setOverdub (false);
             if (r == 3) st.setPunch (! st.punch());
+            if (r >= 40 && r < 45)
+            {
+                const int counts[] { 0, 1, 2, 4, 8 };
+                Studio::setCountInBars (counts[r - 40]);
+                appSettings().setValue ("countInBars", counts[r - 40]);
+                appSettings().saveIfNeeded();
+            }
+            if (r == 8) { st.setMetronome (! st.metronome()); click.setToggleState (st.metronome(), juce::dontSendNotification); }
+            if (r == 9) st.setMetronomeRecordingOnly (! st.metronomeRecordingOnly());
+            if (r >= 50 && r < 54) { const float vols[] { 0.25f, 0.5f, 0.75f, 1.0f }; st.setMetronomeVolume (vols[r - 50]); }
             if (r >= 10 && r < 16) st.setPreRoll (rolls[r - 10].first);
             if (r >= 20 && r < 26) st.setPostRoll (rolls[r - 20].first);
             if (r == 4) st.setAutoCrossfade (! st.autoCrossfade());
@@ -1813,6 +1835,7 @@ void TopBar::resized()
 StudioView::StudioView (Studio& s) : st (s)
 {
     Studio::setDefaultMonitoring (appSettings().getBoolValue ("monitorDefault", true));   // Recording menu setting
+    Studio::setCountInBars (appSettings().getIntValue ("countInBars", 0));
     setLookAndFeel (nullptr);
     // the first time: offer the tour (once; it's in the menu after that)
     juce::Timer::callAfterDelay (1500, [sp = juce::Component::SafePointer<StudioView> (this)] {

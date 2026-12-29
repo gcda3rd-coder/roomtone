@@ -355,6 +355,15 @@ public:
     double loopEnd() const;
     void setMetronome (bool);
     bool metronome() const;
+    // the click: only while recording, and how loud (0..1)
+    void setMetronomeRecordingOnly (bool);
+    bool metronomeRecordingOnly() const;
+    void setMetronomeVolume (float);
+    float metronomeVolume() const;
+    // count-in: bars of click before recording starts (0, 1, 2, 4 or 8); works from bar 1 too.
+    // The take starts where you pressed record; the count-in itself isn't recorded.
+    static void setCountInBars (int);
+    static int countInBars();
 
     // automation: a track's volume, pan and its plug-ins' knobs (Blenda's, Lyricore's, your VST3 effects') change over
     // the song along a curve of points. Values are 0..1 (the knob's range); times in seconds.
