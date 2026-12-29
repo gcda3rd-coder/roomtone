@@ -52,6 +52,8 @@ private:
     std::atomic<double> gateStart { -1.0 }, gateEnd { -1.0 };   // seconds; start < 0 = never (clip gone or moved away)
     struct GateTimer : juce::Timer { FxPlugin* o = nullptr; void timerCallback() override { o->syncClipRange(); } } gateTimer;
     juce::AudioBuffer<float> dry;
+    std::vector<float> dryDelayL, dryDelayR;   // the untouched part waits for the plug-in's latency
+    int dryDelayPos = 0;
     void openUserPlugin();
     juce::String missing;
     std::shared_ptr<int> alive_ = std::make_shared<int> (0);

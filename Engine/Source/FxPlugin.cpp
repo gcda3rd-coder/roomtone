@@ -1456,7 +1456,8 @@ void FxPlugin::applyToBuffer (const te::PluginRenderContext& fc)
         // out = dry * (1 - g) + effect (in * g), so after the clip the effect's tail (a reverb, an echo) still rings
         const double s0 = gateStart.load(), s1 = gateEnd.load();
         const double t0 = fc.editTime.getStart().inSeconds(), t1 = fc.editTime.getEnd().inSeconds();
-        if (s0 < 0 || t1 < s0 - 0.01 || t0 > s1 + juce::jmin (30.0, getTailLength()) + 0.05)
+        const bool hostedPlug = isUserPlugin() || proc->latency() > 0;   // your plug-ins keep running every block (fed silence outside the clip), as on a track
+        if (! hostedPlug && (s0 < 0 || t1 < s0 - 0.01 || t0 > s1 + juce::jmin (30.0, getTailLength()) + 0.05))
             return;   // nowhere near the clip: untouched
         const double ramp = 0.003, dt = n > 0 ? (t1 - t0) / n : 0.0;
         if (dry.getNumSamples() < n) dry.setSize (2, n, false, false, true);
@@ -1465,7 +1466,7 @@ void FxPlugin::applyToBuffer (const te::PluginRenderContext& fc)
         for (int i = 0; i < n; ++i)
         {
             const double t = t0 + i * dt;
-            const float g = (float) juce::jlimit (0.0, 1.0, juce::jmin ((t - s0) / ramp + 1.0, (s1 - t) / ramp));
+            const float g = s0 < 0 ? 0.0f : (float) juce::jlimit (0.0, 1.0, juce::jmin ((t - s0) / ramp + 1.0, (s1 - t) / ramp));
             dL[i] = L[i] * (1.0f - g); dR[i] = R[i] * (1.0f - g);
             L[i] *= g; if (R != L) R[i] *= g;
         }
@@ -1474,6 +1475,17 @@ void FxPlugin::applyToBuffer (const te::PluginRenderContext& fc)
                                         buf.getNumChannels() > 3 ? buf.getReadPointer (3, fc.bufferStartSample) : nullptr, n);
         else
             proc->process (L, R, n);
+        const int lat = juce::jlimit (0, 1 << 18, proc->latency());
+        if (lat > 0)   // the effect's output comes out lat samples late: the untouched part waits as long
+        {
+            if ((int) dryDelayL.size() != lat) { dryDelayL.assign ((size_t) lat, 0.0f); dryDelayR.assign ((size_t) lat, 0.0f); dryDelayPos = 0; }
+            for (int i = 0; i < n; ++i)
+            {
+                std::swap (dL[i], dryDelayL[(size_t) dryDelayPos]);
+                std::swap (dR[i], dryDelayR[(size_t) dryDelayPos]);
+                if (++dryDelayPos >= lat) dryDelayPos = 0;
+            }
+        }
         for (int i = 0; i < n; ++i) { L[i] += dL[i]; if (R != L) R[i] += dR[i]; }
         return;
     }
