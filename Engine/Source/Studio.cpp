@@ -60,12 +60,20 @@ struct RoomtoneBehaviour : te::EngineBehaviour
     }
 };
 
+// tells the engine which song is open: it uses that to say which track live MIDI is going to, so the notes
+// you record show while you play (without it they only appeared when you stopped)
+struct RoomtoneUI : te::UIBehaviour
+{
+    std::function<te::Edit*()> current;
+    te::Edit* getLastFocusedEdit() override { return current ? current() : nullptr; }
+};
+
 static std::atomic<bool> defaultMonitor { true };   // monitoring for tracks not set either way (Recording menu)
 
 struct Studio::Impl : private juce::ChangeListener
 {
     Studio& owner;
-    te::Engine engine { "Roomtone", nullptr, std::make_unique<RoomtoneBehaviour>() };
+    te::Engine engine { "Roomtone", std::make_unique<RoomtoneUI>(), std::make_unique<RoomtoneBehaviour>() };
     std::unique_ptr<te::Edit> edit;
     juce::File file;
     std::map<uint64_t, std::unique_ptr<Meter>> meters;   // by track id
@@ -89,6 +97,7 @@ struct Studio::Impl : private juce::ChangeListener
 
     explicit Impl (Studio& o) : owner (o)
     {
+        if (auto* ui = dynamic_cast<RoomtoneUI*> (&engine.getUIBehaviour())) ui->current = [this] { return edit.get(); };
         formats.registerBasicFormats();
         engine.getPluginManager().createBuiltInType<EqPlugin>();
         engine.getPluginManager().createBuiltInType<FxPlugin>();
