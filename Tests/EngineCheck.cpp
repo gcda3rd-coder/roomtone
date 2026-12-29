@@ -109,6 +109,62 @@ int main()
         }
 
         {
+            // effects on one MIDI clip only: they sit on the track but act only while that clip plays
+            roomtone::Studio mc;
+            mc.newProject (dir.getChildFile ("mce.roomtone").getFullPathName().toStdString());
+            const int t = mc.addInstrumentTrack ("Keys");
+            CHECK (mc.addMidiRegion (t, 0, 4, { { 60, 0, 4, 100 } }) && mc.addMidiRegion (t, 6, 4, { { 60, 0, 4, 100 } }));   // 0-2 s and 3-5 s
+            const auto rs = mc.regions (t);
+            const int key = rs.size() == 2 ? mc.clipEffectsKey (rs[0].id) : 0;
+            CHECK (key <= roomtone::Studio::firstClipKey);
+            CHECK (mc.addTrackEffect (key, "tremolo") == 0 && mc.numClipEffects (rs[0].id) == 1 && mc.numClipEffects (rs[1].id) == 0);
+            CHECK (mc.trackEffects (t).empty() && mc.trackEffects (key).size() == 1);
+            auto o = dir.getChildFile ("mce.wav");
+            CHECK (mc.renderTo (o.getFullPathName().toStdString()));
+            juce::AudioFormatManager f2; f2.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rr (f2.createReaderFor (o));
+            juce::AudioBuffer<float> b (2, (int) rr->lengthInSamples);
+            rr->read (&b, 0, (int) rr->lengthInSamples, 0, true, true);
+            const int sr = (int) rr->sampleRate;
+            auto wobble = [&] (double at) {
+                float lo = 1e9f, hi = 0;
+                for (int k = 0; k < 20; ++k) { const float v = b.getRMSLevel (0, (int) ((at + k * 0.05) * sr), sr / 50); lo = std::min (lo, v); hi = std::max (hi, v); }
+                return hi > 0 ? (hi - lo) / hi : 0.0f; };
+            std::printf ("  MIDI clip effect: level moves %.2f on the first clip, %.2f on the second (level %.3f)\n", wobble (0.4), wobble (3.4), b.getRMSLevel (0, (int) (3.4 * sr), sr));
+            CHECK (wobble (0.4) > 0.2f && wobble (3.4) < 0.05f && b.getRMSLevel (0, (int) (3.4 * sr), sr) > 0.01f);
+        }
+
+        {
+            // the song's key from its notes: A minor chords -> A minor
+            roomtone::Studio kd;
+            kd.newProject (dir.getChildFile ("key.roomtone").getFullPathName().toStdString());
+            const int t = kd.addInstrumentTrack ("Keys");
+            CHECK (kd.addMidiRegion (t, 0, 16, { { 57, 0, 4, 100 }, { 60, 0, 4, 100 }, { 64, 0, 4, 100 },     // Am
+                                                 { 53, 4, 4, 100 }, { 57, 4, 4, 100 }, { 60, 4, 4, 100 },     // F
+                                                 { 52, 8, 4, 100 }, { 56, 8, 4, 100 }, { 59, 8, 4, 100 },     // E
+                                                 { 57, 12, 4, 100 }, { 60, 12, 4, 100 }, { 64, 12, 4, 100 }, { 45, 0, 16, 100 } }));
+            int root = -1; bool minor = false;
+            const bool found = kd.detectKey (root, minor);
+            std::printf ("  song key detected: %s root %d %s\n", found ? "yes" : "no", root, minor ? "minor" : "major");
+            CHECK (found && root == 9 && minor);
+
+            // a warped pad follows the tempo, and Tune keeps its length
+            const int pt = kd.addPadTrack ("Pads");
+            auto tone = writeSine (dir.getChildFile ("warp440.wav"), 440, 2.0);
+            CHECK (kd.loadPad (pt, 0, tone.getFullPathName().toStdString()));
+            kd.setTempo (120);
+            auto ps = kd.pad (pt, 0);
+            ps.warp = true; ps.bpm = 120; ps.pitch = 12;
+            CHECK (kd.setPad (pt, 0, ps));
+            const double atSame = kd.padSeconds (pt, 0);
+            kd.setTempo (60);
+            for (int i = 0; i < 10; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            const double atHalf = kd.padSeconds (pt, 0);
+            std::printf ("  warped pad: %.2f s at its own tempo (+12 st), %.2f s at half the tempo\n", atSame, atHalf);
+            CHECK (std::abs (atSame - 2.0) < 0.15 && std::abs (atHalf - 4.0) < 0.25);
+        }
+
+        {
             // automation: volume drawn down to silence halfway, pan hard left; saved; Blenda's knobs are listed
             const auto song = dir.getChildFile ("auto.roomtone");
             auto tone = writeSine (dir.getChildFile ("auto440.wav"), 440, 4.0);

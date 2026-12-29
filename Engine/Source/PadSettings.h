@@ -15,6 +15,9 @@ struct PadSettings
     int mode = 0;                  // 0 one-shot (plays to the end), 1 hold (plays while held), 2 loop (while held)
     double attackMs = 1, releaseMs = 30;
     int choke = 0;                 // 0 none; pads in the same group (1-4) stop each other (open / closed hi-hat)
+    bool warp = false;             // follows the song's tempo (stretched, pitch kept), and Tune keeps the length
+    double bpm = 0;                // the sound's own tempo, for warp (0: taken as the song's tempo)
+    bool poly = false;             // hits overlap (else a new hit stops the pad's last one)
 };
 
 } // namespace roomtone

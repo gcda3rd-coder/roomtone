@@ -47,7 +47,7 @@ private:
     bool keyStateChanged (bool, juce::Component*) override;
     void hit (int pad, float velocity);
     void release (int pad);
-    void select (int pad);
+    void select (int pad, const juce::ModifierKeys& mods = {});
     void setBank (int b);
     void edit (std::function<void (PadSettings&)> change, bool newStep = true);
     void padMenu (int pad);
@@ -56,10 +56,11 @@ private:
 
     View& view;
     int bank = 0, selected = 0;
+    std::set<int> chosen;   // the pads a change goes to: the selected one, plus any picked with Ctrl / Shift (several at once)
     juce::OwnedArray<Pad> pads;
     juce::TextButton banks[4] { juce::TextButton ("A"), juce::TextButton ("B"), juce::TextButton ("C"), juce::TextButton ("D") };
     juce::TextButton sampleBtn { "Sample" }, resample { "Resample song" }, loadBtn { "Load sound..." }, chop { "Chop..." },
-                     close { "Close" }, reverse { "Reverse" };
+                     close { "Close" }, reverse { "Reverse" }, warp { "Warp" }, poly { "Poly" };
     juce::ComboBox input, mode, choke;
     juce::Label title, padName, hint;
     juce::Slider pitch, volume, pan, fadeIn, fadeOut;

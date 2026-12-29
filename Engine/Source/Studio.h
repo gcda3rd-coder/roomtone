@@ -95,6 +95,9 @@ public:
     void setTempo (double bpm);
     double tempo() const;
     void setKey (int rootPitchClass, bool minor);
+    // the song's key from what's in it: the notes of its instrument parts, and the keys found in its audio and pad sounds.
+    // false when there's too little to tell
+    bool detectKey (int& root, bool& minor);
     int keyRoot() const;
     bool keyMinor() const;
     void setTimeSignature (int numerator, int denominator);

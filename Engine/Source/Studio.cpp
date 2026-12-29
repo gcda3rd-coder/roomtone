@@ -185,24 +185,35 @@ struct Studio::Impl : private juce::ChangeListener
         {
             auto it = clipKeys.find (ti);
             if (it == clipKeys.end()) return nullptr;
-            auto* c = dynamic_cast<te::AudioClipBase*> (clip (it->second));
-            return c ? c->getPluginList() : nullptr;
+            auto* c = clip (it->second);
+            if (auto* a = dynamic_cast<te::AudioClipBase*> (c)) return a->getPluginList();
+            if (auto* t = c ? dynamic_cast<te::AudioTrack*> (c->getTrack()) : nullptr) return &t->pluginList;   // a MIDI clip's: on its track, marked with the clip
+            return nullptr;
         }
         auto* t = track (ti);
         return t ? &t->pluginList : nullptr;
     }
 
-    std::vector<FxPlugin*> effects (te::PluginList* l) const
+    // a MIDI clip's own effects live in its track's chain, marked "roomtoneClip"; the track's list leaves them out
+    std::vector<FxPlugin*> effects (te::PluginList* l, uint64_t onlyClip = 0) const
     {
         std::vector<FxPlugin*> v;
-        if (l) for (auto* p : *l) if (auto* f = dynamic_cast<FxPlugin*> (p)) v.push_back (f);
+        if (l) for (auto* p : *l) if (auto* f = dynamic_cast<FxPlugin*> (p)) if (f->clipId() == onlyClip) v.push_back (f);
         return v;
     }
+    uint64_t midiClipOf (int ti) const
+    {
+        if (ti > Studio::firstClipKey) return 0;
+        auto it = clipKeys.find (ti);
+        if (it == clipKeys.end()) return 0;
+        return dynamic_cast<te::MidiClip*> (clip (it->second)) ? it->second : 0;
+    }
+    std::vector<FxPlugin*> effectsOf (int ti) const { return effects (plugins (ti), midiClipOf (ti)); }
     std::vector<FxPlugin*> effects (te::AudioTrack* t) const { return effects (t ? &t->pluginList : nullptr); }
 
     FxPlugin* effect (int ti, int index) const
     {
-        auto v = effects (plugins (ti));
+        auto v = effectsOf (ti);
         return juce::isPositiveAndBelow (index, (int) v.size()) ? v[(size_t) index] : nullptr;
     }
 
@@ -474,6 +485,74 @@ void Studio::setTempo (double bpm)
 }
 
 double Studio::tempo() const { return impl->edit->tempoSequence.getTempos()[0]->getBpm(); }
+
+static const SampleAnalysis* analysisIfDone (const std::string& file);
+
+bool Studio::detectKey (int& root, bool& minor)
+{
+    // Krumhansl-Kessler key profiles (how strongly each note of the scale belongs to a key)
+    static const double maj[12] { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
+    static const double mnr[12] { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 };
+    double w[12] {};
+    double amount = 0;
+    auto addKey = [&] (int r, bool m, double weight) {   // a key found in some audio: its profile, as notes
+        for (int i = 0; i < 12; ++i) w[(r + i) % 12] += weight * ((m ? mnr : maj)[i] - 2.0);
+        amount += weight * 4;
+    };
+    for (int t = 0; t < numTracks(); ++t)
+    {
+        if (trackInfo (t).mute || trackIsDrums (t)) continue;
+        for (auto& rg : regions (t))
+        {
+            if (rg.midi)
+                for (auto& n : regionNotes (rg.id))
+                {
+                    const double d = juce::jlimit (0.05, 4.0, n.lengthBeats);
+                    w[((n.pitch % 12) + 12) % 12] += d;
+                    amount += d;
+                }
+            else if (! rg.file.empty())
+                if (auto* a = analysisIfDone (rg.file))
+                {
+                    if (a->keyRoot >= 0) addKey (a->keyRoot, a->minor, juce::jlimit (0.5, 8.0, rg.length / 2.0));
+                    else if (a->note >= 0) { w[a->note % 12] += 0.5; amount += 0.5; }
+                }
+        }
+        if (isPadTrack (t))
+            for (int p = 0; p < 64; ++p)
+            {
+                const auto ps = pad (t, p);
+                if (ps.file.empty()) continue;
+                const auto* a = analysisIfDone (ps.file);
+                if (! a) continue;
+                const int shift = (int) std::lround (ps.pitch);
+                if (a->keyRoot >= 0) addKey (((a->keyRoot + shift) % 12 + 12) % 12, a->minor, 1.0);
+                else if (a->note >= 0) { w[((a->note + shift) % 12 + 12) % 12] += 0.5; amount += 0.5; }
+            }
+    }
+    if (amount < 6) return false;   // too little to tell
+    double mean = 0; for (double x : w) mean += x / 12;
+    double best = -2, second = -2; int br = 0; bool bm = false;
+    for (int r = 0; r < 12; ++r)
+        for (int m = 0; m < 2; ++m)
+        {
+            const double* prof = m ? mnr : maj;
+            double pm = 0; for (int i = 0; i < 12; ++i) pm += prof[i] / 12;
+            double num = 0, da = 0, db = 0;
+            for (int i = 0; i < 12; ++i)
+            {
+                const double a = w[(r + i) % 12] - mean, b = prof[i] - pm;
+                num += a * b; da += a * a; db += b * b;
+            }
+            const double c = da > 0 && db > 0 ? num / std::sqrt (da * db) : -1;
+            if (c > best) { second = best; best = c; br = r; bm = m == 1; }
+            else if (c > second) second = c;
+        }
+    if (best < 0.5) return false;   // nothing fits well
+    root = br;
+    minor = bm;
+    return true;
+}
 
 void Studio::setKey (int root, bool minor)
 {
@@ -862,15 +941,29 @@ bool Studio::setSamplerTune (int ti, int semis)
     return b->setSamplerTune (semis, &impl->undo());
 }
 
+namespace {
+std::map<std::string, SampleAnalysis>& analysisCache() { static std::map<std::string, SampleAnalysis> c; return c; }
+std::mutex& analysisLock() { static std::mutex m; return m; }
+std::string analysisKey (const std::string& file) { return file + "|" + std::to_string (juce::File (file).getLastModificationTime().toMilliseconds()); }
+}
+
 const SampleAnalysis& Studio::analysis (const std::string& file)
 {
-    static std::map<std::string, SampleAnalysis> cache;
-    static std::mutex m;
-    std::lock_guard<std::mutex> l (m);
-    const auto key = file + "|" + std::to_string (juce::File (file).getLastModificationTime().toMilliseconds());
+    std::lock_guard<std::mutex> l (analysisLock());
+    auto& cache = analysisCache();
+    const auto key = analysisKey (file);
     auto it = cache.find (key);
     if (it == cache.end()) it = cache.emplace (key, analyseSample (file)).first;
     return it->second;
+}
+
+// only if it was worked out already (the key detector uses this: it never stops to analyse a long recording)
+static const SampleAnalysis* analysisIfDone (const std::string& file)
+{
+    std::lock_guard<std::mutex> l (analysisLock());
+    auto& cache = analysisCache();
+    auto it = cache.find (analysisKey (file));
+    return it == cache.end() ? nullptr : &it->second;
 }
 
 bool Studio::warpRegion (uint64_t id, double bpm, double beats)
@@ -1435,7 +1528,7 @@ double Studio::trackEqRecentAudio (int ti, float* out, int n) const
 std::vector<EffectInfo> Studio::trackEffects (int ti) const
 {
     std::vector<EffectInfo> out;
-    for (auto* f : impl->effects (impl->plugins (ti)))
+    for (auto* f : impl->effectsOf (ti))
         out.push_back ({ f->kind().id, f->getName().toStdString(), ! f->isEnabled() });
     return out;
 }
@@ -1471,6 +1564,8 @@ int Studio::addTrackEffect (int ti, const std::string& kindIn)
     juce::ValueTree v (te::IDs::PLUGIN);
     v.setProperty (te::IDs::type, FxPlugin::xmlTypeName, nullptr);
     v.setProperty ("fxKind", juce::String (kind), nullptr);
+    const auto midiClip = impl->midiClipOf (ti);
+    if (midiClip) v.setProperty ("roomtoneClip", juce::String ((juce::int64) midiClip), nullptr);
     if (desc)
     {
         v.setProperty ("pluginDesc", desc->createXml()->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader()), nullptr);
@@ -1478,17 +1573,19 @@ int Studio::addTrackEffect (int ti, const std::string& kindIn)
     }
     auto p = impl->edit->getPluginCache().createNewPlugin (v);
     if (! p) return -1;
-    auto* t = impl->track (ti);
+    auto* t = midiClip ? dynamic_cast<te::AudioTrack*> (impl->clip (midiClip)->getTrack()) : impl->track (ti);
     list->insertPlugin (p, t ? impl->volumeIndex (t) : list->size(), nullptr);   // last in the chain, before volume/pan (undo: the song's)
+    if (auto* f = dynamic_cast<FxPlugin*> (p.get())) if (midiClip) f->syncClipRange();
     // the master fader comes after mastering: from its new-song -3 dB to 0 dB, so the ceiling is the export's peak
     if (ti == masterTrack && kind == "master" && std::abs (masterVolumeDb() + 3.0f) < 0.05f)
         setMasterVolumeDb (0.0f);
-    return (int) impl->effects (list).size() - 1;
+    return (int) impl->effectsOf (ti).size() - 1;
 }
 
 int Studio::clipEffectsKey (uint64_t region)
 {
-    if (! dynamic_cast<te::AudioClipBase*> (impl->clip (region))) return 0;
+    auto* c = impl->clip (region);
+    if (! dynamic_cast<te::AudioClipBase*> (c) && ! dynamic_cast<te::MidiClip*> (c)) return 0;
     for (auto& [k, id] : impl->clipKeys) if (id == region) return k;
     const int k = firstClipKey - (int) impl->clipKeys.size();
     impl->clipKeys[k] = region;
@@ -1497,8 +1594,10 @@ int Studio::clipEffectsKey (uint64_t region)
 
 int Studio::numClipEffects (uint64_t region) const
 {
-    auto* c = dynamic_cast<te::AudioClipBase*> (impl->clip (region));
-    return c ? (int) impl->effects (c->getPluginList()).size() : 0;
+    auto* c = impl->clip (region);
+    if (auto* a = dynamic_cast<te::AudioClipBase*> (c)) return (int) impl->effects (a->getPluginList()).size();
+    if (auto* t = c ? dynamic_cast<te::AudioTrack*> (c->getTrack()) : nullptr) return (int) impl->effects (&t->pluginList, region).size();
+    return 0;
 }
 
 bool Studio::removeTrackEffect (int ti, int index)
@@ -1513,7 +1612,7 @@ bool Studio::removeTrackEffect (int ti, int index)
 bool Studio::moveTrackEffect (int ti, int from, int to)
 {
     auto* t = impl->plugins (ti);
-    auto v = impl->effects (t);
+    auto v = impl->effectsOf (ti);
     if (! t || ! juce::isPositiveAndBelow (from, (int) v.size()) || ! juce::isPositiveAndBelow (to, (int) v.size()) || from == to)
         return false;
     beginEdit();
@@ -2572,6 +2671,7 @@ bool Studio::loadPad (int ti, int p, const std::string& file)
     s.file = file;
     s.name = f.getFileNameWithoutExtension().toStdString();
     if (! setPad (ti, p, s)) return false;
+    if (f.getSize() < 40 * 1024 * 1024) analysis (file);   // its tempo and key, ready for the pad screen and the song's key
     return padSeconds (ti, p) > 0;
 }
 

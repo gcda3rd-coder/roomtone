@@ -98,6 +98,27 @@ PadsPanel::PadsPanel (View& v, int t) : track (t), view (v)
     reverse.setColour (juce::TextButton::buttonOnColourId, col::accent);
     reverse.onClick = [this] { edit ([this] (PadSettings& p) { p.reverse = reverse.getToggleState(); }); };
     addAndMakeVisible (reverse);
+    warp.setClickingTogglesState (true);
+    warp.setColour (juce::TextButton::buttonOnColourId, col::accent);
+    warp.setTooltip ("Warp: the sound follows the song's tempo (stretched, its pitch kept), and Tune changes the pitch without changing the length");
+    warp.onClick = [this] {
+        const bool on = warp.getToggleState();
+        edit ([this, on] (PadSettings& p) {
+            p.warp = on;
+            if (on && p.bpm <= 0)   // its own tempo: found in the sound, or else the song's tempo now
+            {
+                const auto& a = Studio::analysis (p.file);
+                p.bpm = a.bpm > 0 && a.beats >= 2 ? a.bpm : view.st.tempo();
+            }
+        });
+        showKey();
+    };
+    addAndMakeVisible (warp);
+    poly.setClickingTogglesState (true);
+    poly.setColour (juce::TextButton::buttonOnColourId, col::accent);
+    poly.setTooltip ("Poly: hitting the pad again lets the last hit ring on (overlapping). Off: a new hit stops the last one");
+    poly.onClick = [this] { edit ([this] (PadSettings& p) { p.poly = poly.getToggleState(); }); };
+    addAndMakeVisible (poly);
     mode.addItem ("One-shot (plays to the end)", 1);
     mode.addItem ("Hold (plays while held)", 2);
     mode.addItem ("Loop (loops while held)", 3);
@@ -139,9 +160,19 @@ void PadsPanel::setBank (int b)
     refresh();
 }
 
-void PadsPanel::select (int p)
+void PadsPanel::select (int p, const juce::ModifierKeys& mods)
 {
-    selected = p;
+    if (mods.isCommandDown())   // Ctrl: add or take away one pad
+    {
+        if (chosen.count (p) && chosen.size() > 1) { chosen.erase (p); if (selected == p) selected = *chosen.begin(); }
+        else { chosen.insert (p); selected = p; }
+    }
+    else if (mods.isShiftDown())   // Shift: every pad from the selected one to this one
+    {
+        for (int i = juce::jmin (selected, p); i <= juce::jmax (selected, p); ++i) chosen.insert (i);
+        selected = p;
+    }
+    else { chosen = { p }; selected = p; }
     refresh();
 }
 
@@ -152,8 +183,11 @@ void PadsPanel::showKey()
     const auto& a = Studio::analysis (p.file);
     const int t = (int) std::round (pitch.getValue());
     const auto from = transposedName (a, 0), to = transposedName (a, t);
-    keyLabel.setText (from.empty() ? juce::String ("Key: not clear") : "Key: " + juce::String (from)
-                      + (t != 0 ? juce::String::fromUTF8 ("  \xe2\x86\x92  ") + juce::String (to) : juce::String()), juce::dontSendNotification);
+    juce::String tempo = a.bpm > 0 && a.beats >= 2 ? juce::String (a.bpm, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " BPM" : juce::String ("no steady beat");
+    if (p.warp && p.bpm > 0) tempo = juce::String (p.bpm, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " BPM, warped to "
+                                     + juce::String (view.st.tempo(), 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+    keyLabel.setText (tempo + "  -  " + (from.empty() ? juce::String ("key not clear") : "Key: " + juce::String (from)
+                      + (t != 0 ? juce::String::fromUTF8 ("  \xe2\x86\x92  ") + juce::String (to) : juce::String())), juce::dontSendNotification);
 }
 
 void PadsPanel::refresh()
@@ -161,7 +195,9 @@ void PadsPanel::refresh()
     updating = true;
     title.setText (juce::String::fromUTF8 ("Pads  \xc2\xb7  ") + juce::String (view.st.trackInfo (track).name), juce::dontSendNotification);
     const auto p = view.st.pad (track, selected);
-    padName.setText ("Pad " + juce::String (selected + 1) + (p.file.empty() ? juce::String ("  -  empty") : "  -  " + juce::String (p.name)),
+    if (chosen.empty() || ! chosen.count (selected)) chosen = { selected };
+    padName.setText (chosen.size() > 1 ? juce::String ((int) chosen.size()) + " pads chosen  -  changes go to all of them (Ctrl+click: add or remove, Shift+click: a run)"
+                                       : "Pad " + juce::String (selected + 1) + (p.file.empty() ? juce::String ("  -  empty") : "  -  " + juce::String (p.name)),
                      juce::dontSendNotification);
     padName.setColour (juce::Label::textColourId, kBankColour[selected / 16].brighter (0.3f));
     pitch.setValue (p.pitch, juce::dontSendNotification);
@@ -170,10 +206,12 @@ void PadsPanel::refresh()
     fadeIn.setValue (p.attackMs, juce::dontSendNotification);
     fadeOut.setValue (p.releaseMs, juce::dontSendNotification);
     reverse.setToggleState (p.reverse, juce::dontSendNotification);
+    warp.setToggleState (p.warp, juce::dontSendNotification);
+    poly.setToggleState (p.poly, juce::dontSendNotification);
     showKey();
     mode.setSelectedId (p.mode + 1, juce::dontSendNotification);
     choke.setSelectedId (p.choke + 1, juce::dontSendNotification);
-    for (auto* c : std::initializer_list<juce::Component*> { &pitch, &volume, &pan, &fadeIn, &fadeOut, &reverse, &mode, &choke, &chop })
+    for (auto* c : std::initializer_list<juce::Component*> { &pitch, &volume, &pan, &fadeIn, &fadeOut, &reverse, &warp, &poly, &mode, &choke, &chop })
         c->setEnabled (! p.file.empty());
     updating = false;
     for (auto* pd : pads) pd->repaint();
@@ -183,13 +221,16 @@ void PadsPanel::refresh()
 void PadsPanel::edit (std::function<void (PadSettings&)> change, bool newStep)
 {
     if (updating) return;
-    auto p = view.st.pad (track, selected);
-    if (p.file.empty()) return;
     if (newStep) view.st.beginEdit();
-    change (p);
-    view.st.setPad (track, selected, p);
+    for (int i : chosen.empty() ? std::set<int> { selected } : chosen)   // every chosen pad with a sound
+    {
+        auto p = view.st.pad (track, i);
+        if (p.file.empty()) continue;
+        change (p);
+        view.st.setPad (track, i, p);
+    }
     wave.repaint();
-    pads[selected % 16]->repaint();
+    for (auto* pd : pads) pd->repaint();
 }
 
 void PadsPanel::hit (int p, float vel)
@@ -247,7 +288,12 @@ void PadsPanel::padMenu (int p)
                                                + (view.st.pad (track, i).file.empty() ? "" : "  (has a sound)"));
     m.addSubMenu ("Copy to pad", copyTo, has);
     m.addItem (3, "Clear", has);
+    m.addSeparator();
+    m.addItem (4, "Choose every pad in this bank");
+    m.addItem (5, "Choose every pad with a sound");
     m.showMenuAsync ({}, [this, p] (int r) {
+        if (r == 4) { chosen.clear(); for (int i = bank * 16; i < bank * 16 + 16; ++i) chosen.insert (i); selected = p; refresh(); return; }
+        if (r == 5) { chosen.clear(); for (int i = 0; i < 64; ++i) if (! view.st.pad (track, i).file.empty()) chosen.insert (i); if (chosen.empty()) chosen = { p }; selected = chosen.count (p) ? p : *chosen.begin(); refresh(); return; }
         if (r == 1) chooseFile (p);
         if (r == 2) { select (p); sample(); }
         if (r == 3) { view.st.clearPad (track, p); refresh(); }
@@ -350,9 +396,11 @@ void PadsPanel::resized()
     auto opts = r.removeFromBottom (30);
     r.removeFromBottom (6);
     wave.setBounds (r);
-    reverse.setBounds (opts.removeFromLeft (90)); opts.removeFromLeft (8);
-    mode.setBounds (opts.removeFromLeft (220)); opts.removeFromLeft (8);
-    choke.setBounds (opts.removeFromLeft (240));
+    reverse.setBounds (opts.removeFromLeft (80)); opts.removeFromLeft (6);
+    warp.setBounds (opts.removeFromLeft (64)); opts.removeFromLeft (6);
+    poly.setBounds (opts.removeFromLeft (60)); opts.removeFromLeft (8);
+    mode.setBounds (opts.removeFromLeft (200)); opts.removeFromLeft (8);
+    choke.setBounds (opts.removeFromLeft (220));
     const int kw = juce::jmin (90, knobs.getWidth() / 5);
     for (auto [s, l] : { std::pair { &pitch, &pitchL }, { &volume, &volumeL }, { &pan, &panL }, { &fadeIn, &fadeInL }, { &fadeOut, &fadeOutL } })
     {
@@ -360,14 +408,14 @@ void PadsPanel::resized()
         l->setBounds (k.removeFromTop (16));
         s->setBounds (k);
     }
-    keyLabel.setBounds (knobs.removeFromLeft (260).withTrimmedLeft (12).withSizeKeepingCentre (248, 24));
+    keyLabel.setBounds (knobs.removeFromLeft (360).withTrimmedLeft (12).withSizeKeepingCentre (348, 24));
 }
 
 void PadsPanel::Pad::paint (juce::Graphics& g)
 {
     const int i = index();
     const auto p = owner.view.st.pad (owner.track, i);
-    const bool has = ! p.file.empty(), sel = owner.selected == i;
+    const bool has = ! p.file.empty(), sel = owner.selected == i || owner.chosen.count (i) > 0;
     const auto c = kBankColour[owner.bank];
     auto b = getLocalBounds().toFloat();
     g.setColour (has ? c.withAlpha (0.22f + 0.5f * flash + (down ? 0.3f : 0)).overlaidWith (col::panel2.withAlpha (0.4f)) : col::panel2.darker (0.15f));
@@ -409,7 +457,8 @@ void PadsPanel::Pad::paint (juce::Graphics& g)
 void PadsPanel::Pad::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) { owner.padMenu (index()); return; }
-    owner.select (index());
+    owner.select (index(), e.mods);
+    if (e.mods.isCommandDown() || e.mods.isShiftDown()) return;   // choosing pads, not playing them
     down = true;
     flash = 1;
     owner.hit (index(), juce::jlimit (0.3f, 1.0f, 1.05f - e.position.y / juce::jmax (1, getHeight())));

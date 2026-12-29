@@ -1293,6 +1293,7 @@ FxPlugin::FxPlugin (te::PluginCreationInfo info) : Plugin (info)
     }
     readState();
     state.addListener (&watch);
+    if (clipId() != 0) { gateTimer.o = this; gateTimer.startTimer (150); }
 }
 
 void FxPlugin::openUserPlugin()
@@ -1318,6 +1319,7 @@ void FxPlugin::openUserPlugin()
 
 FxPlugin::~FxPlugin()
 {
+    gateTimer.stopTimer();
     alive_.reset();
     removeHostedParams (*this);
     state.removeListener (&watch);
@@ -1365,6 +1367,8 @@ void FxPlugin::initialise (const te::PluginInitialisationInfo& info)
     if (! (proc && (proc->hosted() || kindPtr->id == "plugin")))   // a hosted edition keeps its sound (and its open screen) across restarts
         proc = makeProcessor (kindPtr->id);
     proc->prepare (sr);
+    dry.setSize (2, juce::jmax (512, info.blockSizeSamples), false, false, true);
+    if (clipId() != 0) syncClipRange();
     ++gVersion;
 }
 
@@ -1397,6 +1401,28 @@ void FxPlugin::getChannelNames (juce::StringArray* ins, juce::StringArray* outs)
     }
 }
 
+uint64_t FxPlugin::clipId() const
+{
+    return state.hasProperty ("roomtoneClip") ? (uint64_t) state["roomtoneClip"].toString().getLargeIntValue() : 0;
+}
+
+void FxPlugin::syncClipRange()
+{
+    const auto id = clipId();
+    if (id == 0) { gateTimer.stopTimer(); return; }
+    auto* mine = dynamic_cast<te::AudioTrack*> (getOwnerTrack());
+    double a = -1, b = -1;
+    if (mine)
+        for (auto* c : mine->getClips())
+            if (c->itemID.getRawID() == id)
+            {
+                a = c->getPosition().getStart().inSeconds();
+                b = c->getPosition().getEnd().inSeconds();
+            }
+    gateStart = a; gateEnd = b;
+    if (! gateTimer.isTimerRunning()) { gateTimer.o = this; gateTimer.startTimer (150); }
+}
+
 double FxPlugin::getLatencySeconds() { return proc ? proc->latency() / sr : 0.0; }
 double FxPlugin::getTailLength() const { return proc ? proc->tail() : 0.0; }
 
@@ -1417,6 +1443,35 @@ void FxPlugin::applyToBuffer (const te::PluginRenderContext& fc)
     auto& buf = *fc.destBuffer;
     float* L = buf.getWritePointer (0, fc.bufferStartSample);
     float* R = buf.getNumChannels() > 1 ? buf.getWritePointer (1, fc.bufferStartSample) : L;
+    const int n = fc.bufferNumSamples;
+    const bool gated = state.hasProperty ("roomtoneClip");
+    if (gated)
+    {
+        // only this clip's stretch of the track goes in: g = 1 inside it (3 ms fades at the edges), 0 outside;
+        // out = dry * (1 - g) + effect (in * g), so after the clip the effect's tail (a reverb, an echo) still rings
+        const double s0 = gateStart.load(), s1 = gateEnd.load();
+        const double t0 = fc.editTime.getStart().inSeconds(), t1 = fc.editTime.getEnd().inSeconds();
+        if (s0 < 0 || t1 < s0 - 0.01 || t0 > s1 + juce::jmin (30.0, getTailLength()) + 0.05)
+            return;   // nowhere near the clip: untouched
+        const double ramp = 0.003, dt = n > 0 ? (t1 - t0) / n : 0.0;
+        if (dry.getNumSamples() < n) dry.setSize (2, n, false, false, true);
+        float* dL = dry.getWritePointer (0);
+        float* dR = dry.getWritePointer (1);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = t0 + i * dt;
+            const float g = (float) juce::jlimit (0.0, 1.0, juce::jmin ((t - s0) / ramp + 1.0, (s1 - t) / ramp));
+            dL[i] = L[i] * (1.0f - g); dR[i] = R[i] * (1.0f - g);
+            L[i] *= g; if (R != L) R[i] *= g;
+        }
+        if (kindPtr->id == "space" && buf.getNumChannels() > 2)
+            proc->processWithSidechain (L, R, buf.getReadPointer (2, fc.bufferStartSample),
+                                        buf.getNumChannels() > 3 ? buf.getReadPointer (3, fc.bufferStartSample) : nullptr, n);
+        else
+            proc->process (L, R, n);
+        for (int i = 0; i < n; ++i) { L[i] += dL[i]; if (R != L) R[i] += dR[i]; }
+        return;
+    }
     if (kindPtr->id == "space" && buf.getNumChannels() > 2)
         proc->processWithSidechain (L, R, buf.getReadPointer (2, fc.bufferStartSample),
                                     buf.getNumChannels() > 3 ? buf.getReadPointer (3, fc.bufferStartSample) : nullptr, fc.bufferNumSamples);

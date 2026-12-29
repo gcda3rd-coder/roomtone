@@ -52,13 +52,13 @@ private:
         std::shared_ptr<juce::AudioBuffer<float>> audio;
         double fileRate = 48000;
         std::vector<float> peaks;
-        juce::String path;
+        juce::String path, key;   // key: the file plus what the warped copy was made for
     };
     struct Play   // what the audio thread reads, per pad
     {
         juce::AudioBuffer<float>* audio = nullptr;
         double fileRate = 48000, start = 0, end = 1, gain = 1, panL = 1, panR = 1, ratio = 1, attack = 0.001, release = 0.03;
-        bool reverse = false;
+        bool reverse = false, poly = false;
         int mode = 0, choke = 0;
     };
     struct Voice
@@ -72,7 +72,9 @@ private:
     juce::ValueTree padTree (int index, bool create, juce::UndoManager* = nullptr);
     void load (int index);          // (re)reads a pad's file if it changed
     void publish();                 // hands the pads' settings to the audio thread
-    void timerCallback() override;  // frees audio no longer played
+    void timerCallback() override;  // frees audio no longer played; a tempo change re-warps the warped pads
+    double songTempo() const;
+    double warpedAt = 0;            // the tempo the warped pads were made for
     void noteOn (int pad, float vel);
     void noteOff (int pad);
 

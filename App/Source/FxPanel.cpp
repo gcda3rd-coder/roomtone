@@ -386,6 +386,7 @@ void FxPanel::rebuildList()
     eqRow->onSelect = [this] { select (0); };
     rows.add (eqRow);
     addAndMakeVisible (eqRow);
+    eqRow->setVisible (track > Studio::firstClipKey);   // a clip has no EQ of its own: only the effects added to it
     for (int i = 0; i < (int) fx.size(); ++i)
     {
         auto* row = new ChainRow (juce::String (i + 2) + ".  " + juce::String (fx[(size_t) i].name), true, fx[(size_t) i].bypassed);
@@ -467,10 +468,21 @@ void FxPanel::paintOverChildren (juce::Graphics& g)
 void FxPanel::select (int item)
 {
     selectedItem = juce::jlimit (0, lastCount, item);
+    if (selectedItem == 0 && lastCount > 0 && track <= Studio::firstClipKey)
+        selectedItem = 1;   // a clip has no EQ row: its first effect
     for (int i = 0; i < rows.size(); ++i)
         if (auto* r = dynamic_cast<ChainRow*> (rows[i])) { r->selected = i == selectedItem; r->repaint(); }
     if (editor) removeChildComponent (editor.get());
-    if (selectedItem == 0)
+    if (selectedItem == 0 && track <= Studio::firstClipKey)
+    {
+        auto note = std::make_unique<juce::Label>();
+        note->setText ("Effects here work on this clip only; the rest of the track is untouched. "
+                       "Press + Add effect (reverb, delay, lo-fi, your plug-ins...). For EQ, use the track's FX button.", juce::dontSendNotification);
+        note->setJustificationType (juce::Justification::topLeft);
+        note->setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.7f));
+        editor = std::move (note);
+    }
+    else if (selectedItem == 0)
     {
         auto eq = std::make_unique<EqPanel> (view, track);
         eq->setEmbedded();
@@ -592,7 +604,7 @@ void FxPanel::resized()
     r.removeFromTop (6);
     auto list = r.removeFromLeft (250);
     r.removeFromLeft (10);
-    for (auto* row : rows) row->setBounds (list.removeFromTop (34));
+    for (auto* row : rows) if (row->isVisible()) row->setBounds (list.removeFromTop (34));
     list.removeFromTop (6);
     add.setBounds (list.removeFromTop (30));
     if (editor) editor->setBounds (r);

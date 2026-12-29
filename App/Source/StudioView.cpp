@@ -587,7 +587,22 @@ void Lane::paint (juce::Graphics& g)
         if (std::abs (r.transpose) > 0.001f) label << "  " << (r.transpose > 0 ? "+" : "") << juce::String (r.transpose, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") << " st";
         if (r.reversed) label << "  (reversed)";
         if (std::abs (r.gainDb) > 0.05f) label << "  " << juce::String (r.gainDb, 1) << " dB";
-        g.drawText (label, box.withHeight (16).reduced (6, 0).toNearestInt(), juce::Justification::centredLeft, true);
+        auto title = box.withHeight (16).reduced (6, 0);
+        const float visR = juce::jmin (box.getRight(), w), visL = juce::jmax (box.getX(), 0.0f);
+        if (visR - visL >= 56)   // the clip's own FX button (lit when it has effects of its own), at the right of what's on screen
+        {
+            const auto fx = juce::Rectangle<float> (visR - 30, box.getY() + 2, 24, 12);
+            const int n = view.st.numClipEffects (r.id);
+            g.setColour (n > 0 ? col::accent.withAlpha (alpha) : juce::Colours::black.withAlpha (0.28f * alpha));
+            g.fillRoundedRectangle (fx, 3);
+            g.setColour (juce::Colours::white.withAlpha ((n > 0 ? 1.0f : 0.75f) * alpha));
+            g.setFont (font (9.5f, true));
+            g.drawText ("FX", fx, juce::Justification::centred);
+            title.setRight (fx.getX() - 4);
+        }
+        g.setColour ((tc.getPerceivedBrightness() > 0.55f ? juce::Colours::black : juce::Colours::white).withAlpha (0.85f * alpha));
+        g.setFont (font (11.5f, true));
+        g.drawText (label, title.toNearestInt(), juce::Justification::centredLeft, true);
         if (r.fadeIn > 0 || r.fadeOut > 0)   // fade shapes
         {
             g.setColour (juce::Colours::white.withAlpha (0.6f * alpha));
@@ -799,6 +814,17 @@ void Lane::mouseDown (const juce::MouseEvent& e)
         return;
     }
     view.selected = r->id;
+    if (! e.mods.isPopupMenu())   // its FX button: effects on this clip only
+    {
+        const float x = view.timeToX (r->start), visR = juce::jmin (x + (float) (r->length * view.pps), (float) getWidth()), visL = juce::jmax (x, 0.0f);
+        if (visR - visL >= 56 && e.position.x >= visR - 30 && e.position.x <= visR - 6 && e.position.y >= 5 && e.position.y <= 19)
+        {
+            const int key = view.st.clipEffectsKey (r->id);
+            if (key != 0 && view.openEq) view.openEq (key);
+            repaint();
+            return;
+        }
+    }
     if (e.mods.isPopupMenu())
     {
         showRegionMenu (*r);
@@ -995,7 +1021,7 @@ void Lane::showRegionMenu (const Region& r)
     m.addItem (1, "Split at playhead", ph > r.start && ph < r.start + r.length);
     m.addItem (2, "Duplicate");
     m.addItem (3, "Delete");
-    if (! r.midi) m.addItem (12, "Effects on this clip only" + juce::String (view.st.numClipEffects (r.id) > 0
+    m.addItem (12, "Effects on this clip only" + juce::String (view.st.numClipEffects (r.id) > 0
                                  ? " (" + juce::String (view.st.numClipEffects (r.id)) + ")..." : juce::String ("...")));
     m.addSeparator();
     m.addItem (4, "Play from here");
@@ -1026,10 +1052,10 @@ void Lane::showRegionMenu (const Region& r)
                 if (rg.id == id)
                 {
                     const auto& a = Studio::analysis (rg.file);
-                    if (a.bpm <= 0)
-                        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No steady beat",
-                            "Roomtone couldn't find a steady tempo in this audio, so it plays at its own speed.");
-                    else { view.st.setRegionAnalysis (id, a); ch = view.st.warpRegion (id, a.bpm, a.beats); }
+                    view.st.setRegionAnalysis (id, a);
+                    if (a.bpm > 0 && a.beats >= 2) ch = view.st.warpRegion (id, a.bpm, a.beats);
+                    else   // no steady beat: taken to be at the song's tempo now, so it follows tempo changes from here
+                        ch = view.st.warpRegion (id, view.st.tempo(), rg.length * view.st.tempo() / 60.0);
                 }
         if (res == 8)
         {
@@ -1141,25 +1167,31 @@ void afterDrop (View& view, uint64_t id, const std::string& file)
     const auto a = Studio::analysis (file);
     juce::MouseCursor::hideWaitCursor();
     view.st.setRegionAnalysis (id, a);
-    if (a.bpm <= 0 || a.beats < 2) { if (view.changed) view.changed(); return; }   // a one-shot, or no steady beat
+    if (a.note >= 0 || a.seconds < 1.0) { if (view.changed) view.changed(); return; }   // a one-shot (a hit or a single note)
+    // no steady beat found (a vocal, a pad, a melody): it's taken to be at the song's tempo now, so it still follows tempo changes
+    const bool guessed = a.bpm <= 0 || a.beats < 2;
+    auto w = a;
+    if (guessed) { w.bpm = view.st.tempo(); w.beats = a.seconds * w.bpm / 60.0; }
     const auto choice = appSettings().getValue ("stretchDropped", "ask");
-    auto match = [&view, id, a] { view.st.warpRegion (id, a.bpm, a.beats); if (view.changed) view.changed(); };
+    auto match = [&view, id, w] { view.st.warpRegion (id, w.bpm, w.beats); if (view.changed) view.changed(); };
     if (choice == "always") { match(); return; }
     if (choice == "never") { if (view.changed) view.changed(); return; }
     const auto key = transposedName (a, 0);
     auto opts = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
         .withTitle ("Match it to the song?")
-        .withMessage ("This sample is about " + juce::String (a.bpm, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " BPM ("
-                      + juce::String (a.beats, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " beats"
-                      + (key.empty() ? juce::String() : ", " + juce::String (key)) + "). The song is at "
+        .withMessage ((guessed ? juce::String ("This sample has no steady beat") + (key.empty() ? juce::String() : " (" + juce::String (key) + ")")
+                                 + ", so Roomtone takes it as being at the song's tempo now. "
+                               : "This sample is about " + juce::String (a.bpm, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " BPM ("
+                                 + juce::String (a.beats, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " beats"
+                                 + (key.empty() ? juce::String() : ", " + juce::String (key)) + "). ") + "The song is at "
                       + juce::String (view.st.tempo(), 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " BPM.\n\n"
                       "Stretch it to the song's tempo? It keeps its pitch, follows tempo changes, and stays on tempo when you change its key "
                       "(Region settings > Transpose).")
         .withButton ("Stretch to the song", 1).withButton ("Always stretch", 2).withButton ("Keep its speed", 3).withButton ("Never ask", 4);
-    juce::AlertWindow::showAsync (opts, [&view, id, a] (int r) {
+    juce::AlertWindow::showAsync (opts, [&view, id, w] (int r) {
         if (r == 2) { appSettings().setValue ("stretchDropped", "always"); appSettings().saveIfNeeded(); }
         if (r == 4) { appSettings().setValue ("stretchDropped", "never"); appSettings().saveIfNeeded(); }
-        if (r == 1 || r == 2) view.st.warpRegion (id, a.bpm, a.beats);
+        if (r == 1 || r == 2) view.st.warpRegion (id, w.bpm, w.beats);
         if (view.changed) view.changed();
     });
 }
@@ -1541,9 +1573,23 @@ TopBar::TopBar (View& v) : view (v)
         key.addItem (juce::String (kNoteNames[r]) + " major", 1 + r * 2);
         key.addItem (juce::String (kNoteNames[r]) + " minor", 2 + r * 2);
     }
+    key.addSeparator();
+    key.addItem ("Detect from the song", 100);
     key.onChange = [this] {
+        if (key.getSelectedId() == 100)   // the key from what's in the song; then it keeps following by itself
+        {
+            view.st.setSongTag ("keySet", "");
+            int r = 0; bool m = false;
+            if (view.st.detectKey (r, m)) view.st.setKey (r, m);
+            else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Not enough to tell",
+                "Roomtone works out the key from the notes of your instrument parts and the keys in your samples and pads. "
+                "Add some, and it sets the key by itself (until you choose one here).");
+            update();
+            if (view.changed) view.changed();
+            return;
+        }
         const int id = key.getSelectedId() - 1;
-        if (id >= 0) view.st.setKey (id / 2, id % 2 == 1);
+        if (id >= 0) { view.st.setKey (id / 2, id % 2 == 1); view.st.setSongTag ("keySet", "user"); }   // your choice: no more detecting
     };
     addAndMakeVisible (key);
     const char* sigs[] = { "2/4", "3/4", "4/4", "5/4", "6/8", "7/8", "12/8" };
@@ -1984,6 +2030,12 @@ juce::File StudioView::songsFolder() const
 
 void StudioView::refresh()
 {
+    // the song's key follows what's in it (notes, samples, pads) until you choose one yourself
+    if (st.songTag ("keySet") != "user")
+    {
+        int r = 0; bool m = false;
+        if (st.detectKey (r, m) && (r != st.keyRoot() || m != st.keyMinor())) st.setKey (r, m);
+    }
     if (st.numTracks() != lastTrackCount)
     {
         lastTrackCount = st.numTracks();

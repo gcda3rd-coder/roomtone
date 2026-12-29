@@ -43,7 +43,15 @@ public:
     struct Processor;   // the DSP, per kind
     bool isUserPlugin() const { return kindPtr && kindPtr->id == "plugin"; }
     juce::String missingPlugin() const { return missing; }   // not installed here / still opening
+
+    // effects on one MIDI clip only: they sit on the clip's track and act only while that clip plays
+    // (outside it the sound goes through untouched, and the effect's tail carries on after the clip)
+    uint64_t clipId() const;                   // 0 = the whole track's effect
+    void syncClipRange();                      // reads where the clip is now (message thread)
 private:
+    std::atomic<double> gateStart { -1.0 }, gateEnd { -1.0 };   // seconds; start < 0 = never (clip gone or moved away)
+    struct GateTimer : juce::Timer { FxPlugin* o = nullptr; void timerCallback() override { o->syncClipRange(); } } gateTimer;
+    juce::AudioBuffer<float> dry;
     void openUserPlugin();
     juce::String missing;
     std::shared_ptr<int> alive_ = std::make_shared<int> (0);

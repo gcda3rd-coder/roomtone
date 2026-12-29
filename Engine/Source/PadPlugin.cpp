@@ -12,7 +12,8 @@ PadPlugin::PadPlugin (te::PluginCreationInfo info) : Plugin (info)
     for (int i = 0; i < kPads; ++i) load (i);
     publish();
     state.addListener (&watch);
-    startTimer (2000);
+    warpedAt = songTempo();
+    startTimer (500);
 }
 
 PadPlugin::~PadPlugin()
@@ -51,6 +52,9 @@ PadSettings PadPlugin::pad (int index) const
             p.attackMs = c.getProperty ("attack", 1.0);
             p.releaseMs = c.getProperty ("release", 30.0);
             p.choke = c.getProperty ("choke", 0);
+            p.warp = c.getProperty ("warp", false);
+            p.bpm = c.getProperty ("bpm", 0.0);
+            p.poly = c.getProperty ("poly", false);
         }
     return p;
 }
@@ -71,6 +75,9 @@ void PadPlugin::setPad (int index, const PadSettings& p, juce::UndoManager* um)
     c.setProperty ("attack", juce::jlimit (0.0, 2000.0, p.attackMs), um);
     c.setProperty ("release", juce::jlimit (1.0, 5000.0, p.releaseMs), um);
     c.setProperty ("choke", juce::jlimit (0, 4, p.choke), um);
+    c.setProperty ("warp", p.warp, um);
+    c.setProperty ("bpm", juce::jlimit (0.0, 400.0, p.bpm), um);
+    c.setProperty ("poly", p.poly, um);
 }
 
 double PadPlugin::padSeconds (int i) const
@@ -84,15 +91,64 @@ const std::vector<float>* PadPlugin::padPeaks (int i) const
     return loaded[(size_t) i].audio ? &loaded[(size_t) i].peaks : nullptr;
 }
 
+double PadPlugin::songTempo() const
+{
+    return edit.tempoSequence.getTempoAt (te::TimePosition()).getBpm();
+}
+
+namespace {
+// a sound stretched by `speed` (2 = twice as long) and moved by `semis`, offline, with its length exactly that
+std::shared_ptr<juce::AudioBuffer<float>> stretched (const juce::AudioBuffer<float>& in, double rate, double speed, double semis)
+{
+    const int n = in.getNumSamples(), block = 512;
+    const int want = juce::jmax (1, (int) std::lround (n * speed));
+    te::TimeStretcher ts;
+    ts.initialise (rate, block, 2, te::TimeStretcher::signalsmithDefault, {}, false);
+    if (! ts.isInitialised()) return {};
+    ts.setSpeedAndPitch ((float) speed, (float) semis);
+    const int latency = juce::jmax (0, ts.getLatencySamples());
+    std::vector<float> outL, outR;
+    outL.reserve ((size_t) (want + latency + block)); outR.reserve ((size_t) (want + latency + block));
+    juce::AudioBuffer<float> tmp (2, block), zero (2, ts.getMaxFramesNeeded() + block);
+    zero.clear();
+    int pos = 0, guard = 0;
+    while ((int) outL.size() < want + latency && guard++ < 1000000)
+    {
+        const int need = ts.getFramesNeeded();
+        const float* ins[2];
+        int take = need;
+        if (pos + need <= n) { ins[0] = in.getReadPointer (0, pos); ins[1] = in.getReadPointer (1, pos); pos += need; }
+        else { ins[0] = zero.getReadPointer (0); ins[1] = zero.getReadPointer (1); take = need; }   // past the end: silence, to flush
+        float* outs[2] = { tmp.getWritePointer (0), tmp.getWritePointer (1) };
+        const int got = ts.processData (ins, take, outs);
+        outL.insert (outL.end(), outs[0], outs[0] + got);
+        outR.insert (outR.end(), outs[1], outs[1] + got);
+    }
+    auto b = std::make_shared<juce::AudioBuffer<float>> (2, want);
+    b->clear();
+    for (int i = 0; i < want && latency + i < (int) outL.size(); ++i)
+    {
+        b->setSample (0, i, outL[(size_t) (latency + i)]);
+        b->setSample (1, i, outR[(size_t) (latency + i)]);
+    }
+    return b;
+}
+} // namespace
+
 void PadPlugin::load (int i)
 {
     if (! juce::isPositiveAndBelow (i, kPads)) return;
-    const auto path = pad (i).file;
+    const auto s = pad (i);
+    const auto path = s.file;
     auto& l = loaded[(size_t) i];
-    if (juce::String (path) == l.path) return;
+    const double tempo = songTempo();
+    const double bpm = s.bpm > 0 ? s.bpm : tempo;
+    const juce::String key = juce::String (path) + (s.warp ? "|" + juce::String (bpm, 3) + "|" + juce::String (tempo, 3) + "|" + juce::String (s.pitch, 3) : juce::String());
+    if (key == l.key) return;
     if (l.audio) retired.push_back (l.audio);
     l = {};
     l.path = path;
+    l.key = key;
     if (path.empty()) return;
     juce::AudioFormatManager fm;
     fm.registerBasicFormats();
@@ -113,6 +169,8 @@ void PadPlugin::load (int i)
     const int per = juce::jmax (1, (int) (l.fileRate / 200));
     for (int at = 0; at < n; at += per)
         l.peaks.push_back (juce::jmax (b->getMagnitude (0, at, juce::jmin (per, n - at)), b->getMagnitude (1, at, juce::jmin (per, n - at))));
+    if (s.warp && tempo > 0)   // warped: a copy at the song's tempo, with Tune applied and its length kept
+        if (auto w = stretched (*b, l.fileRate, bpm / tempo, s.pitch)) l.audio = w;
 }
 
 void PadPlugin::publish()
@@ -133,7 +191,8 @@ void PadPlugin::publish()
         const double a = (s.pan + 1) * juce::MathConstants<double>::pi / 4;   // equal power, 0 dB in the centre
         q.panL = std::cos (a) * std::sqrt (2.0);
         q.panR = std::sin (a) * std::sqrt (2.0);
-        q.ratio = std::pow (2.0, s.pitch / 12);
+        q.ratio = s.warp ? 1.0 : std::pow (2.0, s.pitch / 12);   // a warped pad has its pitch in the stretched copy
+        q.poly = s.poly;
         q.attack = s.attackMs / 1000;
         q.release = s.releaseMs / 1000;
         q.reverse = s.reverse;
@@ -149,6 +208,16 @@ void PadPlugin::publish()
 
 void PadPlugin::timerCallback()
 {
+    // the song's tempo changed: the warped pads are made again for it
+    const double t = songTempo();
+    if (std::abs (t - warpedAt) > 0.01)
+    {
+        warpedAt = t;
+        bool any = false;
+        for (int i = 0; i < kPads; ++i)
+            if (pad (i).warp) { load (i); any = true; }
+        if (any) publish();
+    }
     // audio that no pad uses any more, and the audio thread has moved past: free it here
     if (retired.empty() || seen != version.load()) return;
     retired.clear();
@@ -172,7 +241,7 @@ void PadPlugin::noteOn (int p, float vel)
     if (! q.audio) return;
     lastHit = p;
     for (auto& v : voices)   // a pad plays once at a time (hit again: it restarts); its choke group stops too
-        if (v.pad >= 0 && (v.pad == p || (q.choke > 0 && now[(size_t) v.pad].choke == q.choke)) && ! v.releasing)
+        if (v.pad >= 0 && ((v.pad == p && ! q.poly) || (q.choke > 0 && now[(size_t) v.pad].choke == q.choke && v.pad != p)) && ! v.releasing)
         {
             v.releasing = true;
             v.envStep = -1.0 / (0.005 * sr);   // a quick fade, never a click
