@@ -424,6 +424,10 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
             for (int c = 1; c <= 16; ++c) chM.addItem (950 + c, "Channel " + juce::String (c), true, cur == c);
             m.addSubMenu (cur > 0 ? "MIDI channel  (" + juce::String (cur) + ")" : juce::String ("MIDI channel"), chM);
         }
+        {
+            const double nm = view.st.trackNudgeMs (track);
+            m.addItem (940, nm == 0 ? juce::String ("Nudge (ms)...") : "Nudge (" + juce::String (nm > 0 ? "+" : "") + juce::String (nm, 1) + " ms)...");
+        }
         {   // where the track plays to: the master or a bus
             juce::PopupMenu outM;
             const int cur = view.st.trackOutput (track);
@@ -489,6 +493,32 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
             else if (r == 2) { view.st.deleteTrack (track); view.selectedTrack = -1; }
             else if (r == 4) { const int t = view.st.duplicateTrack (track); if (t >= 0) view.selectedTrack = t; }
             else if (r == 5) sampleInstrument (view, track);
+            else if (r == 940)   // nudge the whole track a few milliseconds later or earlier
+            {
+                struct NudgeBox : juce::Component
+                {
+                    juce::Label title;
+                    juce::Slider slider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+                    NudgeBox (View& v, int tr)
+                    {
+                        title.setText ("Nudge: + plays later, - plays earlier (double-click for 0)", juce::dontSendNotification);
+                        title.setFont (font (12.5f));
+                        addAndMakeVisible (title);
+                        slider.setRange (-100.0, 100.0, 0.1);
+                        slider.setTextValueSuffix (" ms");
+                        slider.setDoubleClickReturnValue (true, 0.0);
+                        slider.setValue (v.st.trackNudgeMs (tr), juce::dontSendNotification);
+                        slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 80, 24);
+                        slider.onValueChange = [&v, tr, this] { if (! slider.isMouseButtonDown()) { v.st.setTrackNudgeMs (tr, slider.getValue()); if (v.changed) v.changed(); } };
+                        slider.onDragEnd = [&v, tr, this] { v.st.setTrackNudgeMs (tr, slider.getValue()); if (v.changed) v.changed(); };
+                        addAndMakeVisible (slider);
+                        setSize (380, 70);
+                    }
+                    void resized() override { auto b = getLocalBounds().reduced (10, 6); title.setBounds (b.removeFromTop (20)); slider.setBounds (b); }
+                };
+                auto box = std::make_unique<NudgeBox> (view, track);
+                juce::CallOutBox::launchAsynchronously (std::move (box), getScreenBounds(), nullptr);
+            }
             else if (r >= 950 && r <= 966) { view.st.setTrackMidiChannel (track, r - 950); if (view.changed) view.changed(); }
             else if (r == 800) { view.st.setTrackOutput (track, -1); if (view.changed) view.changed(); }
             else if (r == 799)

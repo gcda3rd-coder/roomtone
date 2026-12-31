@@ -115,6 +115,9 @@ public:
     bool setTrackOutput (int track, int busTrack);
     int trackOutput (int track) const;
     bool isBus (int track) const;
+    // nudge a whole track later (+) or earlier (-) by milliseconds, -100..+100; 0 = off. Saved in the song, undoable.
+    void setTrackNudgeMs (int track, double ms);
+    double trackNudgeMs (int track) const;
     int addInstrumentTrack (const std::string& name, const std::string& soundPath = {});   // a Blenda sound (preset file)
     // Blenda: the sounds (preset .json files in <folder>/<Category>/) and the sample library they use
     static bool setSoundsFolder (const std::string& dir);

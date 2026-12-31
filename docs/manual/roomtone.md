@@ -354,6 +354,16 @@ a vocal bus, a reverb shared by several tracks. **Add track › Bus track**, or 
 Send tracks to it with their **Out** button (or *Plays into* in the track menu). A bus has no clips or recording of
 its own. Roomtune won't let buses play into each other in a loop.
 
+## Delay compensation and nudge
+
+Some effects and plug-ins delay the sound a little to do their work (a limiter that looks ahead, many VSTs).
+Roomtune makes up for it by itself: every track, bus, clip effect and the master stay in time, and your VST
+instruments' delay inside Blenda is lined up too.
+
+To move a whole track a few milliseconds yourself, right-click its header > **Nudge (ms)...**: + plays it later,
+- earlier, from -100 to +100 ms (double-click the slider for 0). Handy for a part that feels behind or a recording
+with interface delay. It's saved with the song.
+
 ## Swing
 
 Each instrument, drum and pad track has its own swing: right-click the track header > **Swing** (or the Swing menu

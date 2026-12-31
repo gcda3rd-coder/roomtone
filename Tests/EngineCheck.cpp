@@ -286,6 +286,52 @@ int main()
         }
 
         {
+            // plug-in delay compensation: the same click on two tracks, one through a lookahead limiter, still lines up
+            auto click = dir.getChildFile ("click.wav");
+            {
+                juce::AudioBuffer<float> c (1, 48000); c.clear();
+                for (int i = 0; i < 48; ++i) c.setSample (0, 4800 + i, 0.9f);   // a 1 ms click at 0.1 s
+                click.deleteFile();
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (click), 48000, 1, 24, {}, 0));
+                w->writeFromAudioSampleBuffer (c, 0, c.getNumSamples());
+            }
+            roomtone::Studio pd;
+            pd.newProject (dir.getChildFile ("pdc.roomtone").getFullPathName().toStdString());
+            const int a = pd.addAudioTrack ("Dry"), b = pd.addAudioTrack ("Limited");
+            CHECK (pd.addAudioRegion (a, click.getFullPathName().toStdString(), 0.5) && pd.addAudioRegion (b, click.getFullPathName().toStdString(), 0.5));
+            pd.setTrackPan (a, -1); pd.setTrackPan (b, 1);
+            CHECK (pd.addTrackEffect (b, "limit6") >= 0);
+            auto onsets = [&] (const char* name, double& l, double& r) {
+                auto f = dir.getChildFile (name);
+                pd.renderTo (f.getFullPathName().toStdString());
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (f));
+                juce::AudioBuffer<float> buf (2, (int) rd->lengthInSamples);
+                rd->read (&buf, 0, (int) rd->lengthInSamples, 0, true, true);
+                l = r = -1;
+                for (int i = 0; i < buf.getNumSamples(); ++i)
+                {
+                    if (l < 0 && std::abs (buf.getSample (0, i)) > 0.05f) l = i * 1000.0 / rd->sampleRate;
+                    if (r < 0 && std::abs (buf.getSample (1, i)) > 0.05f) r = i * 1000.0 / rd->sampleRate;
+                }
+            };
+            double l = 0, r = 0;
+            onsets ("pdc.wav", l, r);
+            std::printf ("  delay compensation: dry click at %.2f ms, through the limiter %.2f ms\n", l, r);
+            CHECK (l > 0 && r > 0 && std::abs (l - r) < 0.3);
+            // nudge: the dry track 10 ms later, then 10 ms earlier, than the other
+            pd.setTrackNudgeMs (a, 10);
+            double l2 = 0, r2 = 0; onsets ("nudge-late.wav", l2, r2);
+            pd.setTrackNudgeMs (a, -10);
+            double l3 = 0, r3 = 0; onsets ("nudge-early.wav", l3, r3);
+            std::printf ("  nudge: +10 ms -> %.2f ms after the other track, -10 ms -> %.2f ms (want +10, -10)\n", l2 - r2, l3 - r3);
+            CHECK (std::abs ((l2 - r2) - 10) < 0.3 && std::abs ((l3 - r3) + 10) < 0.3 && pd.trackNudgeMs (a) == -10);
+            CHECK (pd.trackEffects (a).empty());   // hidden from the effects list
+            pd.setTrackNudgeMs (a, 0);
+        }
+
+        {
             // swing per track: the off-beat 1/16 plays late, the notes themselves don't move
             auto onsetAfter = [&] (const juce::File& f, double from) {
                 juce::AudioFormatManager fm; fm.registerBasicFormats();

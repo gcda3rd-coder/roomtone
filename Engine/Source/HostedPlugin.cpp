@@ -15,10 +15,13 @@ BlendaFullPlugin::BlendaFullPlugin (te::PluginCreationInfo info) : Plugin (info)
     if (mb.fromBase64Encoding (state[kHostedState].toString()) && mb.getSize() > 0)
         proc->setStateInformation (mb.getData(), (int) mb.getSize());
     for (auto& hp : makeHostedParams (*this, *proc)) addAutomatableParameter (hp);   // Blenda's knobs can be automated
+    latencyWatch.o = this;
+    latencyWatch.startTimer (500);
 }
 
 BlendaFullPlugin::~BlendaFullPlugin()
 {
+    latencyWatch.stopTimer();
     removeHostedParams (*this);
     notifyListenersOfDeletion();
     if (proc) proc->releaseResources();

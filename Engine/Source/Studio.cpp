@@ -7,6 +7,7 @@
 #include "lyricore/modules/PitchModule.h"
 #include "BlendaPlugin.h"
 #include "MidiClock.h"
+#include "NudgePlugin.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include <map>
 #include <set>
@@ -119,6 +120,7 @@ struct Studio::Impl : private juce::ChangeListener
         engine.getPluginManager().createBuiltInType<PadPlugin>();
         engine.getPluginManager().createBuiltInType<BlendaFullPlugin>();
         engine.getPluginManager().createBuiltInType<LivePlayPlugin>();
+        engine.getPluginManager().createBuiltInType<NudgePlugin>();
         auto& dm = engine.getDeviceManager();
         (void) dm.createVirtualMidiDevice (kKeyboardName);   // fails harmlessly once it exists (it is remembered)
         dm.rescanMidiDeviceList();                            // the list is rebuilt on the next message-loop tick
@@ -692,6 +694,34 @@ int Studio::addBusTrack (const std::string& name)
         t->setColour (juce::Colour (0xff9aa4b2));
     }
     return n;
+}
+
+void Studio::setTrackNudgeMs (int ti, double ms)
+{
+    auto* t = impl->track (ti);
+    if (! t) return;
+    ms = juce::jlimit (-NudgePlugin::kMaxMs, NudgePlugin::kMaxMs, std::round (ms * 10.0) / 10.0);
+    auto* n = t->pluginList.findFirstPluginOfType<NudgePlugin>();
+    if (! n && ms == 0) return;
+    beginEdit();
+    if (! n)
+    {
+        juce::ValueTree v (te::IDs::PLUGIN);
+        v.setProperty (te::IDs::type, NudgePlugin::xmlTypeName, nullptr);
+        v.setProperty ("nudgeMs", ms, nullptr);
+        if (auto p = impl->edit->getPluginCache().createNewPlugin (v))
+            t->pluginList.insertPlugin (p, impl->volumeIndex (t), nullptr);   // last, before volume/pan
+        impl->edit->restartPlayback();
+        return;
+    }
+    n->setNudgeMs (ms, &impl->edit->getUndoManager());
+}
+
+double Studio::trackNudgeMs (int ti) const
+{
+    auto* t = impl->track (ti);
+    auto* n = t ? t->pluginList.findFirstPluginOfType<NudgePlugin>() : nullptr;
+    return n ? n->nudgeMs() : 0.0;
 }
 
 bool Studio::isBus (int ti) const

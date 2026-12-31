@@ -49,6 +49,7 @@ public:
     int getNumOutputChannelsGivenInputs (int) override { return 2; }
     BusLayout getBusses() const override { return BusLayout::singleStereoInOut(); }
     double getTailLength() const override { return 4.0; }
+    double getLatencySeconds() override { return proc && sr > 0 ? proc->getLatencySamples() / sr : 0.0; }   // its VSTs' delay
     void initialise (const tracktion::PluginInitialisationInfo&) override;
     void deinitialise() override;
     void reset() override {}
@@ -57,6 +58,17 @@ public:
     juce::AudioProcessor* processor() { return proc.get(); }
     juce::String soundName() const;
 private:
+    // when Blenda's VSTs change their delay, the song lines its tracks up again
+    struct LatencyWatch : juce::Timer
+    {
+        BlendaFullPlugin* o = nullptr; int last = 0;
+        void timerCallback() override
+        {
+            if (! o || ! o->proc) return;
+            const int now = o->proc->getLatencySamples();
+            if (now != last) { last = now; o->edit.restartPlayback(); }
+        }
+    } latencyWatch;
     std::unique_ptr<juce::AudioProcessor> proc;
     HostedPlayHead head;
     juce::MidiBuffer midi;
