@@ -36,6 +36,26 @@ void LivePlayPlugin::reset() { held.clear(); sounding.clear(); fanned.fill (0); 
 void LivePlayPlugin::setRepeat (int r, juce::UndoManager* um) { state.setProperty ("repeat", juce::jlimit (0, (int) divisions().size(), r), um); }
 void LivePlayPlugin::setChord (int c, juce::UndoManager* um) { state.setProperty ("chord", juce::jlimit (0, (int) chordTypes().size() - 1, c), um); }
 
+// the chord of the key's scale on this note: thirds stacked from the scale. A note outside the key plays the chord
+// of the scale note just below it (C# in C major plays C E G), so every key gives a chord that belongs in the song.
+std::vector<int> LivePlayPlugin::inKeyChord (int note, int root, bool minor)
+{
+    static const int majorSteps[] { 0, 2, 4, 5, 7, 9, 11 }, minorSteps[] { 0, 2, 3, 5, 7, 8, 10 };
+    const int* steps = minor ? minorSteps : majorSteps;
+    const int rel = ((note - root) % 12 + 12) % 12;
+    int deg = 0;
+    for (int i = 0; i < 7; ++i) if (steps[i] <= rel) deg = i;
+    const int base = note - (rel - steps[deg]);   // the scale note (the note itself when it's in the key)
+    std::vector<int> out;
+    for (int k = 0; k < 3; ++k)
+    {
+        const int d = deg + 2 * k;
+        const int n = base - steps[deg] + steps[d % 7] + 12 * (d / 7);
+        if (n >= 0 && n <= 127) out.push_back (n);
+    }
+    return out;
+}
+
 std::vector<int> LivePlayPlugin::chordFor (int note) const
 {
     const int c = chord();
@@ -45,22 +65,7 @@ std::vector<int> LivePlayPlugin::chordFor (int note) const
     if (types[(size_t) c].intervals.empty())   // in key: stack thirds from the scale of the song's key
     {
         auto* p = edit.pitchSequence.getPitch (0);
-        const int root = p ? p->getPitch() % 12 : 0;
-        const bool minor = p && p->getScale() == te::Scale::minor;
-        static const int majorSteps[] { 0, 2, 4, 5, 7, 9, 11 }, minorSteps[] { 0, 2, 3, 5, 7, 8, 10 };
-        const int* steps = minor ? minorSteps : majorSteps;
-        // the scale degree the key is on (or just below it, for a note outside the key)
-        const int rel = ((note - root) % 12 + 12) % 12;
-        int deg = 0;
-        for (int i = 0; i < 7; ++i) if (steps[i] <= rel) deg = i;
-        const int base = note - (rel - steps[deg]);
-        for (int k = 0; k < 3; ++k)
-        {
-            const int d = deg + 2 * k;
-            out.push_back (base - steps[deg] + steps[d % 7] + 12 * (d / 7));
-        }
-        out[0] = note;
-        return out;
+        return inKeyChord (note, p ? p->getPitch() % 12 : 0, p && p->getScale() == te::Scale::minor);
     }
     for (int iv : types[(size_t) c].intervals)
         if (note + iv >= 0 && note + iv <= 127) out.push_back (note + iv);

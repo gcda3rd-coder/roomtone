@@ -44,6 +44,7 @@ public:
     float gate() const { return 0.5f; }   // each repeat lasts half its step
 
     // the notes one played note becomes (the chord), in the song's key for "In key"
+    static std::vector<int> inKeyChord (int note, int root, bool minor);   // the in-key chord on a note
     std::vector<int> chordFor (int note) const;
 
 private:

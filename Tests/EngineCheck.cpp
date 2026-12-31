@@ -5,6 +5,7 @@
 #include "HostedPlugin.h"
 #include "BlendaPlugin.h"
 #include "LiveSync.h"
+#include "LivePlayPlugin.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
@@ -487,7 +488,12 @@ int main()
                 CHECK (baked.size() == 12 && lp.noteRepeat (s) == 0 && lp.chordType (s) == 0);
                 lp.setChordType (s, (int) roomtone::chordTypes().size() - 1);   // in key (C major): D -> D F A
                 CHECK (lp.addMidiRegion (s, 8, 4, { { 62, 0, 1, 100 } }));
-                // (in-key chords are checked without rendering: the plug-in is what decides)
+                // in-key chords: C major D -> D F A, C# (outside the key) -> C E G; A minor A -> A C E, B -> B D F
+                using LP = roomtone::LivePlayPlugin;
+                CHECK ((LP::inKeyChord (62, 0, false) == std::vector<int> { 62, 65, 69 }));
+                CHECK ((LP::inKeyChord (61, 0, false) == std::vector<int> { 60, 64, 67 }));
+                CHECK ((LP::inKeyChord (57, 9, true) == std::vector<int> { 57, 60, 64 }));
+                CHECK ((LP::inKeyChord (59, 9, true) == std::vector<int> { 59, 62, 65 }));
             }
             {
                 // the sampler's tune knob: a 220 Hz one-shot on C4, tuned +2, plays 2 semitones higher (B3: 246.9 Hz)
