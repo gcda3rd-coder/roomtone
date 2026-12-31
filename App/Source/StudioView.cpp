@@ -1989,6 +1989,8 @@ StudioView::StudioView (Studio& s) : st (s)
     Studio::setDefaultMonitoring (appSettings().getBoolValue ("monitorDefault", true));   // Recording menu setting
     Studio::setCountInBars (appSettings().getIntValue ("countInBars", 0));
     if (appSettings().getBoolValue ("followMidiClock", false)) st.setFollowMidiClock (true);
+    if (appSettings().getBoolValue ("autoMpcChannels", false)) st.setAutoMpcChannels (true);
+    st.onAutoTrack = [this] (int t, int) { view.selectedTrack = t; refresh(); };   // a new MPC channel's track
     setLookAndFeel (nullptr);
     // the first time: offer the tour (once; it's in the menu after that)
     juce::Timer::callAfterDelay (1500, [sp = juce::Component::SafePointer<StudioView> (this)] {
@@ -2668,6 +2670,7 @@ void StudioView::resized()
 void StudioView::timerCallback()
 {
     top.tick();
+    if (const auto now = juce::Time::getMillisecondCounter(); now - lastMpcCheck > 2000) { lastMpcCheck = now; checkForMpc(); }
     if (! editions.isEmpty() && ++editionTicks % 15 == 0) checkEditions();
     playhead.repaint();
     if (st.isPlaying())   // keep the playhead in view
@@ -3197,6 +3200,40 @@ void StudioView::useMpcSoundCard()
     refresh();
 }
 
+// an MPC plugged in: offer (once) to set Roomtune up for it
+void StudioView::checkForMpc()
+{
+    juce::String mpc;
+    for (auto& n : st.midiInputs()) if (st.isMpcPort (n)) { mpc = juce::String (n); break; }
+    if (mpc.isEmpty() || mpcAsked || appSettings().getBoolValue ("mpcSetupDone", false) || appSettings().getBoolValue ("mpcSetupNever", false))
+        return;
+    mpcAsked = true;   // once per session at most
+    auto opts = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
+                    .withTitle ("Your MPC is connected")
+                    .withMessage ("Roomtune sees " + mpc + ". Set it up for your MPC?\n\n"
+                                  "  - Roomtune follows the MPC's tempo, play and stop\n"
+                                  "  - Roomtune plays through the MPC, and its outputs can be recorded\n"
+                                  "  - each MPC MIDI channel that starts playing gets its own track here (\"MPC ch 1\", \"MPC ch 2\"...)\n\n"
+                                  "You can change these later in Menu > MPC.")
+                    .withButton ("Set it up", 1).withButton ("Not now", 2).withButton ("Don't ask again", 3)
+                    .withAssociatedComponent (this);
+    juce::AlertWindow::showAsync (opts, [this] (int r) {
+        if (r == 1) setUpForMpc();
+        else if (r == 3) { appSettings().setValue ("mpcSetupNever", true); appSettings().saveIfNeeded(); }
+    });
+}
+
+void StudioView::setUpForMpc()
+{
+    st.setFollowMidiClock (true);
+    st.setAutoMpcChannels (true);
+    appSettings().setValue ("followMidiClock", true);
+    appSettings().setValue ("autoMpcChannels", true);
+    appSettings().setValue ("mpcSetupDone", true);
+    appSettings().saveIfNeeded();
+    useMpcSoundCard();
+}
+
 void StudioView::mpcHelp()
 {
     juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Using your MPC with Roomtune",
@@ -3212,6 +3249,8 @@ void StudioView::mpcHelp()
         "In Roomtune: Menu > MPC > Use the MPC as the sound card. Send the MPC's tracks to its USB outputs, then in Roomtune "
         "set an audio track's input to those outputs and turn on MON to hear them, or R to record them. Roomtune's own "
         "sound plays out through the MPC.\n\n"
+        "Or let Roomtune do it: with Menu > MPC > New MPC channels get their own track, each MPC channel that starts "
+        "playing gets a new track here by itself.\n\n"
         "3. The MPC leads the tempo\n"
         "On the MPC, turn on sending MIDI clock to the USB port (in its sync settings). In Roomtune: Menu > MPC > Follow the "
         "MPC's clock. Roomtune takes the MPC's tempo, and starts, stops and jumps when the MPC does.\n\n"
@@ -3322,7 +3361,9 @@ void StudioView::showMenu()
                                                       : juce::String ("Follow the MPC's clock  (waiting for clock)"))
                                              : juce::String ("Follow the MPC's clock  (its tempo, play and stop lead)"), true, st.followMidiClock());
         mp.addItem (41, "Use the MPC as the sound card  (its sounds in, Roomtune out through it)");
+        mp.addItem (44, "New MPC channels get their own track  (\"MPC ch 5\" when channel 5 starts playing)", true, st.autoMpcChannels());
         mp.addItem (43, "One MIDI channel per track  (MPC channel 1 plays the first instrument track, 2 the second...)");
+        mp.addItem (45, "Set Roomtune up for my MPC  (all of the above)");
         mp.addSeparator();
         mp.addItem (42, "How to set up the MPC...");
         m.addSubMenu ("MPC", mp);
@@ -3349,6 +3390,12 @@ void StudioView::showMenu()
                 break;
             case 41: useMpcSoundCard(); break;
             case 42: mpcHelp(); break;
+            case 44:
+                st.setAutoMpcChannels (! st.autoMpcChannels());
+                appSettings().setValue ("autoMpcChannels", st.autoMpcChannels());
+                appSettings().saveIfNeeded();
+                break;
+            case 45: setUpForMpc(); break;
             case 43:
             {
                 st.giveTracksMidiChannels();

@@ -688,7 +688,28 @@ Click **Community** in the top bar, then sign in or create an account.
   instrument tracks channels 1, 2, 3...; set each MPC MIDI track to the same channel. Change a track's channel by
   right-clicking its header > **MIDI channel** (it works for any MIDI keyboard or controller too). A track with a
   channel records from that channel when armed; channels no track has keep playing the selected track.
+- **New MPC channels get their own track**: when an MPC MIDI channel that no track has starts playing, Roomtune
+  adds an instrument track for it ("MPC ch 5") and routes that channel there. Pick its sound or VST and play on.
+- When Roomtune recognises an MPC plugged in by USB, it asks once whether to set itself up for it (all of the above);
+  **Set Roomtune up for my MPC** does the same any time.
 - **How to set up the MPC...** lists the steps.
+
+### An MPC template for Roomtune
+
+Set this up once on the MPC and every new project is ready for Roomtune:
+
+1. Start an empty project on the MPC.
+2. Add a MIDI track for each Roomtune sound you want to play (+ next to the record button, Type: MIDI).
+3. In each track's settings (the cog), under **MIDI Routing**, set **MIDI Output Port** to the computer (USB) port
+   and **MIDI Output Channel** to 1 for the first track, 2 for the second, and so on.
+4. **Menu > Preferences > MIDI / Sync**: set **Sync Output** to **MIDI Clock** and turn on **Sync** for the USB
+   output port, so Roomtune follows the MPC's tempo.
+5. Save it: **Menu > Save > Save Project**, with **Save as Template** ticked.
+6. **Preferences > Project Load/Save**: choose the project as the **Template File** (then *New From Template*
+   uses it, and **New Project Dialog** set to *Demo/Template/Recent* offers it), or set **New Project Behavior** to
+   *User Auto Load Project* and pick it as the **User Auto Load File** to load it every time.
+
+Menu names follow Akai's MPC 3.11 guide; your MPC's screens may word them a little differently.
 
 ## Audio settings
 

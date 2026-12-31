@@ -406,18 +406,28 @@ struct Studio::Impl : private juce::ChangeListener
     }
     // the MIDI clock follower: a listener on each physical MIDI input, and a timer that acts on what came in
     MidiClockFollower clock;
-    bool following = false;
+    std::atomic<bool> following { false };
     struct ClockListen : te::PhysicalMidiInputDevice::Listener
     {
         Impl* o = nullptr; std::string name; te::PhysicalMidiInputDevice* dev = nullptr;
+        bool mpc = false;
         void handleIncomingMidiMessage (const juce::MidiMessage& m) override
         {
             const auto st = m.getRawDataSize() > 0 ? m.getRawData()[0] : 0;
             if (st == 0xf8 || st == 0xfa || st == 0xfb || st == 0xfc || st == 0xf2)
-                o->clock.handle (m, juce::Time::getMillisecondCounterHiRes() * 0.001, name);
+            {
+                if (o->following) o->clock.handle (m, juce::Time::getMillisecondCounterHiRes() * 0.001, name);
+            }
+            else if (mpc && o->autoChannels && m.isNoteOn())   // a channel no track has yet: a track gets made for it
+            {
+                const unsigned bit = 1u << (unsigned) (m.getChannel() - 1);
+                if ((o->claimedChannels.load() & bit) == 0) o->newChannels.fetch_or (bit);
+            }
         }
     };
     std::vector<std::unique_ptr<ClockListen>> clockListens;
+    std::atomic<bool> autoChannels { false };
+    std::atomic<unsigned> claimedChannels { 0 }, newChannels { 0 };   // bit c-1 = channel c
     struct ClockTimer : juce::Timer { Studio* s = nullptr; int tick = 0; void timerCallback() override { s->applyMidiClock(); } } clockTimer;
     void listenForClock (bool on)
     {
@@ -429,6 +439,7 @@ struct Studio::Impl : private juce::ChangeListener
             {
                 auto l = std::make_unique<ClockListen>();
                 l->o = this; l->name = p->getName().toStdString(); l->dev = p;
+                l->mpc = owner.isMpcPort (l->name);
                 p->addListener (l.get());
                 clockListens.push_back (std::move (l));
             }
@@ -2500,6 +2511,11 @@ void Studio::Impl::applyChannelRouting()
     for (auto* t : te::getAudioTracks (*edit))
         if (const int ch = (int) t->state.getProperty ("roomtoneMidiChannel", 0); ch >= 1 && ch <= 16 && isInstrument (t))
         { on[(size_t) ch].push_back (t); any = true; }
+    {
+        unsigned bits = 0;
+        for (int ch = 1; ch <= 16; ++ch) if (! on[(size_t) ch].empty()) bits |= 1u << (unsigned) (ch - 1);
+        claimedChannels = bits;
+    }
     if (! any && ! channelDevice (1, false)) return;   // never used: don't make the inputs
     edit->getTransport().ensureContextAllocated();
     int made = 0;
@@ -2571,9 +2587,32 @@ void Studio::setFollowMidiClock (bool on)
 {
     impl->following = on;
     impl->clock.reset();
-    impl->listenForClock (on);
+    const bool listen = impl->following || impl->autoChannels;
+    impl->listenForClock (listen);
     impl->clockTimer.s = this;
-    if (on) impl->clockTimer.startTimer (20); else impl->clockTimer.stopTimer();
+    if (listen) impl->clockTimer.startTimer (20); else impl->clockTimer.stopTimer();
+}
+
+bool Studio::isMpcPort (const std::string& name) const
+{
+    return juce::String (name).containsIgnoreCase ("MPC");
+}
+
+void Studio::setAutoMpcChannels (bool on)
+{
+    impl->autoChannels = on;
+    impl->newChannels = 0;
+    impl->applyChannelRouting();
+    setFollowMidiClock (impl->following);   // starts or stops the listener and timer as needed
+}
+
+bool Studio::autoMpcChannels() const { return impl->autoChannels; }
+
+void Studio::handleAutoChannelNote (int channel, const std::string& from)
+{
+    if (! impl->autoChannels || ! isMpcPort (from) || channel < 1 || channel > 16) return;
+    const unsigned bit = 1u << (unsigned) (channel - 1);
+    if ((impl->claimedChannels.load() & bit) == 0) impl->newChannels.fetch_or (bit);
 }
 
 bool Studio::followMidiClock() const { return impl->following; }
@@ -2591,6 +2630,16 @@ void Studio::handleClockMessage (const juce::MidiMessage& m, double seconds, con
 void Studio::applyMidiClock()
 {
     if (! impl->edit) return;
+    if (const unsigned fresh = impl->newChannels.exchange (0); fresh != 0)   // MPC channels that just started playing
+        for (int ch = 1; ch <= 16; ++ch)
+            if ((fresh & (1u << (unsigned) (ch - 1))) && (impl->claimedChannels.load() & (1u << (unsigned) (ch - 1))) == 0)
+            {
+                const int t = addInstrumentTrack ("MPC ch " + std::to_string (ch));
+                if (t < 0) continue;
+                setTrackMidiChannel (t, ch);
+                if (onAutoTrack) onAutoTrack (t, ch);
+            }
+    if (! impl->following) return;
     if (impl->following && ++impl->clockTimer.tick % 100 == 0)   // every 2 s: MIDI devices plugged in since
         if ((int) impl->clockListens.size() != (int) impl->engine.getDeviceManager().getMidiInDevices().size())
             impl->listenForClock (true);

@@ -292,6 +292,10 @@ private:
     void audioSettings();
     void useMpcSoundCard();
     void mpcHelp();
+    void checkForMpc();
+    void setUpForMpc();
+    juce::uint32 lastMpcCheck = 0;
+    bool mpcAsked = false;
     void updateScroll();
     void zoomAround (double factor, double atTime);
     juce::File songsFolder() const;

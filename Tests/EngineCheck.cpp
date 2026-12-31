@@ -251,6 +251,7 @@ int main()
             roomtone::Studio ck;
             ck.newProject (dir.getChildFile ("clock.roomtone").getFullPathName().toStdString());
             ck.setTempo (120);
+            ck.setFollowMidiClock (true);
             const double bpm = 92.0, gap = 60.0 / (bpm * 24);
             double t = 100.0;
             for (int i = 0; i < 120; ++i, t += gap + (i % 2 ? 0.0003 : -0.0003))   // a little jitter, like USB MIDI
@@ -283,6 +284,29 @@ int main()
             CHECK (again.openProject (f.getFullPathName().toStdString()));
             for (int i = 0; i < 20; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
             CHECK (again.trackMidiChannel (0) == 5 && again.tracksOnMidiChannel (5) == std::vector<int> { 0 });
+        }
+
+        {
+            // MPC channels route themselves: a new channel from the MPC makes its own track; a keyboard's doesn't
+            roomtone::Studio au;
+            au.newProject (dir.getChildFile ("auto.roomtone").getFullPathName().toStdString());
+            const int keys = au.addInstrumentTrack ("Keys");
+            au.setTrackMidiChannel (keys, 1);
+            int made = -1, madeCh = 0;
+            au.onAutoTrack = [&] (int t, int ch) { made = t; madeCh = ch; };
+            au.setAutoMpcChannels (true);
+            au.handleAutoChannelNote (1, "MPC One G2 Port 1");   // channel 1 already has Keys: nothing new
+            au.handleAutoChannelNote (5, "Some Keyboard");       // not an MPC: nothing
+            au.applyMidiClock();
+            CHECK (au.numTracks() == 1 && made < 0);
+            au.handleAutoChannelNote (5, "MPC One G2 Port 1");
+            au.handleAutoChannelNote (5, "MPC One G2 Port 1");   // the same channel again: still one track
+            au.applyMidiClock();
+            au.handleAutoChannelNote (5, "MPC One G2 Port 1");
+            au.applyMidiClock();
+            std::printf ("  MPC auto channels: %d tracks, new one '%s' on channel %d\n", au.numTracks(),
+                         made >= 0 ? au.trackInfo (made).name.c_str() : "-", made >= 0 ? au.trackMidiChannel (made) : 0);
+            CHECK (au.numTracks() == 2 && made == 1 && madeCh == 5 && au.trackMidiChannel (1) == 5 && au.trackInfo (1).name == "MPC ch 5");
         }
 
         {

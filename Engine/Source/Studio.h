@@ -370,6 +370,13 @@ public:
     int trackMidiChannel (int track) const;
     void giveTracksMidiChannels();            // instrument tracks in order get channels 1, 2, 3... (up to 16)
     std::vector<int> tracksOnMidiChannel (int channel) const;   // what an input's channel N is routed to now (tests)
+    // MPC channels route themselves: notes from an MPC on a channel no track has yet make a new instrument track
+    // ("MPC ch N") that channel plays from then on. onAutoTrack tells the app (to show and select it).
+    void setAutoMpcChannels (bool);
+    bool autoMpcChannels() const;
+    std::function<void (int track, int channel)> onAutoTrack;
+    void handleAutoChannelNote (int channel, const std::string& from);   // what the MIDI listener does (tests)
+    bool isMpcPort (const std::string& name) const;
 
     // following another machine's MIDI clock (an MPC): its tempo, start, continue, stop and song position.
     // Listens on every MIDI input (the MPC's USB port included); the song's tempo follows it while on.
