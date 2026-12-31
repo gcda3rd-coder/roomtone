@@ -416,6 +416,14 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
             sw.addItem (791, "On 1/16 notes", true, g == 16);
             m.addSubMenu (cur > 50 ? "Swing  (" + juce::String (cur) + "%)" : juce::String ("Swing"), sw);
         }
+        if (info.instrument)   // a MIDI channel of its own: an MPC track (or a keyboard split) on that channel plays it
+        {
+            juce::PopupMenu chM;
+            const int cur = view.st.trackMidiChannel (track);
+            chM.addItem (950, "None  (plays when it's selected)", true, cur == 0);
+            for (int c = 1; c <= 16; ++c) chM.addItem (950 + c, "Channel " + juce::String (c), true, cur == c);
+            m.addSubMenu (cur > 0 ? "MIDI channel  (" + juce::String (cur) + ")" : juce::String ("MIDI channel"), chM);
+        }
         {   // where the track plays to: the master or a bus
             juce::PopupMenu outM;
             const int cur = view.st.trackOutput (track);
@@ -481,6 +489,7 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
             else if (r == 2) { view.st.deleteTrack (track); view.selectedTrack = -1; }
             else if (r == 4) { const int t = view.st.duplicateTrack (track); if (t >= 0) view.selectedTrack = t; }
             else if (r == 5) sampleInstrument (view, track);
+            else if (r >= 950 && r <= 966) { view.st.setTrackMidiChannel (track, r - 950); if (view.changed) view.changed(); }
             else if (r == 800) { view.st.setTrackOutput (track, -1); if (view.changed) view.changed(); }
             else if (r == 799)
             {
@@ -3165,7 +3174,10 @@ void StudioView::mpcHelp()
         "work with a computer (as a device), in Preferences.\n\n"
         "1. The MPC plays Roomtune's sounds and your VSTs\n"
         "On the MPC, make a MIDI track and set its MIDI output to the computer (USB) port. The pads and keys then play the "
-        "Roomtune track that's selected or armed (R), like a keyboard.\n\n"
+        "Roomtune track that's selected or armed (R), like a keyboard.\n"
+        "For several at once, give each Roomtune track its own MIDI channel (Menu > MPC > One MIDI channel per track, or "
+        "right-click a track's header > MIDI channel) and set each MPC MIDI track to that channel: MPC track on channel 1 "
+        "plays the first, channel 2 the second, and so on, all together.\n\n"
         "2. Roomtune plays and records the MPC's own sounds\n"
         "In Roomtune: Menu > MPC > Use the MPC as the sound card. Send the MPC's tracks to its USB outputs, then in Roomtune "
         "set an audio track's input to those outputs and turn on MON to hear them, or R to record them. Roomtune's own "
@@ -3280,6 +3292,7 @@ void StudioView::showMenu()
                                                       : juce::String ("Follow the MPC's clock  (waiting for clock)"))
                                              : juce::String ("Follow the MPC's clock  (its tempo, play and stop lead)"), true, st.followMidiClock());
         mp.addItem (41, "Use the MPC as the sound card  (its sounds in, Roomtune out through it)");
+        mp.addItem (43, "One MIDI channel per track  (MPC channel 1 plays the first instrument track, 2 the second...)");
         mp.addSeparator();
         mp.addItem (42, "How to set up the MPC...");
         m.addSubMenu ("MPC", mp);
@@ -3306,6 +3319,19 @@ void StudioView::showMenu()
                 break;
             case 41: useMpcSoundCard(); break;
             case 42: mpcHelp(); break;
+            case 43:
+            {
+                st.giveTracksMidiChannels();
+                juce::String list;
+                for (int t = 0; t < st.numTracks(); ++t)
+                    if (const int c = st.trackMidiChannel (t); c > 0) list << "Channel " << c << ": " << juce::String (st.trackInfo (t).name) << "\n";
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "MIDI channels",
+                    list.isEmpty() ? juce::String ("There are no instrument tracks yet: add some first.")
+                                   : list + "\nOn the MPC, set each MIDI track's output to the computer port and to the channel above. "
+                                            "Change a track's channel by right-clicking its header > MIDI channel.");
+                refresh();
+                break;
+            }
             case 9: chooseLibrary(); break;
             case 10: openMastering(); break;
             case 12: sharePack(); break;

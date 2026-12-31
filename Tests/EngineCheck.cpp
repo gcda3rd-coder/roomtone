@@ -262,6 +262,30 @@ int main()
         }
 
         {
+            // MIDI channel per track: channel 1 plays Keys, channel 2 Bass, whatever is selected; saved with the song
+            roomtone::Studio mc;
+            auto f = dir.getChildFile ("chan.roomtone");
+            mc.newProject (f.getFullPathName().toStdString());
+            const int k = mc.addInstrumentTrack ("Keys"), b = mc.addInstrumentTrack ("Bass"), au = mc.addAudioTrack ("Vox");
+            mc.giveTracksMidiChannels();
+            for (int i = 0; i < 20; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (50);   // the inputs appear a moment later
+            mc.setLiveTrack (b);
+            const auto c1 = mc.tracksOnMidiChannel (1), c2 = mc.tracksOnMidiChannel (2), c3 = mc.tracksOnMidiChannel (3);
+            std::printf ("  MIDI channels: ch1 -> %d track(s), ch2 -> %d, ch3 -> %d (Keys ch %d, Bass ch %d, Vox ch %d)\n",
+                         (int) c1.size(), (int) c2.size(), (int) c3.size(), mc.trackMidiChannel (k), mc.trackMidiChannel (b), mc.trackMidiChannel (au));
+            CHECK (mc.trackMidiChannel (k) == 1 && mc.trackMidiChannel (b) == 2 && mc.trackMidiChannel (au) == 0);
+            CHECK (c1 == std::vector<int> { k } && c2 == std::vector<int> { b } && c3.empty());
+            mc.setTrackMidiChannel (k, 0);   // back to "when selected"
+            CHECK (mc.tracksOnMidiChannel (1).empty());
+            mc.setTrackMidiChannel (k, 5);
+            CHECK (mc.save());
+            roomtone::Studio again;
+            CHECK (again.openProject (f.getFullPathName().toStdString()));
+            for (int i = 0; i < 20; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            CHECK (again.trackMidiChannel (0) == 5 && again.tracksOnMidiChannel (5) == std::vector<int> { 0 });
+        }
+
+        {
             // swing per track: the off-beat 1/16 plays late, the notes themselves don't move
             auto onsetAfter = [&] (const juce::File& f, double from) {
                 juce::AudioFormatManager fm; fm.registerBasicFormats();

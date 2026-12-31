@@ -674,6 +674,10 @@ Click **Community** in the top bar, then sign in or create an account.
   set an audio track's input to them and turn on **MON** to hear them, or **R** to record them.
 - The MPC's pads play Roomtune's sounds and your VSTs: give a MIDI track on the MPC the computer (USB) port as its
   output; it plays the selected or armed track.
+- **One MIDI channel per track**: several MPC tracks play several Roomtune tracks at once. Roomtune gives its
+  instrument tracks channels 1, 2, 3...; set each MPC MIDI track to the same channel. Change a track's channel by
+  right-clicking its header > **MIDI channel** (it works for any MIDI keyboard or controller too). A track with a
+  channel records from that channel when armed; channels no track has keep playing the selected track.
 - **How to set up the MPC...** lists the steps.
 
 ## Audio settings

@@ -360,6 +360,14 @@ public:
     void tick();   // call often (the UI's timer): stops at the end of the post-roll and tidies up new recordings
     bool isPlaying() const;
 
+    // MIDI channel per track: channel N of any MIDI input (an MPC's tracks, a keyboard split) always plays this track,
+    // whichever track is selected; it records from there too. 0 = none (it plays when selected, like a keyboard).
+    // Channels no track has keep playing the selected track.
+    void setTrackMidiChannel (int track, int channel);
+    int trackMidiChannel (int track) const;
+    void giveTracksMidiChannels();            // instrument tracks in order get channels 1, 2, 3... (up to 16)
+    std::vector<int> tracksOnMidiChannel (int channel) const;   // what an input's channel N is routed to now (tests)
+
     // following another machine's MIDI clock (an MPC): its tempo, start, continue, stop and song position.
     // Listens on every MIDI input (the MPC's USB port included); the song's tempo follows it while on.
     void setFollowMidiClock (bool);

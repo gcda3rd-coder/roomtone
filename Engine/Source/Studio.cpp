@@ -134,7 +134,7 @@ struct Studio::Impl : private juce::ChangeListener
         void changeListenerCallback (juce::ChangeBroadcaster*) override
         {
             owner.dropInputMeters();
-            juce::Timer::callAfterDelay (300, [this, alive = std::weak_ptr<int> (owner.alive)] { if (! alive.expired()) owner.rearm(); });
+            juce::Timer::callAfterDelay (300, [this, alive = std::weak_ptr<int> (owner.alive)] { if (! alive.expired()) { owner.rearm(); owner.applyChannelRouting(); } });
         }
         Impl& owner;
     };
@@ -189,6 +189,35 @@ struct Studio::Impl : private juce::ChangeListener
         }
         return n;
     }
+
+    // the per-channel inputs "Roomtune ch 1..16": each passes one MIDI channel from every MIDI port
+    static juce::String channelDeviceName (int ch) { return "Roomtune ch " + juce::String (ch); }
+    static int channelOf (te::InputDevice& d)
+    {
+        const auto n = d.getName();
+        return n.startsWith ("Roomtune ch ") ? n.fromLastOccurrenceOf (" ", false, false).getIntValue() : 0;
+    }
+    te::VirtualMidiInputDevice* channelDevice (int ch, bool make)
+    {
+        auto& dm = engine.getDeviceManager();
+        auto find = [&]() -> te::VirtualMidiInputDevice* {
+            for (auto& d : dm.getMidiInDevices())
+                if (d->getName() == channelDeviceName (ch)) return dynamic_cast<te::VirtualMidiInputDevice*> (d.get());
+            return nullptr; };
+        auto* v = find();
+        if (! v && make) { dm.createVirtualMidiDevice (channelDeviceName (ch)); v = find(); }
+        if (! v) return nullptr;
+        juce::StringArray ids;   // listens to every physical MIDI port
+        for (auto& d : dm.getMidiInDevices())
+            if (dynamic_cast<te::PhysicalMidiInputDevice*> (d.get())) ids.add (d->getDeviceID());
+        if (v->getMIDIInputSourceDevices() != ids) v->setMIDIInputSourceDevices (ids);
+        for (int c = 1; c <= 16; ++c) if (v->isChannelAllowed (c) != (c == ch)) v->setChannelAllowed (c, c == ch);
+        if (! v->isEnabled()) v->setEnabled (true);
+        if (v->getMonitorMode() != te::InputDevice::MonitorMode::on) v->setMonitorMode (te::InputDevice::MonitorMode::on);
+        return v;
+    }
+    void applyChannelRouting();
+    int channelRetries = 0;
 
     te::VirtualMidiInputDevice* keyboard() const
     {
@@ -496,6 +525,7 @@ bool Studio::openProject (const std::string& path)
     impl->file = f;
     impl->edit = std::move (e);
     impl->opened();
+    impl->applyChannelRouting();   // tracks with a MIDI channel get their input back
     return true;
 }
 
@@ -1328,6 +1358,11 @@ bool Studio::setTrackArmed (int ti, bool armed)
         const bool midi = type == te::InputDevice::physicalMidiDevice || type == te::InputDevice::virtualMidiDevice;
         if (wanted == te::InputDevice::waveDevice ? type != te::InputDevice::waveDevice : ! midi)
             continue;
+        if (midi && armed)   // a track with a MIDI channel records from that channel's input; others from the rest
+        {
+            const int myCh = (int) t->state.getProperty ("roomtoneMidiChannel", 0), devCh = Impl::channelOf (in->getInputDevice());
+            if (myCh > 0 ? devCh != myCh : devCh > 0) continue;
+        }
         if (armed)
         {
             auto r = in->setTarget (t->itemID, false, &impl->undo());
@@ -1414,7 +1449,7 @@ void Studio::Impl::applyMonitoring()
         }
         const auto mm = ! anyInst || hear ? te::InputDevice::MonitorMode::on : te::InputDevice::MonitorMode::off;
         for (auto& d : engine.getDeviceManager().getMidiInDevices())
-            if (d->getMonitorMode() != mm) d->setMonitorMode (mm);
+            if (channelOf (*d) == 0 && d->getMonitorMode() != mm) d->setMonitorMode (mm);   // the channel inputs are always heard
     }
     for (auto* in : edit->getAllInputDevices())
     {
@@ -1516,6 +1551,7 @@ bool Studio::setLiveTrack (int ti)
         const auto type = in->getInputDevice().getDeviceType();
         if (type != te::InputDevice::physicalMidiDevice && type != te::InputDevice::virtualMidiDevice)
             continue;
+        if (Impl::channelOf (in->getInputDevice()) > 0) continue;   // the per-channel inputs keep their own tracks
         for (auto id : in->getTargets())   // one instrument at a time, unless a track is armed to record
             if (! in->isRecordingEnabled (id))
                 (void) in->removeTarget (id, nullptr);
@@ -2424,6 +2460,81 @@ void Studio::record()
     tr.ensureContextAllocated();
     tr.record (false);
     impl->recordStart = position();
+}
+
+void Studio::Impl::applyChannelRouting()
+{
+    if (! edit) return;
+    std::array<std::vector<te::AudioTrack*>, 17> on;
+    bool any = false;
+    for (auto* t : te::getAudioTracks (*edit))
+        if (const int ch = (int) t->state.getProperty ("roomtoneMidiChannel", 0); ch >= 1 && ch <= 16 && isInstrument (t))
+        { on[(size_t) ch].push_back (t); any = true; }
+    if (! any && ! channelDevice (1, false)) return;   // never used: don't make the inputs
+    edit->getTransport().ensureContextAllocated();
+    int made = 0;
+    for (int ch = 1; ch <= 16; ++ch) made += channelDevice (ch, any) != nullptr;
+    edit->getTransport().ensureContextAllocated();
+    int inEdit = 0;
+    for (auto* in : edit->getAllInputDevices()) inEdit += channelOf (in->getInputDevice()) > 0;
+    if (any && (made < 16 || inEdit < 16) && channelRetries++ < 20)   // the engine adds new inputs a moment later: again then
+        juce::Timer::callAfterDelay (250, [this, alive = std::weak_ptr<int> (alive)] { if (! alive.expired()) applyChannelRouting(); });
+    if (made == 16 && inEdit == 16) channelRetries = 0;
+    for (auto* in : edit->getAllInputDevices())
+    {
+        auto& d = in->getInputDevice();
+        const int ch = channelOf (d);
+        if (ch > 0)   // channel N's input plays exactly its tracks
+        {
+            for (auto id : in->getTargets())
+                if (std::find_if (on[(size_t) ch].begin(), on[(size_t) ch].end(), [id] (te::AudioTrack* t) { return t->itemID == id; }) == on[(size_t) ch].end())
+                {
+                    in->setRecordingEnabled (id, false);
+                    (void) in->removeTarget (id, nullptr);
+                }
+            for (auto* t : on[(size_t) ch]) (void) in->setTarget (t->itemID, false, nullptr);
+        }
+        else if (auto* m = dynamic_cast<te::PhysicalMidiInputDevice*> (&d))   // the ports themselves: not the claimed channels
+            for (int c = 1; c <= 16; ++c)
+                if (m->isChannelAllowed (c) != on[(size_t) c].empty()) m->setChannelAllowed (c, on[(size_t) c].empty());
+    }
+}
+
+void Studio::setTrackMidiChannel (int ti, int ch)
+{
+    auto* t = impl->track (ti);
+    if (! t || ! impl->isInstrument (t)) return;
+    t->state.setProperty ("roomtoneMidiChannel", juce::jlimit (0, 16, ch), nullptr);
+    impl->applyChannelRouting();
+    if ((bool) t->state.getProperty ("roomtoneArmed", false)) { setTrackArmed (ti, false); setTrackArmed (ti, true); }
+}
+
+int Studio::trackMidiChannel (int ti) const
+{
+    auto* t = impl->track (ti);
+    return t ? (int) t->state.getProperty ("roomtoneMidiChannel", 0) : 0;
+}
+
+void Studio::giveTracksMidiChannels()
+{
+    int ch = 1;
+    for (int ti = 0; ti < numTracks() && ch <= 16; ++ti)
+        if (impl->isInstrument (impl->track (ti)))
+            impl->track (ti)->state.setProperty ("roomtoneMidiChannel", ch++, nullptr);
+    impl->applyChannelRouting();
+}
+
+std::vector<int> Studio::tracksOnMidiChannel (int ch) const
+{
+    std::vector<int> out;
+    if (! impl->edit) return out;
+    auto all = te::getAudioTracks (*impl->edit);
+    for (auto* in : impl->edit->getAllInputDevices())
+        if (Impl::channelOf (in->getInputDevice()) == ch)
+            for (auto id : in->getTargets())
+                for (int i = 0; i < all.size(); ++i) if (all[i]->itemID == id) out.push_back (i);
+    std::sort (out.begin(), out.end());
+    return out;
 }
 
 void Studio::setFollowMidiClock (bool on)
