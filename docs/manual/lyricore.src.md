@@ -1,7 +1,7 @@
 ---
 title: Lyricore
 subtitle: Vocal Suite · The complete manual
-version: "Desktop (VST3, AU, Standalone) · iPad (AUv3) · Akai MPC · inside Roomtone · December 2026"
+version: "Desktop (VST3, AU, Standalone) · iPad (AUv3) · Akai MPC · inside Roomtune · December 2026"
 ---
 
 # Welcome
@@ -18,9 +18,9 @@ rock, world, voice-over, vintage and effects.
 | **Desktop** | Windows, macOS and Linux: VST3, AU (macOS) and a stand-alone app | In your DAW (FL Studio, Ableton Live, Cubase, Reaper, Studio Pro, Logic, MPC 3 software...) on a vocal track, or the stand-alone app with a microphone |
 | **iPad** | iPadOS, as an AUv3 plug-in inside the Lyricore app | In GarageBand, AUM, Cubasis or Logic Pro for iPad |
 | **Akai MPC** | MPC hardware (MPC OS 3.10.1 or later) and the MPC Sample | As an insert effect on the MPC, with touch pages |
-| **Inside Roomtone** | Roomtone for Windows and iPad | Effects › Vocal › Lyricore (full suite) |
+| **Inside Roomtune** | Roomtune for Windows and iPad | Effects › Vocal › Lyricore (full suite) |
 
-The desktop, iPad and Roomtone versions have the same screen, described in this manual. The MPC version uses the
+The desktop, iPad and Roomtune versions have the same screen, described in this manual. The MPC version uses the
 same sound engine with touch pages, described in *Lyricore on the MPC*.
 
 # Installing
@@ -62,12 +62,12 @@ settings and presets are kept). A free Apple ID allows at most 3 sideloaded apps
 Support**, and copy the folder to `VST2 Plugins` on the microSD card in SD Card Access mode. Lyricore runs there as a
 Knob FX.
 
-## Inside Roomtone
+## Inside Roomtune
 
 Nothing to install. On a vocal track choose **FX › + Add effect › Vocal › Lyricore (full suite)**. Its effect row
 has **Open Lyricore**. Lyricore's Key follows the song's key, and its settings are saved in the song. **Lyricore
 vocal chain** in the same menu is a simpler version: preset, amount, morph and tuning to the song's key, right in
-Roomtone's effects panel.
+Roomtune's effects panel.
 
 # Quick start
 

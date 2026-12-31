@@ -1,7 +1,7 @@
 ---
 title: AutoSampler
 subtitle: The complete manual
-version: "Windows app · inside Roomtone · December 2026"
+version: "Windows app · inside Roomtune · December 2026"
 ---
 
 # Welcome
@@ -16,14 +16,14 @@ Each sound is saved as:
 - an **MPC keygroup program** (`.xpm` with WAV files) for your Akai MPC (optional);
 - a **Decent Sampler** preset (optional);
 - a **Maschine / Maschine+** sound (optional, needs the free ConvertWithMoss);
-- a **Roomtone instrument** in My Instruments (optional).
+- a **Roomtune instrument** in My Instruments (optional).
 
 ## The versions
 
 | Version | How you get it |
 |---|---|
 | **Windows app** | `AutoSampler.zip`: unzip it anywhere and run **AutoSampler.exe**. Nothing to install |
-| **Inside Roomtone** | **Menu › AutoSampler...** in Roomtone for Windows. It's the same app, and it can add each sound to Roomtone |
+| **Inside Roomtune** | **Menu › AutoSampler...** in Roomtune for Windows. It's the same app, and it can add each sound to Roomtune |
 
 Samples you make from commercial plug-ins are for your own use. Check a plug-in's licence before you share or sell them.
 
@@ -35,7 +35,7 @@ Samples you make from commercial plug-ins are for your own use. Check a plug-in'
 2. **MIDI instrument connection**, for hardware synths only.
 3. **Notes**: which notes, how loud, how long, and mono or stereo.
 4. **Presets**: which sounds to sample, and how it moves between them.
-5. **Names and output**: the instrument's name, its type in Roomtone, and how many presets.
+5. **Names and output**: the instrument's name, its type in Roomtune, and how many presets.
 6. **The sounds you added** from the plug-in's window.
 7. **Save to** and the extra formats.
 8. **Start sampling**, **Stop**, **Test (no instrument)**, **Load settings...** and **Save settings...**
@@ -87,7 +87,7 @@ come out shorter) and slower for lower ones (so they come out longer).
 ## 4. Name it and choose the formats
 
 1. **Instrument name**: for example the plug-in's name. Each sound is named "Instrument Sound", like "My Synth Warm Pad".
-2. **Type in Roomtone**: the menu it's listed under in Roomtone (Pianos, Keys, Basses, Strings, Brass, Pads, Synths
+2. **Type in Roomtune**: the menu it's listed under in Roomtune (Pianos, Keys, Basses, Strings, Brass, Pads, Synths
    and so on). **auto (from the name)** works it out from the names.
 3. **Save to**: the folder for the results (Documents\\AutoSampler unless you change it). Use **Choose folder...**
    to change it.
@@ -95,7 +95,7 @@ come out shorter) and slower for lower ones (so they come out longer).
    - **Also make MPC keygroup programs**: an `.xpm` program and WAV files for your MPC.
    - **Also make Maschine / Maschine+ sounds**: needs the free ConvertWithMoss installed.
    - **Also write Decent Sampler presets**: for the free Decent Sampler plug-in.
-   - **Also add each sound to Roomtone**: the sound appears in Roomtone under My Instruments. Restart Roomtone if
+   - **Also add each sound to Roomtune**: the sound appears in Roomtune under My Instruments. Restart Roomtune if
      it's open.
 
 ## 5. Start, and check the results

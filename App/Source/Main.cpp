@@ -1,5 +1,6 @@
-// Roomtone Studio app.
+// Roomtune Studio Suite (the Roomtone studio app).
 #include "StudioView.h"
+#include "TitlePage.h"
 #include "RoomtoneFonts.h"
 
 namespace roomtone::ui {
@@ -8,7 +9,7 @@ class MainWindow : public juce::DocumentWindow
 {
 public:
     MainWindow (Studio& st)
-        : DocumentWindow ("Roomtone", col::bg, DocumentWindow::allButtons)
+        : DocumentWindow ("Roomtune Studio Suite", col::bg, DocumentWindow::allButtons)
     {
         view = new StudioView (st);
         setContentOwned (view, true);
@@ -25,6 +26,13 @@ public:
             if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) setBounds (d->userArea);
        #endif
         setVisible (true);
+        if (juce::SystemStats::getEnvironmentVariable ("ROOMTONE_NO_TITLE", {}) != "1")   // the opening title page
+        {
+            auto* tp = new TitlePage();   // deletes itself when it has faded
+            view->addAndMakeVisible (tp);
+            tp->setBounds (view->getLocalBounds());
+            tp->toFront (true);
+        }
     }
 
     void closeButtonPressed() override
@@ -38,7 +46,7 @@ public:
 class App : public juce::JUCEApplication
 {
 public:
-    const juce::String getApplicationName() override { return "Roomtone"; }
+    const juce::String getApplicationName() override { return "Roomtune Studio Suite"; }
     const juce::String getApplicationVersion() override { return ROOMTONE_VERSION; }
     bool moreThanOneInstanceAllowed() override { return false; }
 
@@ -133,7 +141,7 @@ public:
                 }
                 juce::AlertWindow::showMessageBoxAsync (err.isEmpty() ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,
                     "Roomtone Instruments",
-                    (done > 0 ? juce::String ("Roomtone's instruments are installed (") + juce::String (done) + " part" + (done > 1 ? "s" : "")
+                    (done > 0 ? juce::String ("Roomtune's instruments are installed (") + juce::String (done) + " part" + (done > 1 ? "s" : "")
                                   + "). They're in the sounds list now (Add track > Instrument, or a track's sound button).\n\n"
                                   "You can delete the zip files now." : juce::String())
                     + (err.isEmpty() ? juce::String() : "\nSome parts didn't unpack:\n" + err));
@@ -168,15 +176,18 @@ public:
         settings().setValue ("shortcutsFor", exe.getFullPathName());
         settings().saveIfNeeded();
         auto opts = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
-                        .withTitle ("Roomtone")
-                        .withMessage ("Put a Roomtone icon on your desktop and in the Start menu?")
+                        .withTitle ("Roomtune Studio Suite")
+                        .withMessage ("Put a Roomtune Studio Suite icon on your desktop and in the Start menu?")
                         .withButton ("Yes", 1).withButton ("No thanks", 0);
         juce::AlertWindow::showAsync (opts, [exe] (int r) {
             if (r != 1) return;
-            exe.createShortcut ("Roomtone", juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile ("Roomtone.lnk"));
+            auto desk = juce::File::getSpecialLocation (juce::File::userDesktopDirectory);
             auto start = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
                              .getChildFile ("Microsoft/Windows/Start Menu/Programs");
-            if (start.isDirectory()) exe.createShortcut ("Roomtone", start.getChildFile ("Roomtone.lnk"));
+            desk.getChildFile ("Roomtone.lnk").deleteFile();    // the icons from before the new name
+            start.getChildFile ("Roomtone.lnk").deleteFile();
+            exe.createShortcut ("Roomtune Studio Suite", desk.getChildFile ("Roomtune Studio Suite.lnk"));
+            if (start.isDirectory()) exe.createShortcut ("Roomtune Studio Suite", start.getChildFile ("Roomtune Studio Suite.lnk"));
         });
     }
    #endif

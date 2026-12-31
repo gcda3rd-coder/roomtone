@@ -6,6 +6,7 @@
 #include "HostedPlugin.h"
 #include "lyricore/modules/PitchModule.h"
 #include "BlendaPlugin.h"
+#include "MidiClock.h"
 #include <tracktion_engine/tracktion_engine.h>
 #include <map>
 #include <set>
@@ -372,7 +373,37 @@ struct Studio::Impl : private juce::ChangeListener
         l.insertPlugin (p, 0, nullptr);   // first on the master
         return dynamic_cast<EqPlugin*> (p.get());
     }
-    ~Impl() override { engine.getDeviceManager().removeChangeListener (&deviceWatch); alive.reset(); close(); }
+    // the MIDI clock follower: a listener on each physical MIDI input, and a timer that acts on what came in
+    MidiClockFollower clock;
+    bool following = false;
+    struct ClockListen : te::PhysicalMidiInputDevice::Listener
+    {
+        Impl* o = nullptr; std::string name; te::PhysicalMidiInputDevice* dev = nullptr;
+        void handleIncomingMidiMessage (const juce::MidiMessage& m) override
+        {
+            const auto st = m.getRawDataSize() > 0 ? m.getRawData()[0] : 0;
+            if (st == 0xf8 || st == 0xfa || st == 0xfb || st == 0xfc || st == 0xf2)
+                o->clock.handle (m, juce::Time::getMillisecondCounterHiRes() * 0.001, name);
+        }
+    };
+    std::vector<std::unique_ptr<ClockListen>> clockListens;
+    struct ClockTimer : juce::Timer { Studio* s = nullptr; int tick = 0; void timerCallback() override { s->applyMidiClock(); } } clockTimer;
+    void listenForClock (bool on)
+    {
+        for (auto& l : clockListens) if (l->dev) l->dev->removeListener (l.get());
+        clockListens.clear();
+        if (! on) return;
+        for (auto& d : engine.getDeviceManager().getMidiInDevices())
+            if (auto* p = dynamic_cast<te::PhysicalMidiInputDevice*> (d.get()))
+            {
+                auto l = std::make_unique<ClockListen>();
+                l->o = this; l->name = p->getName().toStdString(); l->dev = p;
+                p->addListener (l.get());
+                clockListens.push_back (std::move (l));
+            }
+    }
+
+    ~Impl() override { clockTimer.stopTimer(); listenForClock (false); engine.getDeviceManager().removeChangeListener (&deviceWatch); alive.reset(); close(); }
 
     void close()
     {
@@ -620,6 +651,52 @@ int Studio::addAudioTrack (const std::string& name)
     t->setColour (juce::Colour (kPalette[n % (int) std::size (kPalette)]));
     impl->eq (t, true);
     return n;
+}
+
+int Studio::addBusTrack (const std::string& name)
+{
+    const int n = addAudioTrack (name);
+    if (auto* t = impl->track (n))
+    {
+        t->state.setProperty ("roomtoneBus", true, &impl->edit->getUndoManager());
+        t->setColour (juce::Colour (0xff9aa4b2));
+    }
+    return n;
+}
+
+bool Studio::isBus (int ti) const
+{
+    auto* t = impl->track (ti);
+    return t && (bool) t->state.getProperty ("roomtoneBus", false);
+}
+
+bool Studio::setTrackOutput (int ti, int bus)
+{
+    auto* t = impl->track (ti);
+    if (! t) return false;
+    if (bus < 0)
+    {
+        beginEdit();
+        t->getOutput().setOutputToDefaultDevice (false);
+        return true;
+    }
+    auto* b = impl->track (bus);
+    if (! b || b == t || ! isBus (bus) || b->getOutput().feedsInto (t)) return false;   // no loops
+    beginEdit();
+    t->getOutput().setOutputToTrack (b);
+    return true;
+}
+
+int Studio::trackOutput (int ti) const
+{
+    auto* t = impl->track (ti);
+    if (! t) return -1;
+    if (auto* d = t->getOutput().getDestinationTrack())
+    {
+        auto all = te::getAudioTracks (*impl->edit);
+        return all.indexOf (d);
+    }
+    return -1;
 }
 
 namespace {
@@ -1157,6 +1234,8 @@ TrackInfo Studio::trackInfo (int ti) const
     for (auto* in : impl->edit->getAllInputDevices())
         if (in->isRecordingEnabled (t->itemID))
             info.armed = true;
+    info.bus = isBus (ti);
+    info.output = trackOutput (ti);
     return info;
 }
 
@@ -1216,7 +1295,7 @@ void Studio::setTrackSolo (int ti, bool s)
 bool Studio::setTrackArmed (int ti, bool armed)
 {
     auto* t = impl->track (ti);
-    if (! t)
+    if (! t || (armed && isBus (ti)))   // a bus records nothing itself
         return false;
     impl->edit->getTransport().ensureContextAllocated();
     const auto wanted = impl->isInstrument (t) ? te::InputDevice::physicalMidiDevice : te::InputDevice::waveDevice;
@@ -2345,6 +2424,43 @@ void Studio::record()
     tr.ensureContextAllocated();
     tr.record (false);
     impl->recordStart = position();
+}
+
+void Studio::setFollowMidiClock (bool on)
+{
+    impl->following = on;
+    impl->clock.reset();
+    impl->listenForClock (on);
+    impl->clockTimer.s = this;
+    if (on) impl->clockTimer.startTimer (20); else impl->clockTimer.stopTimer();
+}
+
+bool Studio::followMidiClock() const { return impl->following; }
+double Studio::midiClockTempo() const
+{
+    return impl->clock.clockRunning (juce::Time::getMillisecondCounterHiRes() * 0.001) ? impl->clock.tempo() : 0.0;
+}
+std::string Studio::midiClockSource() const { return impl->clock.source(); }
+
+void Studio::handleClockMessage (const juce::MidiMessage& m, double seconds, const std::string& from)
+{
+    impl->clock.handle (m, seconds, from);
+}
+
+void Studio::applyMidiClock()
+{
+    if (! impl->edit) return;
+    if (impl->following && ++impl->clockTimer.tick % 100 == 0)   // every 2 s: MIDI devices plugged in since
+        if ((int) impl->clockListens.size() != (int) impl->engine.getDeviceManager().getMidiInDevices().size())
+            impl->listenForClock (true);
+    const double b = impl->clock.tempo();
+    if (b >= 20 && b <= 400 && std::abs (b - tempo()) >= 0.1)   // the other machine leads the tempo (not an undo step)
+        impl->edit->tempoSequence.getTempos()[0]->setBpm (b);
+    const auto c = impl->clock.take();
+    if (c.stop && isPlaying()) stop();
+    if (c.songPositionBeats >= 0) setPosition (beatsToSeconds (c.songPositionBeats));
+    if (c.start) { setPosition (0); if (! isPlaying()) play(); }
+    else if (c.cont && ! isPlaying()) play();
 }
 
 bool Studio::isPlaying() const { return impl->edit && impl->edit->getTransport().isPlaying(); }

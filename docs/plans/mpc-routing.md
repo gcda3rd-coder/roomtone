@@ -1,6 +1,6 @@
-# Planned: MPC One Gen 2 <-> Roomtone routing (not started)
+# MPC One Gen 2 <-> Roomtone routing (not started)
 
-Asked for by the user on 2026-12-28; to be done later.
+Asked for by the user on 2026-12-28. Done on 2026-12-31: Menu > MPC (follow its clock, use it as the sound card, setup steps). Still possible later: MIDI channel N -> track N routing.
 
 - Hardware: Akai MPC One Gen 2 (MPC OS 3.11), connected to the PC by USB.
 - Both directions of sound:

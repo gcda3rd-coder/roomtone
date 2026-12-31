@@ -1,7 +1,7 @@
 ---
 title: Master Session
 subtitle: Mastering suite · The complete manual
-version: "VST3 (Windows, macOS, Linux) · Akai MPC · inside Roomtone · version 1.3 · December 2026"
+version: "VST3 (Windows, macOS, Linux) · Akai MPC · inside Roomtune · version 1.3 · December 2026"
 ---
 
 # Welcome
@@ -23,11 +23,11 @@ fine-tune, and Undo puts it all back.
 |---|---|---|
 | **VST3** | Windows, macOS and Linux | On your master bus in any VST3 host: MPC 3 software, Studio Pro, Ableton Live, FL Studio, Cubase, Reaper, Bitwig... |
 | **MPC** | MPC hardware (MPC OS 3.10.1 or later) and the MPC Sample | On the MPC's master or a track, with touch pages and Q-Links |
-| **Inside Roomtone** | Roomtone for Windows and iPad | On Roomtone's master: Mixer › Master › + Add effect › Mastering › Master Session |
+| **Inside Roomtune** | Roomtune for Windows and iPad | On Roomtune's master: Mixer › Master › + Add effect › Mastering › Master Session |
 
-The VST3 and Roomtone versions have the same window, described in this manual. The MPC version has the same
+The VST3 and Roomtune versions have the same window, described in this manual. The MPC version has the same
 sound engine on six function-key pages, described in *Master Session on the MPC*. Recording the master, cover
-art, titles and upload links (the Release page) need a computer, so they're on the VST3 and Roomtone versions only.
+art, titles and upload links (the Release page) need a computer, so they're on the VST3 and Roomtune versions only.
 
 # Installing
 
@@ -58,7 +58,7 @@ your master bus. It works on stereo and mono tracks too.
 Dev Enhancements (Beta) › Custom Plug-In Support** and copy it to `VST2 Plugins` on the SD card. It runs as a
 Knob FX: see *Master Session on the MPC*.
 
-## Inside Roomtone
+## Inside Roomtune
 
 Nothing to install:
 
@@ -247,7 +247,7 @@ and PSR. Aim for your target with a few dB of PLR left, so the song still has pu
 
 ![Release](img/ms_release.jpg)
 
-Everything for putting the song out (VST3 and Roomtone):
+Everything for putting the song out (VST3 and Roomtune):
 
 1. **Record the master**: press the red button and play the song from the start. It writes a 24-bit WAV of exactly
    what the master puts out, trims the silence, and stops by itself after 4 seconds of silence. It's saved in
@@ -316,7 +316,7 @@ Every other setting stays at the Master Init program on the MPC Sample.
 - **Check in mono.** Set Monitor to Mono for a moment. If the vocal or bass drops away, lower the width or turn on
   Phase safe.
 - **Don't chase loudness.** Streaming platforms turn loud masters down. Hit the platform's target and keep the punch.
-- **Latency:** Natural phase adds about 600 samples; Linear phase up to about 9,000. Your DAW (and Roomtone)
+- **Latency:** Natural phase adds about 600 samples; Linear phase up to about 9,000. Your DAW (and Roomtune)
   makes up for it on playback; use Natural phase while recording.
 
 Master Session is free (MIT licence). Built with the Steinberg VST3 SDK. VST is a registered trademark of Steinberg

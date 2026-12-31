@@ -1,10 +1,10 @@
-Roomtone Studio for Windows (early test build)
+Roomtune Studio Suite for Windows (early test build)
 ==============================================
 
-Run Roomtone.exe. Nothing to install. Windows may warn that the app is from an unknown publisher (it isn't signed):
+Run "Roomtune Studio Suite.exe". Nothing to install. Windows may warn that the app is from an unknown publisher (it isn't signed):
 click "More info" > "Run anyway".
 
-Songs are saved in Documents\Roomtone as .roomtone files.
+Songs are saved in Documents\Roomtone as .roomtone files (the same file type as before the new name).
 
 Getting started
 - "+ Track" (top right) or "+ Add track": a Voice/Audio track, an Instrument (synth with a starter chord region),
@@ -24,7 +24,7 @@ Getting started
   drag the split lines; click a band to set it, with solo/bypass and a meter per band), reverb, delay (tempo sync,
   ping-pong, tape), chorus, flanger, phaser, tremolo/auto-pan and lo-fi. Each has On/bypass, and ^ v to reorder.
 - Instruments are Blenda's 500 sounds ("+ Track" > Instrument, or the sound button on an instrument track to change
-  it). Sampled sounds (pianos, guitars, strings...) use your Blenda Library: Roomtone finds it in
+  it). Sampled sounds (pianos, guitars, strings...) use your Blenda Library: Roomtune finds it in
   Documents\Blenda\Blenda\Blenda Library (or Documents\Blenda Library); otherwise Menu > Blenda sample library.
 - Instruments: double-click an instrument region to open the piano roll (click to draw notes, drag to move,
   drag a note's right edge to change its length, right-click to delete; velocity lane below; grid and quantize).
@@ -43,7 +43,7 @@ Getting started
 Keys: Space play/stop - Ctrl+Z / Ctrl+Y undo/redo - Ctrl+S save - S split - Delete delete - Ctrl+D duplicate -
 L loop - R record - Home back to the start - Ctrl+mouse wheel zoom - Shift+mouse wheel scroll.
 
-Roomtone is free. If you'd like to support it: https://buymeacoffee.com/gcda3rd
+Roomtune is free. If you'd like to support it: https://buymeacoffee.com/gcda3rd
 
 SAMPLER
 -------
@@ -75,7 +75,7 @@ the song's key (change the key in the top bar and it follows), or a key and scal
   Style Robotic flattens vibrato for the classic effect. Transpose moves the voice in semitones,
   Formant makes it deeper (-) or brighter (+) without changing the pitch.
   Voice range: pick Low for deep voices, High for high ones if tracking wobbles.
-It adds a short delay (about 30 ms), which Roomtone compensates on playback and export.
+It adds a short delay (about 30 ms), which Roomtune compensates on playback and export.
 AutoPitch comes from Lyricore, the vocal suite by the same author.
 
 VOICE CLEANER and VOCAL RIDER
@@ -101,14 +101,14 @@ The master fader comes after mastering; the first time you add Mastering it goes
 
 AUDIO TO MIDI
 -------------
-Right-click an audio region > "Turn the melody into MIDI notes". Roomtone listens to the melody
+Right-click an audio region > "Turn the melody into MIDI notes". Roomtune listens to the melody
 (singing, humming, whistling, a bass line or a lead - one note at a time) and writes it as notes on
 a new piano track right below, in time. Change the sound with the track's sound button, or fix
 notes in the piano roll. Chords and drums can't be turned into notes this way.
 
 AUTO-MIX
 --------
-Menu > "Auto-mix". Roomtone listens to each track on its own and sets its fader so drums, bass,
+Menu > "Auto-mix". Roomtune listens to each track on its own and sets its fader so drums, bass,
 vocals and the other parts sit at usual levels, and spreads the other parts left and right.
 Tracks are recognised by their names (drum, beat, bass, vocal, voice...) and vocal effects.
 It's a starting balance - adjust by ear. Undo puts the faders back. Fader and pan moves are
@@ -123,9 +123,9 @@ Menu > Audio settings. At the top: what's open right now, a "Test sound" button 
   - Input meter not moving: pick the input device and tick its channels. On Windows also check
     Settings > Privacy & security > Microphone > "Let desktop apps access your microphone" = On.
   - Each audio track records from the input set in its right-click menu > Input.
-The first time you run Roomtone it offers to put its icon on your desktop and in the Start menu.
-Roomtone must be run from the extracted folder (right-click the zip > Extract All), not from inside
-the zip, or the Sounds and Loops folders beside Roomtone.exe aren't found.
+The first time you run Roomtune it offers to put its icon on your desktop and in the Start menu.
+Roomtune must be run from the extracted folder (right-click the zip > Extract All), not from inside
+the zip, or the Sounds and Loops folders beside "Roomtune Studio Suite.exe" aren't found.
 
 DRAG AND DROP EFFECTS
 ---------------------
@@ -138,7 +138,7 @@ MIC MOD
 FX > Vocal > Mic Mod. Set "Your mic" (for example SM7B-type dynamic) and "Sound like" (a bright
 studio condenser, a warm tube condenser, a ribbon, a radio voice...). It takes your mic's usual
 colour out and puts the other kind's in. Proximity adds or removes the close-up bass, Tube warmth
-adds a gentle tube stage, Low cut removes rumble. The curves are Roomtone's own approximations of
+adds a gentle tube stage, Low cut removes rumble. The curves are Roomtune's own approximations of
 how each kind of mic usually sounds, not measurements of any particular microphone.
 
 SPACE MAKER (sidechain, for frequency clashes)
@@ -172,12 +172,12 @@ Menu > "Share as one file (for iPad / another PC)..." saves the song and every s
 (recordings, imported audio, loops, pads, sampler sounds) as one .roomtonepack file.
 Move that file however is easiest - iCloud Drive (iCloud for Windows), OneDrive, Google Drive,
 AirDrop to a Mac, email, or a USB cable - then on the other device: Menu > Open... and pick it.
-It's unpacked into its own folder in Documents/Roomtone and opens ready to play.
+It's unpacked into its own folder in Documents/Roomtune and opens ready to play.
 Blenda instrument sounds come from each device's own Blenda sound library.
 
 BLENDA AND LYRICORE, BUILT IN
 -----------------------------
-Both apps are inside Roomtone - nothing to install:
+Both apps are inside Roomtune - nothing to install:
   - + Track > "Blenda synth": the full Blenda synth with its own screen (4 layers, all its sounds,
     sound controls, sequencer, effects). The track's "Blenda: ..." button reopens it.
   - Any instrument track: right-click its name > "Edit this sound in Blenda" opens that sound in

@@ -31,7 +31,7 @@ workflows:
           set -e
           echo "apps built:"; find build-ipad -name "*.app" -type d -not -path "*/*.app/*"
           # JUCE puts it in roomtone_app_artefacts/Release (no "iphoneos" in the path)
-          APP=$(find build-ipad -name "Roomtone.app" -type d -not -path "*/*.app/*" | head -1)
+          APP=$(find build-ipad -name "Roomtune Studio Suite.app" -type d -not -path "*/*.app/*" | head -1)
           echo "app: $APP"
           test -n "$APP"
           ls "$APP" | head -40
@@ -42,13 +42,13 @@ workflows:
           case "$MINOS" in 1[5-8].*) ;; *) echo "ERROR: the app needs iPadOS $MINOS (should be 18.0 or lower)"; exit 1;; esac
           mkdir -p ipa/Payload out
           cp -R "$APP" ipa/Payload/
-          (cd ipa && zip -qry ../out/Roomtone.ipa Payload)
+          (cd ipa && zip -qry ../out/Roomtune-Studio-Suite.ipa Payload)
           cp docs/README-iPad.txt out/
           cp docs/manual/pdf/*.pdf out/
           ls -la out
-          test $(stat -f%z out/Roomtone.ipa) -gt 1000000   # a real app, not an empty zip
+          test $(stat -f%z out/Roomtune-Studio-Suite.ipa) -gt 1000000   # a real app, not an empty zip
     artifacts:
-      - out/Roomtone.ipa
+      - out/Roomtune-Studio-Suite.ipa
       - out/README-iPad.txt
       - out/*.pdf
 

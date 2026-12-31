@@ -70,7 +70,7 @@ void SamplerPanel::showKey()
     keyLabel.setText (from.empty() ? juce::String ("key: not clear") : t == 0 ? juce::String (from) : juce::String (from) + juce::String::fromUTF8 (" \xe2\x86\x92 ") + juce::String (to),
                       juce::dontSendNotification);
     keyLabel.setTooltip (a.note >= 0 ? "The sample's note, and where the tune knob takes it"
-                         : a.keyRoot >= 0 ? "The sample's key, and where the tune knob takes it" : "Roomtone couldn't hear a clear key or note in this sample");
+                         : a.keyRoot >= 0 ? "The sample's key, and where the tune knob takes it" : "Roomtune couldn't hear a clear key or note in this sample");
 }
 
 void SamplerPanel::timerCallback()

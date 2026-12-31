@@ -212,6 +212,55 @@ int main()
         }
 
         {
+            // a bus: two tracks play into it, its effects and mute work on both, and it can't loop back
+            roomtone::Studio bu;
+            bu.newProject (dir.getChildFile ("bus.roomtone").getFullPathName().toStdString());
+            const int a = bu.addInstrumentTrack ("Keys"), b = bu.addInstrumentTrack ("Lead");
+            CHECK (bu.addMidiRegion (a, 0, 8, { { 60, 0, 8, 110 } }) && bu.addMidiRegion (b, 0, 8, { { 67, 0, 8, 110 } }));
+            const int bus = bu.addBusTrack ("Music bus");
+            CHECK (bu.isBus (bus) && ! bu.isBus (a) && bu.trackInfo (bus).bus);
+            CHECK (bu.setTrackOutput (a, bus) && bu.setTrackOutput (b, bus) && bu.trackOutput (a) == bus && bu.trackInfo (b).output == bus);
+            CHECK (! bu.setTrackOutput (bus, bus) && ! bu.setTrackOutput (a, b));   // not into itself, not into a non-bus
+            const int bus2 = bu.addBusTrack ("Second bus");
+            CHECK (bu.setTrackOutput (bus2, bus) && ! bu.setTrackOutput (bus, bus2));   // no loop: bus2 -> bus -> bus2
+            CHECK (! bu.setTrackArmed (bus, true));
+            auto lvl = [&] (const char* name) {
+                auto f = dir.getChildFile (name);
+                bu.renderTo (f.getFullPathName().toStdString());
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+                if (! r) return -1.0f;
+                juce::AudioBuffer<float> buf (2, (int) r->lengthInSamples);
+                r->read (&buf, 0, (int) r->lengthInSamples, 0, true, true);
+                return buf.getRMSLevel (0, (int) (0.5 * r->sampleRate), (int) (2 * r->sampleRate)); };
+            const float through = lvl ("bus-on.wav");
+            bu.setTrackMute (bus, true);
+            const float mutedBus = lvl ("bus-muted.wav");
+            bu.setTrackMute (bus, false);
+            bu.setTrackVolumeDb (bus, -12);
+            const float quieter = lvl ("bus-12.wav");
+            std::printf ("  bus: %.3f through it, %.4f with the bus muted, %.3f at -12 dB\n", through, mutedBus, quieter);
+            CHECK (through > 0.02f && mutedBus < 0.002f && std::abs (quieter / through - 0.25f) < 0.05f);
+            CHECK (bu.addTrackEffect (bus, "tremolo") == 0 && bu.trackEffects (bus).size() == 1);
+            CHECK (bu.addTrackEffect (roomtone::Studio::masterTrack, "tremolo") >= 0);   // and the master takes effects too
+        }
+
+        {
+            // following an MPC's MIDI clock: its tempo, start and stop, and a song-position jump
+            roomtone::Studio ck;
+            ck.newProject (dir.getChildFile ("clock.roomtone").getFullPathName().toStdString());
+            ck.setTempo (120);
+            const double bpm = 92.0, gap = 60.0 / (bpm * 24);
+            double t = 100.0;
+            for (int i = 0; i < 120; ++i, t += gap + (i % 2 ? 0.0003 : -0.0003))   // a little jitter, like USB MIDI
+                ck.handleClockMessage (juce::MidiMessage (0xf8), t, "MPC One G2");
+            ck.handleClockMessage (juce::MidiMessage (0xf2, 16 & 127, 0), t, "MPC One G2");   // song position: 16 sixteenths = bar 2
+            ck.applyMidiClock();
+            std::printf ("  MIDI clock: song at %.1f BPM (sent %.1f), position %.2f s, from %s\n", ck.tempo(), bpm, ck.position(), ck.midiClockSource().c_str());
+            CHECK (std::abs (ck.tempo() - bpm) < 0.15 && std::abs (ck.position() - ck.beatsToSeconds (4)) < 0.01 && ck.midiClockSource() == "MPC One G2");
+        }
+
+        {
             // swing per track: the off-beat 1/16 plays late, the notes themselves don't move
             auto onsetAfter = [&] (const juce::File& f, double from) {
                 juce::AudioFormatManager fm; fm.registerBasicFormats();

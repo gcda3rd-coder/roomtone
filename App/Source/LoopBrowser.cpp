@@ -39,7 +39,7 @@ void LoopBrowser::fillInstruments()
     insAll.clear();
     std::map<juce::String, std::vector<InsRow>> packs, makers;
     for (auto& snd : Studio::sounds())
-        packs[snd.pack.empty() ? juce::String ("Roomtone") : juce::String (snd.pack)].push_back ({ false, snd.name, snd.category, snd.path });
+        packs[snd.pack.empty() ? juce::String ("Roomtune") : juce::String (snd.pack)].push_back ({ false, snd.name, snd.category, snd.path });
     for (auto& u : Studio::userPlugins())
         if (u.instrument) makers[juce::String (u.maker).isEmpty() ? juce::String ("Other") : juce::String (u.maker)].push_back ({ false, u.name, u.format, "vsti:" + u.id });
     category.clear (juce::dontSendNotification);
@@ -95,7 +95,7 @@ void LoopBrowser::setMode (bool effects, bool transitions)
     hint.setText (effects ? "Drag an effect onto a track (or into its effects chain), or double-click to put it on the selected track. "
                             "In a chain, drag effects up and down to change their order."
                   : insMode ? "Drag an instrument onto a track to swap its sound (or onto empty space for a new track), or double-click "
-                              "to add it on a new track. Roomtone's sounds and yours first, then your plug-ins by maker. Star your favourites."
+                              "to add it on a new track. Roomtune's sounds and yours first, then your plug-ins by maker. Star your favourites."
                   : trMode ? "Click to hear. Drag onto a track, or double-click: risers and builds are placed to end on the next bar "
                              "after the playhead (right on the drop); impacts start at the playhead. Risers follow the song's tempo. "
                              "Click the star to keep one in your favourites."

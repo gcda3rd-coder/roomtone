@@ -386,7 +386,7 @@ void FxPanel::rebuildList()
     eqRow->onSelect = [this] { select (0); };
     rows.add (eqRow);
     addAndMakeVisible (eqRow);
-    eqRow->setVisible (track > Studio::firstClipKey);   // a clip has no EQ of its own: only the effects added to it
+    eqRow->setVisible (track > Studio::firstClipKey && track != Studio::masterTrack);   // a clip or the master: only the effects added to it
     for (int i = 0; i < (int) fx.size(); ++i)
     {
         auto* row = new ChainRow (juce::String (i + 2) + ".  " + juce::String (fx[(size_t) i].name), true, fx[(size_t) i].bypassed);
@@ -468,16 +468,19 @@ void FxPanel::paintOverChildren (juce::Graphics& g)
 void FxPanel::select (int item)
 {
     selectedItem = juce::jlimit (0, lastCount, item);
-    if (selectedItem == 0 && lastCount > 0 && track <= Studio::firstClipKey)
-        selectedItem = 1;   // a clip has no EQ row: its first effect
+    const bool noEq = track <= Studio::firstClipKey || track == Studio::masterTrack;
+    if (selectedItem == 0 && lastCount > 0 && noEq)
+        selectedItem = 1;   // a clip or the master has no EQ row: its first effect
     for (int i = 0; i < rows.size(); ++i)
         if (auto* r = dynamic_cast<ChainRow*> (rows[i])) { r->selected = i == selectedItem; r->repaint(); }
     if (editor) removeChildComponent (editor.get());
-    if (selectedItem == 0 && track <= Studio::firstClipKey)
+    if (selectedItem == 0 && noEq)
     {
         auto note = std::make_unique<juce::Label>();
-        note->setText ("Effects here work on this clip only; the rest of the track is untouched. "
-                       "Press + Add effect (reverb, delay, lo-fi, your plug-ins...). For EQ, use the track's FX button.", juce::dontSendNotification);
+        note->setText (track == Studio::masterTrack
+                         ? "Effects here work on the whole mix. Press + Add effect (Master Session, a limiter, your plug-ins...)."
+                         : "Effects here work on this clip only; the rest of the track is untouched. "
+                           "Press + Add effect (reverb, delay, lo-fi, your plug-ins...). For EQ, use the track's FX button.", juce::dontSendNotification);
         note->setJustificationType (juce::Justification::topLeft);
         note->setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.7f));
         editor = std::move (note);

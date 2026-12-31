@@ -51,26 +51,27 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          mkdir -p pkg/Roomtone
-          cp "$(find build -name 'Roomtone.exe' -type f | head -1)" pkg/Roomtone/
-          cp docs/README-Windows.txt pkg/Roomtone/
-          mkdir -p pkg/Roomtone/Manuals && cp docs/manual/pdf/*.pdf pkg/Roomtone/Manuals/
-          cp -r "$(find build -type d -path '*blenda-src/Presets' | head -1)" pkg/Roomtone/Sounds
-          test -d pkg/Roomtone/Sounds/Pianos
-          cp -r Loops pkg/Roomtone/Loops
-          cp -r Instruments pkg/Roomtone/Instruments
+          P="pkg/Roomtune Studio Suite"
+          mkdir -p "$P"
+          cp "$(find build -name 'Roomtune Studio Suite.exe' -type f | head -1)" "$P/"
+          cp docs/README-Windows.txt "$P/"
+          mkdir -p "$P/Manuals" && cp docs/manual/pdf/*.pdf "$P/Manuals/"
+          cp -r "$(find build -type d -path '*blenda-src/Presets' | head -1)" "$P/Sounds"
+          test -d "$P/Sounds/Pianos"
+          cp -r Loops "$P/Loops"
+          cp -r Instruments "$P/Instruments"
           # AutoSampler, the sampling app that comes with it (also its own download)
           if [ "$RUNNER_OS" = "Windows" ]; then
             python -m pip install -q pyinstaller numpy soundfile mido python-rtmidi sounddevice pyautogui pedalboard
             (cd AutoSampler && python -m PyInstaller --noconfirm --onedir --windowed --collect-all pedalboard --collect-all sounddevice --hidden-import mido.backends.rtmidi --name AutoSampler autosampler_app.py)
-            cp -r AutoSampler/dist/AutoSampler pkg/Roomtone/AutoSampler
-            cp AutoSampler/README.md pkg/Roomtone/AutoSampler/
-            cp "docs/manual/pdf/AutoSampler Manual.pdf" pkg/Roomtone/AutoSampler/
+            cp -r AutoSampler/dist/AutoSampler "$P/AutoSampler"
+            cp AutoSampler/README.md "$P/AutoSampler/"
+            cp "docs/manual/pdf/AutoSampler Manual.pdf" "$P/AutoSampler/"
           fi
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
-          name: Roomtone-Windows
+          name: Roomtune-Studio-Suite-Windows
           path: pkg
 
   # iPad: the effects (and later the whole app) must always build for iOS too. Compile-only for now (no iPad to
@@ -105,15 +106,15 @@ jobs:
             -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -jobs 4 build | grep -E "error|warning: unused|BUILD|\*\*" | tail -n 60
       - name: Package Roomtone.ipa
         run: |
-          APP=$(find build-ipad -name "Roomtone.app" -type d -path "*iphoneos*" | head -1)
+          APP=$(find build-ipad -name "Roomtune Studio Suite.app" -type d -path "*iphoneos*" | head -1)
           echo "app: $APP"
           test -n "$APP"
           ls "$APP" | head -20
           test -d "$APP/Sounds" && test -d "$APP/Loops"
           mkdir -p ipa/Payload
           cp -R "$APP" ipa/Payload/
-          (cd ipa && zip -qry ../Roomtone.ipa Payload)
-          mkdir -p out && mv Roomtone.ipa out/
+          (cd ipa && zip -qry ../Roomtune-Studio-Suite.ipa Payload)
+          mkdir -p out && mv Roomtune-Studio-Suite.ipa out/
           cp docs/README-iPad.txt out/ 2>/dev/null || true
           cp docs/manual/pdf/*.pdf out/ 2>/dev/null || true
           ls -la out

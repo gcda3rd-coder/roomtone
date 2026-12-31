@@ -180,7 +180,7 @@ class App:
         nm = ttk.LabelFrame(right, text="Names and output", padding=8)
         nm.pack(fill="x", pady=4)
         row(nm, "Instrument name", lambda f: ttk.Entry(f, textvariable=self.v["name"], width=28))
-        row(nm, "Type in Roomtone", lambda f: ttk.Combobox(f, textvariable=self.v["inst_type"], state="readonly", width=24,
+        row(nm, "Type in Roomtune", lambda f: ttk.Combobox(f, textvariable=self.v["inst_type"], state="readonly", width=24,
             values=["auto (from the name)", "Pianos", "Keys", "Basses", "Guitars", "Strings", "Brass", "Woodwinds", "Choirs & Vocals", "Mallets & Bells", "Plucked", "Pads", "Synths", "Drums", "FX", "Other"]))
         row(nm, "How many presets", lambda f: ttk.Entry(f, textvariable=self.v["count"], width=6), "(or list names below)")
         cap = ttk.Frame(nm)
@@ -199,7 +199,7 @@ class App:
         ttk.Checkbutton(nm, text="Also make MPC keygroup programs (.xpm + WAV, in an MPC folder)", variable=self.mpc).pack(anchor="w")
         ttk.Checkbutton(nm, text="Also make Maschine / Maschine+ sounds (.mxsnd, needs free ConvertWithMoss)", variable=self.maschine).pack(anchor="w")
         ttk.Checkbutton(nm, text="Also write Decent Sampler presets (.dspreset)", variable=self.decent).pack(anchor="w")
-        ttk.Checkbutton(nm, text="Also add each sound to Roomtone (My Instruments)", variable=self.to_roomtone).pack(anchor="w")
+        ttk.Checkbutton(nm, text="Also add each sound to Roomtune (My Instruments)", variable=self.to_roomtone).pack(anchor="w")
 
         btns = ttk.Frame(right)
         btns.pack(fill="x", pady=8)

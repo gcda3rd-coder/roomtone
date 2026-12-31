@@ -2,7 +2,7 @@
 import os, re, subprocess, sys, tempfile, html
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "pdf")
-NAMES = {"roomtone": "Roomtone Manual", "lyricore": "Lyricore Manual", "blenda": "Blenda Manual",
+NAMES = {"roomtone": "Roomtune Studio Suite Manual", "lyricore": "Lyricore Manual", "blenda": "Blenda Manual",
          "master-session": "Master Session Manual", "autosampler": "AutoSampler Manual"}
 CHROME = next(c for c in ("google-chrome", "chromium", "chromium-browser") if subprocess.run(["which", c], capture_output=True).returncode == 0)
 

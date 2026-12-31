@@ -220,9 +220,10 @@ void TrackHeader::update()
     if (! pan.isMouseButtonDown()) pan.setValue (info.pan, juce::dontSendNotification);
     const auto snd = view.st.trackSound (track);
     sound.setVisible (info.instrument);
-    input.setVisible (! info.instrument);
-    monitor.setVisible (! info.instrument);
-    if (! info.instrument)
+    input.setVisible (! info.instrument && ! info.bus);   // a bus has no input of its own: tracks play into it
+    monitor.setVisible (! info.instrument && ! info.bus);
+    arm.setVisible (! info.bus);
+    if (! info.instrument && ! info.bus)
     {
         const auto ins = view.st.audioInputs();
         const int i = view.st.trackInput (track);
@@ -344,7 +345,7 @@ void TrackHeader::itemDropped (const SourceDetails& d)
 void sampleInstrument (View& view, int track)
 {
     auto* w = new juce::AlertWindow ("Sample this instrument",
-        "Roomtone plays the instrument on this track note by note (as it sounds now: load the sound you want first), "
+        "Roomtune plays the instrument on this track note by note (as it sounds now: load the sound you want first), "
         "records each note and makes it a sound in My Instruments, for any song.\n"
         "For your own music: sounds from paid plug-ins stay under their makers' licences.", juce::MessageBoxIconType::NoIcon);
     w->addTextEditor ("name", juce::String (view.st.trackInfo (track).name) + " sampled", "Name");
@@ -378,7 +379,7 @@ void sampleInstrument (View& view, int track)
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't sample it", juce::String (err));
         else
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Done: \"" + juce::String (s.name) + "\"",
-                "It's in the sounds list under My Instruments (Add track > Roomtone instrument), saved in Documents\\Roomtone\\My Instruments.");
+                "It's in the sounds list under My Instruments (Add track > Roomtune instrument), saved in Documents\\Roomtone\\My Instruments.");
         if (view.changed) view.changed();
     }), true);
 }
@@ -415,6 +416,16 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
             sw.addItem (791, "On 1/16 notes", true, g == 16);
             m.addSubMenu (cur > 50 ? "Swing  (" + juce::String (cur) + "%)" : juce::String ("Swing"), sw);
         }
+        {   // where the track plays to: the master or a bus
+            juce::PopupMenu outM;
+            const int cur = view.st.trackOutput (track);
+            outM.addItem (800, "Master", true, cur < 0);
+            for (int t = 0; t < view.st.numTracks(); ++t)
+                if (t != track && view.st.isBus (t)) outM.addItem (801 + t, juce::String (view.st.trackInfo (t).name), true, cur == t);
+            outM.addSeparator();
+            outM.addItem (799, "New bus...");
+            m.addSubMenu (cur < 0 ? juce::String ("Plays into: Master") : "Plays into: " + juce::String (view.st.trackInfo (cur).name), outM);
+        }
         // automation: which lane is shown over the regions
         juce::PopupMenu am;
         const auto aps = view.st.automationParams (track);
@@ -443,7 +454,7 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
         am.addItem (599, "Write automation while playing (moves of faders and knobs)", true, view.st.automationWrite());
         m.addSubMenu ("Automation", am);
         m.addItem (4, "Duplicate track");
-        if (info.instrument) m.addItem (5, "Sample this instrument (make it a Roomtone sound)...");
+        if (info.instrument) m.addItem (5, "Sample this instrument (make it a Roomtune sound)...");
         m.addItem (2, "Delete track");
         if (! view.st.trackSound (track).empty() && ! view.st.isFullBlendaTrack (track) && view.st.samplerInfo (track).mode < 0)
             m.addItem (3, "Replace with Blenda (your plugins)...");
@@ -470,6 +481,22 @@ void TrackHeader::mouseDown (const juce::MouseEvent& e)
             else if (r == 2) { view.st.deleteTrack (track); view.selectedTrack = -1; }
             else if (r == 4) { const int t = view.st.duplicateTrack (track); if (t >= 0) view.selectedTrack = t; }
             else if (r == 5) sampleInstrument (view, track);
+            else if (r == 800) { view.st.setTrackOutput (track, -1); if (view.changed) view.changed(); }
+            else if (r == 799)
+            {
+                int n = 1;
+                for (int t = 0; t < view.st.numTracks(); ++t) if (view.st.isBus (t)) ++n;
+                const int b = view.st.addBusTrack ("Bus " + std::to_string (n));
+                view.st.setTrackOutput (track, b);
+                if (view.changed) view.changed();
+            }
+            else if (r >= 801 && r < 900)
+            {
+                if (! view.st.setTrackOutput (track, r - 801))
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Can't send it there",
+                                                            "That bus already plays into this track, so the sound would loop.");
+                if (view.changed) view.changed();
+            }
             else if (r >= 750 && r <= 775) { view.st.setTrackSwing (track, r - 700, view.st.trackSwingGrid (track)); if (view.changed) view.changed(); }
             else if (r == 790 || r == 791) { view.st.setTrackSwing (track, view.st.trackSwing (track), r == 790 ? 8 : 16); if (view.changed) view.changed(); }
             else if (r >= 300 && r < 400) view.st.setNoteRepeat (track, r - 300);
@@ -1080,7 +1107,7 @@ void Lane::showRegionMenu (const Region& r)
             juce::MouseCursor::hideWaitCursor();
             if (nt < 0)
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No melody found",
-                    "Roomtone couldn't hear a clear melody here. It works on one note at a time: singing, humming, a bass line or a lead, not chords or drums.");
+                    "Roomtune couldn't hear a clear melody here. It works on one note at a time: singing, humming, a bass line or a lead, not chords or drums.");
             else
             {
                 view.selectedTrack = nt;
@@ -1196,7 +1223,7 @@ void afterDrop (View& view, uint64_t id, const std::string& file)
     auto opts = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
         .withTitle ("Match it to the song?")
         .withMessage ((guessed ? juce::String ("This sample has no steady beat") + (key.empty() ? juce::String() : " (" + juce::String (key) + ")")
-                                 + ", so Roomtone takes it as being at the song's tempo now. "
+                                 + ", so Roomtune takes it as being at the song's tempo now. "
                                : "This sample is about " + juce::String (a.bpm, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " BPM ("
                                  + juce::String (a.beats, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " beats"
                                  + (key.empty() ? juce::String() : ", " + juce::String (key)) + "). ") + "The song is at "
@@ -1349,6 +1376,40 @@ MixerStrip::MixerStrip (View& v, int t) : track (t), view (v)
         else view.st.setTrackVolumeDb (track, (float) fader.getValue());
     };
     addAndMakeVisible (fader);
+    fx.setTooltip (track < 0 ? "Effects on the whole mix (the master)" : "This track's effects (EQ, reverb, your plug-ins...)");
+    fx.onClick = [this] { if (view.openEq) view.openEq (track < 0 ? Studio::masterTrack : track); };
+    fx.setColour (juce::TextButton::buttonColourId, col::line);
+    addAndMakeVisible (fx);
+    if (track >= 0)
+    {
+        out.setTooltip ("Where this track plays to: the master, or a bus");
+        out.onClick = [this] {
+            juce::PopupMenu m;
+            const int cur = view.st.trackOutput (track);
+            m.addItem (1, "Master", true, cur < 0);
+            for (int t = 0; t < view.st.numTracks(); ++t)
+                if (t != track && view.st.isBus (t))
+                    m.addItem (100 + t, juce::String (view.st.trackInfo (t).name), true, cur == t);
+            m.addSeparator();
+            m.addItem (2, "New bus...");
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&out), [this] (int r) {
+                if (r == 1) view.st.setTrackOutput (track, -1);
+                else if (r == 2)
+                {
+                    int n = 1;
+                    for (int t = 0; t < view.st.numTracks(); ++t) if (view.st.isBus (t)) ++n;
+                    const int b = view.st.addBusTrack ("Bus " + std::to_string (n));
+                    view.st.setTrackOutput (track, b);
+                }
+                else if (r >= 100 && ! view.st.setTrackOutput (track, r - 100))
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Can't send it there",
+                                                            "That bus already plays into this one, so the sound would loop.");
+                if (r > 0 && view.changed) view.changed();
+            });
+        };
+        out.setColour (juce::TextButton::buttonColourId, col::line);
+        addAndMakeVisible (out);
+    }
     if (track < 0)
     {
         master.setTooltip ("Master the song: tone, glue compression, width and loudness on the whole mix");
@@ -1376,6 +1437,7 @@ void MixerStrip::update()
     if (track < 0)
     {
         name.setText ("Master", juce::dontSendNotification);
+        fx.setButtonText (view.st.trackEffects (Studio::masterTrack).empty() ? "FX" : "FX " + juce::String ((int) view.st.trackEffects (Studio::masterTrack).size()));
         if (! fader.isMouseButtonDown()) fader.setValue (view.st.masterVolumeDb(), juce::dontSendNotification);
         return;
     }
@@ -1386,6 +1448,9 @@ void MixerStrip::update()
     if (! pan.isMouseButtonDown()) pan.setValue (info.pan, juce::dontSendNotification);
     mute.setToggleState (info.mute, juce::dontSendNotification);
     solo.setToggleState (info.solo, juce::dontSendNotification);
+    out.setButtonText (info.output < 0 ? juce::String ("Out: Master") : "Out: " + juce::String (view.st.trackInfo (info.output).name));
+    fx.setButtonText (view.st.trackEffects (track).empty() ? "FX" : "FX " + juce::String ((int) view.st.trackEffects (track).size()));
+    if (info.bus) name.setText (info.name + "  (bus)", juce::dontSendNotification);
 }
 
 void MixerStrip::paint (juce::Graphics& g)
@@ -1417,8 +1482,10 @@ void MixerStrip::resized()
 {
     auto r = getLocalBounds().reduced (8);
     name.setBounds (r.removeFromTop (20));
+    fx.setBounds (r.removeFromTop (24).reduced (2, 0)); r.removeFromTop (3);
     if (track >= 0)
     {
+        out.setBounds (r.removeFromBottom (22).reduced (2, 0)); r.removeFromBottom (3);
         auto row = r.removeFromTop (24);
         mute.setBounds (row.removeFromLeft (row.getWidth() / 2).reduced (2, 0));
         solo.setBounds (row.reduced (2, 0));
@@ -1426,9 +1493,9 @@ void MixerStrip::resized()
     }
     else
     {
-        r.removeFromTop (14);
         master.setBounds (r.removeFromTop (26).reduced (2, 0));
-        r.removeFromTop (28);
+        r.removeFromTop (15);
+        r.removeFromBottom (25);
     }
     meterArea = r.removeFromRight (14).withTrimmedBottom (22);
     fader.setBounds (r);
@@ -1475,7 +1542,7 @@ TopBar::TopBar (View& v) : view (v)
     liveButton.setTooltip ("You're in a live session: others see your changes as you make them. Click for who's here, or to leave.");
     liveButton.onClick = [this] { if (onLive) onLive(); };
     addAndMakeVisible (support);
-    support.setTooltip (juce::String::fromUTF8 ("Roomtone is free. If it helps you make music, a coffee keeps it going \xe2\x98\x95 (opens buymeacoffee.com)"));
+    support.setTooltip (juce::String::fromUTF8 ("Roomtune is free. If it helps you make music, a coffee keeps it going \xe2\x98\x95 (opens buymeacoffee.com)"));
     support.onClick = [] { juce::URL (kSupportUrl).launchInDefaultBrowser(); };
     communityButton.setTooltip ("Community: publish songs, the feed, comments, follows, remixes, and making songs together");
     samplerButton.onClick = [this] { if (onOpenSampler) onOpenSampler(); };
@@ -1650,7 +1717,7 @@ TopBar::TopBar (View& v) : view (v)
             int r = 0; bool m = false;
             if (view.st.detectKey (r, m)) view.st.setKey (r, m);
             else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Not enough to tell",
-                "Roomtone works out the key from the notes of your instrument parts and the keys in your samples and pads. "
+                "Roomtune works out the key from the notes of your instrument parts and the keys in your samples and pads. "
                 "Add some, and it sets the key by itself (until you choose one here).");
             update();
             if (view.changed) view.changed();
@@ -1825,7 +1892,7 @@ void TopBar::paint (juce::Graphics& g)
     {
         g.setColour (col::text);
         g.setFont (font (17, true));
-        g.drawText ("Roomtone", 84, 0, 100, getHeight(), juce::Justification::centredLeft);
+        g.drawText ("Roomtune", 84, 0, 100, getHeight(), juce::Justification::centredLeft);
     }
     g.setColour (juce::Colours::black.withAlpha (0.5f));
     g.drawLine (0, (float) getHeight() - 0.5f, (float) getWidth(), (float) getHeight() - 0.5f);
@@ -1882,13 +1949,14 @@ StudioView::StudioView (Studio& s) : st (s)
 {
     Studio::setDefaultMonitoring (appSettings().getBoolValue ("monitorDefault", true));   // Recording menu setting
     Studio::setCountInBars (appSettings().getIntValue ("countInBars", 0));
+    if (appSettings().getBoolValue ("followMidiClock", false)) st.setFollowMidiClock (true);
     setLookAndFeel (nullptr);
     // the first time: offer the tour (once; it's in the menu after that)
     juce::Timer::callAfterDelay (1500, [sp = juce::Component::SafePointer<StudioView> (this)] {
         if (! sp || appSettings().getBoolValue ("tourSeen", false) || std::getenv ("ROOMTONE_NO_TOUR")) return;
         appSettings().setValue ("tourSeen", true);
         appSettings().saveIfNeeded();
-        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::NoIcon, "Welcome to Roomtone",
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::NoIcon, "Welcome to Roomtune Studio Suite",
             "Want a quick tour of the studio? It takes about a minute, and it's always in Menu > Tutorial.",
             "Show me around", "Not now", sp.getComponent(),
             juce::ModalCallbackFunction::create ([sp] (int yes) { if (yes && sp) sp->startTour(); }));
@@ -2161,7 +2229,7 @@ void StudioView::refresh()
                     + "     Space play/stop  ·  Ctrl+wheel zoom  ·  Shift+wheel scroll  ·  S split  ·  Del delete  ·  Ctrl+D duplicate  ·  Alt+drag copy  ·  T tap tempo",
                     juce::dontSendNotification);
     if (auto* w = findParentComponentOfClass<juce::DocumentWindow>())
-        w->setName (name + (st.hasChanges() ? " *" : "") + " - Roomtone");
+        w->setName (name + (st.hasChanges() ? " *" : "") + " - Roomtune Studio Suite");
 }
 
 void StudioView::toggleKeys (bool on)
@@ -2637,7 +2705,7 @@ void StudioView::showAddTrack()
     juce::PopupMenu m;
     m.addSectionHeader ("Add track");
     m.addItem (1, "Voice / Audio  (record or import)");
-    m.addItem (7, "Roomtone instrument  (pianos, strings, synths, drum kits...)");
+    m.addItem (7, "Roomtune instrument  (pianos, strings, synths, drum kits...)");
     m.addItem (8, "Your VST3 / AU instrument  (on its own)");
     m.addItem (2, "Instrument  (Blenda: your VST3 / AUv3 instruments, blended)");
     m.addItem (20, "Instrument with a starter chord part");
@@ -2645,7 +2713,17 @@ void StudioView::showAddTrack()
     m.addItem (6, "Pads  (sample, chop and play - 64 pads)");
     m.addItem (5, "Sampler  (one sound across the keys)");
     m.addItem (3, "Import audio file...");
+    m.addSeparator();
+    m.addItem (9, "Bus track  (send tracks into it; its FX work on all of them)");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (top.mixerButton), [this] (int r) {
+        if (r == 9)
+        {
+            int n = 1;
+            for (int t = 0; t < st.numTracks(); ++t) if (st.isBus (t)) ++n;
+            view.selectedTrack = st.addBusTrack ("Bus " + std::to_string (n));
+            refresh();
+            return;
+        }
         // a new track starts armed (record button on) and the others are disarmed, ready to record; imported files don't
         const int before = st.numTracks();
         auto armNew = [this] (int from) {
@@ -2770,7 +2848,7 @@ void StudioView::showAddTrack()
                     {
                         st.deleteTrack (t);
                         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't import",
-                                                                f.getFileName() + " isn't an audio file Roomtone can read.");
+                                                                f.getFileName() + " isn't an audio file Roomtune can read.");
                     }
                 }
                 refresh();
@@ -2816,7 +2894,7 @@ void StudioView::openSong()
             if (f.hasFileExtension ("roomtonepack"))
             {   // a song from another device: unpacked into its own folder in Documents/Roomtone
                 if (st.importPack (f.getFullPathName().toStdString(), songsFolder().getFullPathName().toStdString()).empty())
-                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open", f.getFileName() + " isn't a Roomtone pack.");
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open", f.getFileName() + " isn't a Roomtune pack.");
             }
             else if ((endLive(), ! st.openProject (f.getFullPathName().toStdString())))
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open", f.getFileName());
@@ -2846,7 +2924,7 @@ void StudioView::sharePack()
             ok ? "Ready to share" : "Couldn't save the pack",
             ok ? f.getFileName() + " has the song and its " + juce::String (n) + " sound" + (n == 1 ? "" : "s") + " (" + juce::File::descriptionOfSizeInBytes (f.getSize()) + ").\n\n"
                  "Move it to your iPad or another PC (iCloud Drive, OneDrive, Google Drive, AirDrop, email, or a cable), "
-                 "then open it in Roomtone there: Menu > Open..."
+                 "then open it in Roomtune there: Menu > Open..."
                : juce::String ("Check there's space where you saved it."));
     });
 }
@@ -2871,8 +2949,8 @@ void StudioView::showSounds (std::function<void (std::string)> picked)
     if (all.empty())
     {
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "No instruments yet",
-            "Roomtone's instruments come as Roomtone-Instruments zip files. Put them in Documents\\Roomtone (or leave them in "
-            "Downloads) and reopen Roomtone: it unpacks them by itself and they appear here.");
+            "Roomtune's instruments come as Roomtone-Instruments zip files. Put them in Documents\\Roomtone (or leave them in "
+            "Downloads) and reopen Roomtune: it unpacks them by itself and they appear here.");
         return;
     }
     juce::PopupMenu m, favMenu;
@@ -2931,7 +3009,7 @@ void StudioView::chooseLibrary()
             p.setValue ("blendaLibrary", d.getFullPathName());
             p.saveIfNeeded();
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Sample library found",
-                "Roomtone will use " + d.getFullPathName() + ". Sounds chosen from now on use it; reopen a song to reload its sounds.");
+                "Roomtune will use " + d.getFullPathName() + ". Sounds chosen from now on use it; reopen a song to reload its sounds.");
         }
         else
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Not a Blenda library",
@@ -3046,6 +3124,58 @@ struct AudioSettings : juce::Component, juce::Timer
 };
 }
 
+// the MPC's USB audio as Roomtune's sound card (ASIO first, then Windows audio): its outputs come in as inputs
+void StudioView::useMpcSoundCard()
+{
+    auto& dm = st.audioDevices();
+    juce::String found, foundType;
+    for (auto* type : dm.getAvailableDeviceTypes())
+    {
+        type->scanForDevices();
+        for (auto& name : type->getDeviceNames (false))
+            if (name.containsIgnoreCase ("MPC") && (found.isEmpty() || type->getTypeName() == "ASIO")) { found = name; foundType = type->getTypeName(); }
+    }
+    if (found.isEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No MPC found",
+            "Roomtune can't see an MPC sound card. Connect the MPC by USB, set it to work with a computer (see Menu > MPC > "
+            "How to set up the MPC...), then try again.");
+        return;
+    }
+    dm.setCurrentAudioDeviceType (foundType, true);
+    auto setup = dm.getAudioDeviceSetup();
+    setup.outputDeviceName = found;
+    if (auto* type = dm.getCurrentDeviceTypeObject())
+        for (auto& in : type->getDeviceNames (true))
+            if (in.containsIgnoreCase ("MPC")) setup.inputDeviceName = in;
+    setup.useDefaultInputChannels = setup.useDefaultOutputChannels = true;
+    const auto err = dm.setAudioDeviceSetup (setup, true);
+    juce::AlertWindow::showMessageBoxAsync (err.isEmpty() ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,
+        err.isEmpty() ? "Using the MPC" : "The MPC didn't start",
+        err.isEmpty() ? "Roomtune now plays through " + found + " (" + foundType + "). To record or hear the MPC's own sounds, set an audio "
+                        "track's input to the MPC's outputs (the input button on the track) and turn on MON."
+                      : err + "\n\nMenu > Audio settings shows the devices Roomtune can use.");
+    refresh();
+}
+
+void StudioView::mpcHelp()
+{
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Using your MPC with Roomtune",
+        "Connect the MPC to the PC with a USB-C cable and keep the MPC in standalone mode. On the MPC, set its USB-C port to "
+        "work with a computer (as a device), in Preferences.\n\n"
+        "1. The MPC plays Roomtune's sounds and your VSTs\n"
+        "On the MPC, make a MIDI track and set its MIDI output to the computer (USB) port. The pads and keys then play the "
+        "Roomtune track that's selected or armed (R), like a keyboard.\n\n"
+        "2. Roomtune plays and records the MPC's own sounds\n"
+        "In Roomtune: Menu > MPC > Use the MPC as the sound card. Send the MPC's tracks to its USB outputs, then in Roomtune "
+        "set an audio track's input to those outputs and turn on MON to hear them, or R to record them. Roomtune's own "
+        "sound plays out through the MPC.\n\n"
+        "3. The MPC leads the tempo\n"
+        "On the MPC, turn on sending MIDI clock to the USB port (in its sync settings). In Roomtune: Menu > MPC > Follow the "
+        "MPC's clock. Roomtune takes the MPC's tempo, and starts, stops and jumps when the MPC does.\n\n"
+        "The MPC's menu names can differ between OS versions; Akai's manual for your OS has the exact places.");
+}
+
 void StudioView::audioSettings()
 {
     juce::DialogWindow::LaunchOptions o;
@@ -3086,8 +3216,8 @@ void StudioView::startTour()
     auto t = [this] (const char* n) { return std::function<juce::Component*()> ([this, n] { return top.part (n); }); };
     auto b = [] (juce::Component& c) { return std::function<juce::Component*()> ([&c] { return &c; }); };
     std::vector<Tour::Step> steps {
-        { {}, "Welcome to Roomtone", "A quick look around: about a minute. Skip it any time; it's in Menu > Tutorial whenever you want it again." },
-        { t ("add"), "Add a track", "Voice / audio to record or import, a Roomtone instrument (pianos, strings, drum kits...), Blenda with your own VST3 "
+        { {}, "Welcome to Roomtune Studio Suite", "A quick look around: about a minute. Skip it any time; it's in Menu > Tutorial whenever you want it again." },
+        { t ("add"), "Add a track", "Voice / audio to record or import, a Roomtune instrument (pianos, strings, drum kits...), Blenda with your own VST3 "
                                     "instruments, drums, pads or a sampler. You can also drag an audio file straight onto the timeline." },
         { t ("rec"), "Record", "Arm a track with its R button, pick its input (mono or stereo) and press record. The meter under its fader shows your "
                                "mic is coming in, and the take draws as you go." },
@@ -3100,7 +3230,7 @@ void StudioView::startTour()
                                          "and Effects to drag onto tracks. Click the star to keep favourites." },
         { b (top.keysButton), "Keys", "Play the selected instrument with your computer keyboard, the on-screen keys or a MIDI keyboard. "
                                       "Note repeat (down to 1/64, dotted and triplet) and chords (even chords that fit your key) are here." },
-        { b (top.samplerButton), "Sampler", "Drop in any sound: Roomtone finds its key. Play it across the keys or chop it into slices; the Tune knob "
+        { b (top.samplerButton), "Sampler", "Drop in any sound: Roomtune finds its key. Play it across the keys or chop it into slices; the Tune knob "
                                             "shows the note you land on." },
         { b (top.mixerButton), "Mixer", "Every track's fader, pan, EQ and effects, plus mastering and Auto-mix for a quick starting balance." },
         { b (scroller), "Tracks", "Right-click a track for Automation (draw volume, pan or any plug-in knob over time), Duplicate, Input, Colour, "
@@ -3143,11 +3273,22 @@ void StudioView::showMenu()
         sm.addItem (32, "Never (keep their own speed)", true, v == "never");
         m.addSubMenu ("Samples dragged in", sm);
     }
+    {   // an MPC (or any drum machine) leading: its clock, its sound card, and how to set it up
+        juce::PopupMenu mp;
+        const double b = st.midiClockTempo();
+        mp.addItem (40, st.followMidiClock() ? (b > 0 ? "Follow the MPC's clock  (now " + juce::String (b, 1) + " BPM from " + juce::String (st.midiClockSource()) + ")"
+                                                      : juce::String ("Follow the MPC's clock  (waiting for clock)"))
+                                             : juce::String ("Follow the MPC's clock  (its tempo, play and stop lead)"), true, st.followMidiClock());
+        mp.addItem (41, "Use the MPC as the sound card  (its sounds in, Roomtune out through it)");
+        mp.addSeparator();
+        mp.addItem (42, "How to set up the MPC...");
+        m.addSubMenu ("MPC", mp);
+    }
     m.addSeparator();
     m.addItem (15, "AutoSampler (sample your VST3s and hardware synths, every preset)...");
     m.addItem (14, "Tutorial (a quick tour of the studio)");
-    m.addItem (7, juce::String::fromUTF8 ("\xe2\x98\x95  Support Roomtone"));
-    m.addItem (8, "About Roomtone");
+    m.addItem (7, juce::String::fromUTF8 ("\xe2\x98\x95  Support Roomtune"));
+    m.addItem (8, "About Roomtune Studio Suite");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (top), [this] (int r) {
         switch (r)
         {
@@ -3158,6 +3299,13 @@ void StudioView::showMenu()
             case 5: exportMix(); break;
             case 16: exportStems(); break;
             case 6: audioSettings(); break;
+            case 40:
+                st.setFollowMidiClock (! st.followMidiClock());
+                appSettings().setValue ("followMidiClock", st.followMidiClock());
+                appSettings().saveIfNeeded();
+                break;
+            case 41: useMpcSoundCard(); break;
+            case 42: mpcHelp(); break;
             case 9: chooseLibrary(); break;
             case 10: openMastering(); break;
             case 12: sharePack(); break;
@@ -3169,7 +3317,7 @@ void StudioView::showMenu()
                 auto exe = dir.getChildFile ("AutoSampler").getChildFile ("AutoSampler.exe");
                 if (exe.existsAsFile()) exe.startAsProcess ("--roomtone");
                 else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "AutoSampler",
-                    "AutoSampler comes with the Windows version of Roomtone (in its AutoSampler folder). It samples your VST3 instruments "
+                    "AutoSampler comes with the Windows version of Roomtune (in its AutoSampler folder). It samples your VST3 instruments "
                     "(every preset, on its own) and hardware synths, and can add the results here under My Instruments.");
                 break;
             }
@@ -3192,9 +3340,9 @@ void StudioView::showMenu()
             }
             case 7: juce::URL (kSupportUrl).launchInDefaultBrowser(); break;
             case 8:
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Roomtone Studio",
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Roomtune Studio Suite",
                     "Version " ROOMTONE_VERSION "\nA free music studio. Built with JUCE and Tracktion Engine (GPLv3).\n\n"
-                    "Roomtone is free. If you'd like to support it: " + juce::String (kSupportUrl));
+                    "Roomtune is free. If you'd like to support it: " + juce::String (kSupportUrl));
                 break;
             default: break;
         }

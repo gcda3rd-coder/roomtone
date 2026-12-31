@@ -161,7 +161,7 @@ Result loadProfile()
     auto r = authed ("GET", "/rest/v1/profiles?select=username,display_name,is_admin&id=eq." + id, nullptr, {});
     if (r.ok())
     {
-        if (r.json.size() == 0) { r.error = "This account has no Roomtone profile"; return r; }
+        if (r.json.size() == 0) { r.error = "This account has no Roomtune profile"; return r; }
         std::lock_guard<std::mutex> g (lock);
         session.me.username = r.json[0]["username"].toString();
         session.me.displayName = r.json[0]["display_name"].toString();

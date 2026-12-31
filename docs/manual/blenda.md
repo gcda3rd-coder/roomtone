@@ -1,13 +1,13 @@
 ---
 title: Blenda
 subtitle: The instrument blender · The complete manual
-version: "Desktop (VST3, AU, Standalone) · inside Roomtone · December 2026"
+version: "Desktop (VST3, AU, Standalone) · inside Roomtune · December 2026"
 ---
 
 # Welcome
 
 Blenda plays up to four instruments at once and blends them into one sound. Put your own plug-in instruments (VST3 on
-Windows, macOS and Linux, AU on macOS, AUv3 in Roomtone for iPad) in its four slots. Then layer them, split them
+Windows, macOS and Linux, AU on macOS, AUv3 in Roomtune for iPad) in its four slots. Then layer them, split them
 across the keyboard, give each its own arpeggiator and effects, and move between them with the **Blend pad**.
 Save the whole thing as a **patch** and bring it back with one click.
 
@@ -17,7 +17,7 @@ Save the whole thing as a **patch** and bring it back with one click.
 |---|---|---|
 | **VST3 / AU** | Windows, macOS and Linux | As an instrument in your DAW (FL Studio, Ableton Live, Cubase, Reaper, Studio Pro, Logic, MPC 3 software...) |
 | **Standalone** | Windows, macOS and Linux | On its own, played from a MIDI keyboard or the on-screen keys |
-| **Inside Roomtone** | Roomtone for Windows and iPad | Add track › Instrument (Blenda), with your VST3s (Windows) or AUv3s (iPad), and Roomtone's own instruments |
+| **Inside Roomtune** | Roomtune for Windows and iPad | Add track › Instrument (Blenda), with your VST3s (Windows) or AUv3s (iPad), and Roomtune's own instruments |
 
 All the versions have the same screen, described in this manual.
 
@@ -34,10 +34,10 @@ All the versions have the same screen, described in this manual.
 The stand-alone app (`Blenda.exe` or `Blenda.app`) runs on its own: choose your MIDI keyboard and speakers in
 **Options › Audio/MIDI settings** at the top of its window.
 
-**Inside Roomtone** there's nothing to install: choose **Add track › Instrument (Blenda: your VST3 / AUv3
+**Inside Roomtune** there's nothing to install: choose **Add track › Instrument (Blenda: your VST3 / AUv3
 instruments, blended)**. The track's **Open Blenda** button reopens Blenda's screen. Right-click any instrument
 track and choose **Replace with Blenda (your plugins)** to turn it into a Blenda track and keep its notes. In
-Roomtone, Blenda's slots can also play Roomtone's own instruments, and its tempo follows the song.
+Roomtune, Blenda's slots can also play Roomtune's own instruments, and its tempo follows the song.
 
 # Quick start
 
@@ -55,7 +55,7 @@ Roomtone, Blenda's slots can also play Roomtone's own instruments, and its tempo
 1. **Main volume** for everything Blenda plays.
 2. **Patch**: the four slots with their instruments and all their settings. Click the name for your patches, or use
    the arrows for the next and previous one. **SAVE** keeps it, **NEW** starts again with four empty slots.
-3. **BPM**: the tempo the arpeggiators and synced delays follow. In a DAW and in Roomtone it follows the song.
+3. **BPM**: the tempo the arpeggiators and synced delays follow. In a DAW and in Roomtune it follows the song.
 4. **The four slots.** Click a slot to select it; the slot's switch turns it on or off. Double-click a slot to open the
    instrument's own window. Right-click it for the slot menu.
 5. **The selected slot's settings**: **VOL**, **PAN** and **TRANSPOSE**, its sends to the shared **FX1 REVERB** and
@@ -78,7 +78,7 @@ Right-click a slot:
 |---|---|
 | Open the plugin's window | The instrument's own screen, to choose its sounds and edit them |
 | Choose a plugin... | Pick an instrument, also from your recently used ones |
-| (Roomtone's instruments) | Inside Roomtone: put one of Roomtone's own instruments in the slot |
+| (Roomtune's instruments) | Inside Roomtune: put one of Roomtune's own instruments in the slot |
 | Save slot preset... | Keeps this slot: the instrument, its sound and the slot's settings |
 | Load slot preset... | Brings back a slot preset |
 | Clear slot | Empties the slot |
@@ -119,7 +119,7 @@ The Blend pad mixes the four slots by where the dot is. Each slot has a corner: 
 the dot is to its corner. In the middle, all four play equally.
 
 - **GLIDE** sets how smoothly the mix moves when the dot jumps.
-- **BLEND X** and **BLEND Y** at the bottom are the dot's position. Automate them in your DAW (or in Roomtone) to
+- **BLEND X** and **BLEND Y** at the bottom are the dot's position. Automate them in your DAW (or in Roomtune) to
   move between sounds as the song plays.
 
 ## Sequence

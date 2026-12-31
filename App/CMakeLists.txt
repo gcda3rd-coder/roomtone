@@ -3,10 +3,10 @@ set(ROOMTONE_APP_SOURCES Source/Main.cpp Source/StudioView.cpp Source/EqPanel.cp
 if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # the iPad app: Roomtone's sounds and loops inside it; its songs in Files > On My iPad > Roomtone
     juce_add_gui_app(roomtone_app
-        PRODUCT_NAME "Roomtone"
+        PRODUCT_NAME "Roomtune Studio Suite"
         BUNDLE_ID "org.roomtone.studio"
         VERSION ${PROJECT_VERSION}
-        COMPANY_NAME "Roomtone"
+        COMPANY_NAME "Roomtune"
         MICROPHONE_PERMISSION_ENABLED TRUE
         MICROPHONE_PERMISSION_TEXT "Roomtone records your voice and instruments."
         FILE_SHARING_ENABLED TRUE
@@ -58,8 +58,8 @@ endif()
 target_compile_definitions(roomtone_app PRIVATE ROOMTONE_COMMUNITY_URL="${ROOMTONE_COMMUNITY_URL}" ROOMTONE_COMMUNITY_KEY="${ROOMTONE_COMMUNITY_KEY}")
 target_compile_definitions(roomtone_app PRIVATE ROOMTONE_VERSION="${PROJECT_VERSION}" ROOMTONE_BLENDA_PRESETS="${ROOMTONE_BLENDA_PRESETS}" ROOMTONE_LOOPS="${CMAKE_SOURCE_DIR}/Loops" ROOMTONE_INSTRUMENTS="${CMAKE_SOURCE_DIR}/Instruments" ROOMTONE_TRANSITIONS="${CMAKE_SOURCE_DIR}/Transitions")
 set_target_properties(roomtone_app PROPERTIES
-    OUTPUT_NAME "Roomtone"
-    MACOSX_BUNDLE_BUNDLE_NAME "Roomtone"
+    OUTPUT_NAME "Roomtune Studio Suite"
+    MACOSX_BUNDLE_BUNDLE_NAME "Roomtune Studio Suite"
     MACOSX_BUNDLE_GUI_IDENTIFIER "org.roomtone.studio"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")

@@ -181,7 +181,7 @@ private:
     juce::Label name;
     juce::Slider fader { juce::Slider::LinearVertical, juce::Slider::TextBoxBelow },
                  pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
-    juce::TextButton mute { "M" }, solo { "S" }, master { "Master" };
+    juce::TextButton mute { "M" }, solo { "S" }, master { "Master" }, fx { "FX" }, out { "Out: Master" };
     juce::Rectangle<int> meterArea;
     Level level;
 };
@@ -209,7 +209,7 @@ struct IconButton : juce::TextButton
     juce::Colour iconColour { col::text };
 };
 
-// "Support Roomtone": a coffee-yellow button that's easy to find
+// "Support Roomtune": a coffee-yellow button that's easy to find
 struct SupportButton : juce::Button
 {
     SupportButton() : juce::Button ("Support") {}
@@ -290,6 +290,8 @@ private:
     void chooseLibrary();
     void showSounds (std::function<void (std::string)> picked);
     void audioSettings();
+    void useMpcSoundCard();
+    void mpcHelp();
     void updateScroll();
     void zoomAround (double factor, double atTime);
     juce::File songsFolder() const;

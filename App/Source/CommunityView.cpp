@@ -688,7 +688,7 @@ struct ProjectRow : juce::Component
         const auto pid = id;
         auto* v = &view;
         Ask::show ("Add someone to \"" + proj["title"].toString() + "\"",
-                   "Their Roomtone username. Editors can send new versions; listeners can only open them.",
+                   "Their Roomtune username. Editors can send new versions; listeners can only open them.",
                    { { "who", "Username", "" }, { "listen", "Can only listen (not send changes)", "0", false, false, true } }, "Add",
                    [pid, v] (auto f) {
                        rpc ("add_member", obj ({ { "p", pid }, { "who", f["who"].trim().trimCharactersAtStart ("@") },
@@ -883,9 +883,9 @@ void CommunityView::showServerSetup()
         {
             g.setColour (col::dim);
             g.setFont (font (13.5f));
-            g.drawFittedText ("Roomtone's community runs on a small free server that the community's admin sets up once "
+            g.drawFittedText ("Roomtune's community runs on a small free server that the community's admin sets up once "
                               "(see Community/README.md). If someone invited you, they'll give you these two lines, or your "
-                              "copy of Roomtone already has them built in.", getLocalBounds().removeFromTop (90), juce::Justification::topLeft, 5);
+                              "copy of Roomtune already has them built in.", getLocalBounds().removeFromTop (90), juce::Justification::topLeft, 5);
         }
         void resized() override
         {
@@ -1343,7 +1343,7 @@ void CommunityView::loadInvites()
             rpc ("create_invite", obj ({ { "for_whom", f["note"].trim() } }), [sp] (const Result& r) {
                 if (! r.ok()) { problem ("Couldn't make one", r.error); return; }
                 const auto code = r.json.toString();
-                juce::String text = "Join me on Roomtone!\n1. Get Roomtone: https://github.com/gcda3rd-coder/roomtone (Downloads)\n"
+                juce::String text = "Join me on Roomtune!\n1. Get Roomtune: https://github.com/gcda3rd-coder/roomtone (Downloads)\n"
                                     "2. Open it: Menu > Community > \"New here? Create an account\"\n3. Invite code: " + code;
                 if (! builtInServer())
                     text << "\n4. If it asks for the server: " << serverUrl() << "\n   key: " << serverKey();
@@ -1426,7 +1426,7 @@ void CommunityView::chooseCover (const juce::String& songId)
         const auto src = fc.getResult();
         if (! sp || ! src.existsAsFile()) return;
         const auto pic = squarePicture (src, 600);
-        if (! pic.existsAsFile()) { problem ("Can't use this picture", "Roomtone reads JPEG, PNG, GIF and BMP pictures."); return; }
+        if (! pic.existsAsFile()) { problem ("Can't use this picture", "Roomtune reads JPEG, PNG, GIF and BMP pictures."); return; }
         sp->setStatus ("Uploading the cover...", false);
         const auto path = me().id + "/" + uuid() + "-cover.jpg";
         get ("songs?select=cover_path&id=eq." + songId, [sp, pic, path, songId] (const Result& old) {
@@ -1454,7 +1454,7 @@ void CommunityView::changePicture()
         const auto src = fc.getResult();
         if (! sp || ! src.existsAsFile()) return;
         const auto pic = squarePicture (src);
-        if (! pic.existsAsFile()) { problem ("Can't use this picture", "Roomtone reads JPEG, PNG, GIF and BMP pictures."); return; }
+        if (! pic.existsAsFile()) { problem ("Can't use this picture", "Roomtune reads JPEG, PNG, GIF and BMP pictures."); return; }
         sp->setStatus ("Uploading your picture...", false);
         const auto path = me().id + "/" + uuid() + ".jpg";
         get ("profiles?select=avatar_path&id=eq." + me().id, [sp, pic, path] (const Result& old) {
@@ -1677,7 +1677,7 @@ void CommunityView::postVideo()
         const auto f = fc.getResult();
         if (! sp || ! f.existsAsFile()) return;
         const double secs = video::durationSeconds (f);
-        if (secs <= 0) { problem ("Can't use this video", "Roomtone reads MP4 and MOV videos (from phones and most cameras)."); return; }
+        if (secs <= 0) { problem ("Can't use this video", "Roomtune reads MP4 and MOV videos (from phones and most cameras)."); return; }
         if (secs > video::kMaxSeconds)
         {
             problem ("That's " + mmssShort (secs) + " long", "Videos can be up to 30 seconds. Trim it first (the Photos app or your phone can), then post it.");

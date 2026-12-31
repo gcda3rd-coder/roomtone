@@ -250,7 +250,7 @@ void PadsPanel::sample()
         sampleBtn.setButtonText ("Sample");
         if (f.empty())
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Nothing recorded",
-                "Roomtone didn't hear anything. Check the input (Menu > Audio settings shows a live input meter).");
+                "Roomtune didn't hear anything. Check the input (Menu > Audio settings shows a live input meter).");
         if (view.changed) view.changed();
         refresh();
         return;

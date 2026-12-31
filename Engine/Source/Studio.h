@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-namespace juce { class AudioDeviceManager; }
+namespace juce { class AudioDeviceManager; class MidiMessage; }
 
 namespace juce { class AudioProcessor; }
 
@@ -29,6 +29,8 @@ struct TrackInfo
     bool instrument = false;
     float volumeDb = 0, pan = 0;
     bool mute = false, solo = false, armed = false;
+    bool bus = false;    // a bus: no clips of its own, other tracks play into it (its effects work on all of them)
+    int output = -1;     // where the track plays to: -1 the master, else the index of a bus track
 };
 
 struct Region
@@ -108,6 +110,11 @@ public:
 
     // tracks
     int addAudioTrack (const std::string& name);                        // returns track index
+    int addBusTrack (const std::string& name);                          // a bus: send tracks to it with setTrackOutput
+    // where a track plays to: -1 the master, or a bus track. Refused (false) if it would loop back on itself.
+    bool setTrackOutput (int track, int busTrack);
+    int trackOutput (int track) const;
+    bool isBus (int track) const;
     int addInstrumentTrack (const std::string& name, const std::string& soundPath = {});   // a Blenda sound (preset file)
     // Blenda: the sounds (preset .json files in <folder>/<Category>/) and the sample library they use
     static bool setSoundsFolder (const std::string& dir);
@@ -352,6 +359,15 @@ public:
     void tidyNewRecordings (const std::vector<uint64_t>& regionsThatWereThere);   // what tick() does after a recording (for tests)
     void tick();   // call often (the UI's timer): stops at the end of the post-roll and tidies up new recordings
     bool isPlaying() const;
+
+    // following another machine's MIDI clock (an MPC): its tempo, start, continue, stop and song position.
+    // Listens on every MIDI input (the MPC's USB port included); the song's tempo follows it while on.
+    void setFollowMidiClock (bool);
+    bool followMidiClock() const;
+    double midiClockTempo() const;            // 0 = no clock coming in
+    std::string midiClockSource() const;      // the port it comes from
+    void handleClockMessage (const juce::MidiMessage&, double seconds, const std::string& from);   // (tests)
+    void applyMidiClock();                    // acts on what came in (the app runs it ~50 times a second)
     bool isRecording() const;
     double position() const;
     void setPosition (double seconds);

@@ -612,7 +612,7 @@ def add_to_roomtone(cfg, name, inst, release, layers):
     pdir = os.path.join(rt, "Presets", "My Instruments")
     os.makedirs(pdir, exist_ok=True)
     json.dump(preset, open(os.path.join(pdir, full + ".json"), "w"), indent=1)
-    print(f"     + in Roomtone as '{full}' (My Instruments)")
+    print(f"     + in Roomtune as '{full}' (My Instruments)")
 
 
 def vstpresets(folder):

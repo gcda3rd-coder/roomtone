@@ -1,12 +1,12 @@
 ---
-title: Roomtone
+title: Roomtune Studio Suite
 subtitle: The complete manual
-version: "For Roomtone on Windows and iPad · December 2026"
+version: "For Roomtune Studio Suite on Windows and iPad · December 2026"
 ---
 
 # Welcome
 
-Roomtone is a free music studio for Windows and iPad. You can record your voice and instruments, play and
+Roomtune Studio Suite (Roomtune for short; it used to be called Roomtone) is a free music studio for Windows and iPad. You can record your voice and instruments, play and
 program instruments, make beats, mix with professional effects and master the finished song in one app.
 
 Several of the author's other programs are built in:
@@ -24,18 +24,18 @@ have separate manuals of their own for their stand-alone versions.
 
 **Windows**
 
-1. Right-click `Roomtone-Windows.zip` and choose **Extract All**. Run Roomtone from the extracted folder, not
+1. Right-click `Roomtune-Studio-Suite-Windows.zip` and choose **Extract All**. Run Roomtune from the extracted folder, not
    from inside the zip, otherwise it can't find its Sounds and Loops folders.
-2. Open the folder and run **Roomtone.exe**. Nothing else needs installing. Windows may warn that the app comes
+2. Open the folder and run **Roomtune Studio Suite.exe**. Nothing else needs installing. Windows may warn that the app comes
    from an unknown publisher: click **More info**, then **Run anyway**.
-3. The first time it runs, Roomtone offers to put its icon on your desktop and in the Start menu.
+3. The first time it runs, Roomtune offers to put its icon on your desktop and in the Start menu.
 
 Your songs are saved in **Documents\\Roomtone** as `.roomtone` files.
 
 **iPad**
 
 1. Connect the iPad to your PC with a cable and open Sideloadly.
-2. Drag `Roomtone.ipa` into Sideloadly, enter your Apple ID and press **Start**.
+2. Drag `Roomtune-Studio-Suite.ipa` into Sideloadly, enter your Apple ID and press **Start**.
 3. On the iPad: **Settings › General › VPN & Device Management ›** your Apple ID **› Trust**. On iPadOS 16 and
    later, also turn on **Settings › Privacy & Security › Developer Mode** and restart.
 4. With a free Apple ID the app has to be installed again with Sideloadly every 7 days. Your songs stay on
@@ -46,7 +46,7 @@ still on the track, clip or pad for half a second.
 
 ## The quick tour
 
-The first time you start Roomtone it offers a one-minute tour of the studio. You can take it again at any time
+The first time you start Roomtune it offers a one-minute tour of the studio. You can take it again at any time
 from **Menu › Tutorial**.
 
 # The studio at a glance
@@ -107,8 +107,9 @@ Everything is in the **Menu**:
   audio, loops, pads, sampler sounds) as one `.roomtonepack` file. Move it however is easiest (iCloud Drive,
   OneDrive, Google Drive, AirDrop, email or a USB cable), then on the other device choose **Menu › Open...**
   and pick it. It's unpacked into its own folder in Documents/Roomtone and opens ready to play.
-- **Export mix (WAV)...** writes the finished song as a WAV file.
-- **Samples dragged in**: what Roomtone does with audio you drag onto a track: **Ask each time**, **Always
+- **Export mix (WAV)...** writes the finished song as a WAV file (what you hear: muted tracks are left out, and with a track soloed only the soloed ones).
+- **Export stems (one WAV per track)...** writes each track as its own WAV file in a "<song> Stems" folder.
+- **Samples dragged in**: what Roomtune does with audio you drag onto a track: **Ask each time**, **Always
   stretch to the song's tempo**, or **Never** (keep its own speed).
 
 ## Tempo, key and time signature
@@ -127,7 +128,7 @@ Click **Add track** (top bar or below the tracks):
 | Track | What it's for |
 |---|---|
 | Voice / Audio | Recording your voice or any instrument through a microphone or audio interface, or importing audio |
-| Roomtone instrument | Roomtone's own instruments: pianos, strings, brass, basses, synths, drum kits and more |
+| Roomtune instrument | Roomtune's own instruments: pianos, strings, brass, basses, synths, drum kits and more |
 | Your VST3 / AU instrument | One of your own plug-in instruments, on its own |
 | Instrument (Blenda) | Up to four of your own instruments, blended together (see *Blenda*) |
 | Instrument with a starter chord part | An instrument track with a chord progression already on it |
@@ -161,13 +162,17 @@ Right-click a track's header for:
 - **Input** (audio tracks): the input it records from
 - **Automation**: show a lane for the volume, pan or any knob of the track's instrument or effects, and
   **Write automation while playing**. See *Automation*.
-- **Sample this instrument (make it a Roomtone sound)...** records the track's instrument note by note and adds
+- **Sample this instrument (make it a Roomtune sound)...** records the track's instrument note by note and adds
   it to your sounds under My Instruments.
 - **Replace with Blenda (your plugins)...** turns the track into a Blenda track and keeps its notes.
 
 # Clips
 
 A clip is one piece of audio or notes on a track.
+
+**The grid.** Click the snap button in the top bar (it shows the grid, such as **1/16**) to turn snapping on or
+off and to choose the grid for the whole song: 1 bar, 1/2 down to 1/64, dotted and triplet. Clips snap to it, and
+the piano roll, the step grid and Quantize start with it.
 
 - **Move** a clip by dragging it, also onto another track. Hold **Alt** while dragging to copy it.
 - **Trim** it by dragging its left or right edge. On a loop, drag the right edge further to repeat the loop.
@@ -182,7 +187,7 @@ Right-click a clip for more:
 | Menu item | What it does |
 |---|---|
 | Split at playhead, Duplicate, Delete | As above |
-| Effects on this clip only... | Effects that work on just this clip, not the whole track |
+| Effects on this clip only... | Effects that work on just this clip, not the whole track (also the **FX** button on every clip, audio or MIDI) |
 | Play from here | Starts playing from where you clicked |
 | Match to the song's tempo (stretch) | The clip follows the song's tempo |
 | Play at its own speed | The clip stops following the song's tempo |
@@ -219,12 +224,16 @@ Click **OVR** in the top bar:
 | Low-latency monitoring | Bypasses plug-ins that add delay while you record |
 | Write automation | Moving faders and knobs while playing records the moves |
 | Monitoring on for tracks | Hear what you play or sing through armed tracks. On by default |
+| Count-in before recording | Off, 1, 2, 4 or 8 bars of click before recording starts (works from bar 1; not part of the take) |
+| Metronome | The click while playing and recording (the same as the metronome button) |
+| Metronome only while recording | The click while recording, not while you just play the song |
+| Metronome volume | 25 %, 50 %, 75 % or 100 % |
 
 # Instruments
 
-## Roomtone instruments and the browser
+## Roomtune instruments and the browser
 
-Click **Browse** in the top bar. The **Instruments** tab lists every instrument by type: Roomtone's own
+Click **Browse** in the top bar. The **Instruments** tab lists every instrument by type: Roomtune's own
 instruments, the ones you made (My Instruments), and your plug-in instruments by their maker.
 
 ![Browse: Instruments](img/rt_browse.jpg){width=34%} ![Browse: Transitions](img/rt_browse_tr.jpg){width=34%}
@@ -237,7 +246,7 @@ instruments, the ones you made (My Instruments), and your plug-in instruments by
   the change in your song. They follow the song's tempo, except one-shots like impacts.
 
 Instruments you make with AutoSampler, or with **Sample this instrument**, are listed under **My Instruments**,
-sorted by type. Roomtone works out the type from the name (for example, a name with "Brass" in it goes under
+sorted by type. Roomtune works out the type from the name (for example, a name with "Brass" in it goes under
 Brass). You can also choose the type in AutoSampler.
 
 ## The piano roll
@@ -306,6 +315,12 @@ Change the kit with the track's sound button.
 - Right-click a pad to load, sample onto it, copy it to another pad or clear it.
 - **Make a beat**: double-click the pad track's clip for a step grid with a row per pad, or arm the track, press
   Record and play the pads.
+- **Tempo and key**: each pad shows the tempo and key Roomtune hears in its sound.
+- **Warp** makes a pad follow the song's tempo: turn the tempo up and the sound stretches to match, at the same
+  pitch. With Warp on, **Tune** changes the pitch and keeps the length.
+- **Poly** lets a pad play over itself instead of cutting itself off.
+- **Choose several pads**: Ctrl-click pads one by one, Shift-click a range, or right-click a pad > *Choose every
+  pad in this bank* / *Choose every pad with a sound*. Changes (a choke group, Tune, Warp...) go to all of them.
 
 Sampled sounds are saved in a **Samples** folder next to the song.
 
@@ -327,8 +342,23 @@ Click **Mixer** in the top bar:
 
 ![The mixer](img/rt_mixer.jpg)
 
-Every track has a fader, pan, mute and solo and a level meter. The **Master** strip on the right controls the
-whole mix; its **Master** button opens the master's effects, where Master Session goes.
+Every track has a fader, pan, mute and solo and a level meter, an **FX** button for its effects (it shows how many
+it has) and an **Out** button: where the track plays to, the master or a bus. The **Master** strip on the right
+controls the whole mix; its **FX** button opens the effects on the whole mix (Master Session goes there) and its
+**Master** button masters the song.
+
+## Bus tracks
+
+A bus is a track other tracks play into, so one set of effects and one fader work on all of them: a drum bus,
+a vocal bus, a reverb shared by several tracks. **Add track › Bus track**, or a track's **Out › New bus...**.
+Send tracks to it with their **Out** button (or *Plays into* in the track menu). A bus has no clips or recording of
+its own. Roomtune won't let buses play into each other in a loop.
+
+## Swing
+
+Each instrument, drum and pad track has its own swing: right-click the track header > **Swing** (or the Swing menu
+on the step grid). 50 % is straight, 75 % is full swing, on 1/8 or 1/16 notes. The notes stay where they are; the
+off-beats play late, as on an MPC.
 
 ## Auto-mix
 
@@ -388,7 +418,7 @@ and scan...** if they're somewhere unusual.
   changing the pitch.
 - **Voice range**: pick Low for deep voices and High for high ones if the tracking wobbles.
 
-It adds a short delay (about 30 ms), which Roomtone makes up for on playback and export.
+It adds a short delay (about 30 ms), which Roomtune makes up for on playback and export.
 
 **Voice cleaner** takes hiss and background noise out (**Noise reduction**; raise **Smoothness** if it sounds
 watery), steady room or air-conditioner noise (**Room noise**), the echo of a bare room (**De-reverb**) and mains
@@ -402,7 +432,7 @@ the **Target** level, by up to **Range** dB. **Ignore below** keeps it from lift
 **Mic Mod** makes your microphone sound like another kind. Set **Your mic** (for example an SM7B-type dynamic)
 and **Sound like** (a bright studio condenser, a warm tube condenser, a ribbon, a radio voice...). **Proximity**
 adds or removes the close-up bass, **Tube warmth** adds a gentle tube stage and **Low cut** removes rumble. The
-curves are Roomtone's own approximations of how each kind of microphone usually sounds, not measurements of any
+curves are Roomtune's own approximations of how each kind of microphone usually sounds, not measurements of any
 particular microphone.
 
 For the full vocal suite, see *Lyricore* below.
@@ -436,17 +466,17 @@ clear without turning the backing down.
 # Lyricore, the vocal suite
 
 Lyricore is a complete vocal chain: pitch correction, clean-up, EQ and de-essing, two compressors, colour,
-delay and reverb, and the Morph Wheel that moves the whole sound between styles. It's built into Roomtone; its own
+delay and reverb, and the Morph Wheel that moves the whole sound between styles. It's built into Roomtune; its own
 manual covers the stand-alone and iPad versions.
 
-**In Roomtone** there are two ways to use it, both under **+ Add effect › Vocal**:
+**In Roomtune** there are two ways to use it, both under **+ Add effect › Vocal**:
 
 - **Lyricore (full suite)**: Lyricore's whole screen, with every module, its presets and the Morph Wheel. Its
   effect row has **Open Lyricore**.
 - **Lyricore vocal chain**: Lyricore's presets as a simple effect (preset, amount, morph, and tuning to the
   song's key), right in the effects panel.
 
-Lyricore's Key follows the song's key in Roomtone. Its settings are saved in the song.
+Lyricore's Key follows the song's key in Roomtune. Its settings are saved in the song.
 
 ![Lyricore's Main page](img/ly_main_marked.jpg)
 
@@ -471,9 +501,9 @@ See the Lyricore manual for every page and control in detail.
 
 Blenda plays up to four of your own instruments at once, your VST3s on Windows or AUv3s on iPad, and blends them
 into one sound: layered, split across the keyboard, or morphed between with the Blend pad. It's built into
-Roomtone; its own manual covers the stand-alone and VST3 versions.
+Roomtune; its own manual covers the stand-alone and VST3 versions.
 
-**In Roomtone:** choose **Add track › Instrument (Blenda: your VST3 / AUv3 instruments, blended)**. The track's
+**In Roomtune:** choose **Add track › Instrument (Blenda: your VST3 / AUv3 instruments, blended)**. The track's
 **Open Blenda** button reopens its screen. Right-click any instrument track and choose **Replace with Blenda** to
 turn it into a Blenda track and keep its notes.
 
@@ -482,7 +512,7 @@ turn it into a Blenda track and keep its notes.
 1. **Main volume**.
 2. **Patch**: the four slots and all their settings. Click for your patches, or use the arrows. **SAVE** keeps it,
    **NEW** starts again.
-3. **Tempo** (in Roomtone it follows the song).
+3. **Tempo** (in Roomtune it follows the song).
 4. **The four slots**. Click a slot to select it. Drop an instrument on it, or right-click it for more.
 5. **The selected slot's settings**: volume, pan, transpose, reverb and delay sends, its sequencer (**SEQ**) and
    effects (**FX**), and **OPEN PLUGIN** for the instrument's own screen.
@@ -504,13 +534,13 @@ stereo imaging, saturation, an exciter, a clipper and a true-peak limiter. It ha
 reference tracks, loudness targets for every platform, and release tools. Its own manual covers the VST3 and
 MPC versions.
 
-**In Roomtone:**
+**In Roomtune:**
 
 1. Open the **Mixer** and click **Master** on the master strip (or **FX** on the master).
 2. Click **+ Add effect › Mastering › Master Session (mastering suite)**. Keep it last on the master.
 3. Click **Open Master Session**.
 
-![Master Session in Roomtone's master effects](img/rt_master_fx.jpg)
+![Master Session in Roomtune's master effects](img/rt_master_fx.jpg)
 
 ![Master Session's Auto page](img/ms_auto_marked.jpg)
 
@@ -559,10 +589,10 @@ Ceiling is the true peak of your export. Leave it at 0 dB when mastering.
 AutoSampler turns your VST3 instruments and hardware synths into sampled instruments, preset by preset, with no
 clicking from you once it starts. It plays every note at each loudness you choose, records it, and saves a
 ready-to-play instrument: as SFZ with FLAC samples, MPC keygroup programs, Decent Sampler presets, Maschine
-sounds, and Roomtone instruments.
+sounds, and Roomtune instruments.
 
-**In Roomtone:** **Menu › AutoSampler (sample your VST3s and hardware synths, every preset)...** opens it. Tick
-**Also add each sound to Roomtone (My Instruments)** and each sound you make appears in Roomtone's instrument list
+**In Roomtune:** **Menu › AutoSampler (sample your VST3s and hardware synths, every preset)...** opens it. Tick
+**Also add each sound to Roomtune (My Instruments)** and each sound you make appears in Roomtune's instrument list
 under My Instruments, sorted by type.
 
 ![AutoSampler](img/as_window.jpg)
@@ -573,7 +603,7 @@ under My Instruments, sorted by type.
 3. **Notes**: the range, how far apart the samples are, the loudness layers, how long each note is held and
    rings, mono or stereo, auto-loop, and **Fill in every key**.
 4. **Presets**: which sounds to sample and how it changes between them.
-5. **Names and output**: the instrument name and its type in Roomtone.
+5. **Names and output**: the instrument name and its type in Roomtune.
 6. **The sounds** you added from the plug-in's window.
 7. **Save to** and the extra formats.
 8. **Start sampling**, **Stop**, **Test** and your saved settings.
@@ -585,7 +615,7 @@ under My Instruments, sorted by type.
 2. Click **Open its window**. Choose a sound in the plug-in, type a name for it and click **Add current sound**.
    Repeat for every sound you want.
 3. Set the **Notes** (the defaults suit most instruments) and the **Instrument name**.
-4. Tick the formats you want, and **Also add each sound to Roomtone** if you want it in Roomtone.
+4. Tick the formats you want, and **Also add each sound to Roomtune** if you want it in Roomtune.
 5. Click **Start sampling**. Leave it to run.
 
 Keep **Play in real time** ticked. Instruments that load their sounds from disk (Arturia, Kontakt and the like)
@@ -599,7 +629,7 @@ See the AutoSampler manual for every option, the four ways to choose sounds, and
 
 ## Audio to MIDI
 
-Right-click an audio clip and choose **Turn the melody into MIDI notes**. Roomtone listens to the melody
+Right-click an audio clip and choose **Turn the melody into MIDI notes**. Roomtune listens to the melody
 (singing, humming, whistling, a bass line or a lead, one note at a time) and writes it as notes on a new piano
 track right below, in time. Change the sound with the track's sound button, or fix notes in the piano roll.
 Chords and drums can't be turned into notes this way.
@@ -622,7 +652,7 @@ Click **Community** in the top bar, then sign in or create an account.
 
 ![Community](img/rt_community.jpg)
 
-- **Publish** the song that's open. Roomtone uploads a mixdown, with a description; tick **Let people remix it** to
+- **Publish** the song that's open. Roomtune uploads a mixdown, with a description; tick **Let people remix it** to
   share its tracks too.
 - **The feed**: everyone's songs, or only the people you follow. Like, comment and follow.
 - **Heat of the Day**: the most-played songs of the last 24 hours.
@@ -634,6 +664,18 @@ Click **Community** in the top bar, then sign in or create an account.
 
 **Back to the studio** returns to your song.
 
+## Using an MPC
+
+**Menu › MPC** works with an MPC (or any drum machine) connected by USB:
+
+- **Follow the MPC's clock**: Roomtune takes the MPC's tempo, and starts, stops and jumps when it does. On the MPC,
+  turn on sending MIDI clock to the USB port.
+- **Use the MPC as the sound card**: Roomtune plays out through the MPC, and the MPC's outputs come in as inputs:
+  set an audio track's input to them and turn on **MON** to hear them, or **R** to record them.
+- The MPC's pads play Roomtune's sounds and your VSTs: give a MIDI track on the MPC the computer (USB) port as its
+  output; it plays the selected or armed track.
+- **How to set up the MPC...** lists the steps.
+
 ## Audio settings
 
 **Menu › Audio settings...** At the top you'll see what's open right now, a **Test sound** button and an input meter.
@@ -644,12 +686,12 @@ Click **Community** in the top bar, then sign in or create an account.
 - **Input meter not moving?** Pick the input device and tick its channels. On Windows, also check **Settings ›
   Privacy & security › Microphone › Let desktop apps access your microphone**.
 
-On the iPad, plug in an audio interface (with a USB-C or Lightning adapter) and Roomtone uses it for recording and
+On the iPad, plug in an audio interface (with a USB-C or Lightning adapter) and Roomtune uses it for recording and
 playback. Allow microphone access the first time you record.
 
 # Help
 
-**Roomtone can't find its sounds or loops.** Run it from the extracted folder, not from inside the zip.
+**Roomtune can't find its sounds or loops.** Run it from the extracted folder, not from inside the zip.
 
 **No sound when I record.** Check the track's input (right-click the track), that the track is armed (R), and the
 input meter in Menu › Audio settings.
@@ -661,4 +703,4 @@ what you record, or turn on **Low-latency monitoring** in the OVR menu.
 
 **A sampled instrument from AutoSampler is silent.** Sample it again with **Play in real time** ticked.
 
-Roomtone is free. If you'd like to support it: buymeacoffee.com/gcda3rd
+Roomtune is free. If you'd like to support it: buymeacoffee.com/gcda3rd
