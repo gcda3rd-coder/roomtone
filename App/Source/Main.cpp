@@ -173,6 +173,17 @@ public:
     {
         const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
         if (settings().getValue ("shortcutsFor") == exe.getFullPathName()) return;
+        auto desk0 = juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile ("Roomtune Studio Suite.lnk");
+        if (desk0.existsAsFile())   // already has the icon: point it at this copy, no question
+        {
+            exe.createShortcut ("Roomtune Studio Suite", desk0);
+            auto st0 = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                           .getChildFile ("Microsoft/Windows/Start Menu/Programs/Roomtune Studio Suite.lnk");
+            if (st0.existsAsFile()) exe.createShortcut ("Roomtune Studio Suite", st0);
+            settings().setValue ("shortcutsFor", exe.getFullPathName());
+            settings().saveIfNeeded();
+            return;
+        }
         settings().setValue ("shortcutsFor", exe.getFullPathName());
         settings().saveIfNeeded();
         auto opts = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)

@@ -292,7 +292,6 @@ private:
     void audioSettings();
     void useMpcSoundCard();
     void mpcHelp();
-    void checkForMpc();
     void setUpForMpc();
     juce::uint32 lastMpcCheck = 0;
     bool mpcAsked = false;

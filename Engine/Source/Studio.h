@@ -345,6 +345,12 @@ public:
     // after it. The song keeps these.
     void setPunch (bool);
     bool punch() const;
+    // open-ended punch (default on): recording starts at the punch-in and keeps going until you stop, however long the
+    // take; then the range ends where you stopped. Either way, after a punch take the playhead goes back to the
+    // pre-roll, ready for the next take.
+    void setPunchOpenEnded (bool);
+    bool punchOpenEnded() const;
+    void finishPunchTake (double stoppedAt);   // what happens when a punch take stops (tick() calls it; tests)
     void setPreRoll (double bars);    // 0..4 (0.25 = a beat in 4/4)
     double preRoll() const;           // default 1
     void setPostRoll (double bars);

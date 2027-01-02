@@ -356,6 +356,31 @@ int main()
         }
 
         {
+            // open-ended punch: the take runs until you stop; then the range ends there and the playhead waits at the pre-roll
+            roomtone::Studio pu;
+            pu.newProject (dir.getChildFile ("punch.roomtone").getFullPathName().toStdString());
+            pu.setTempo (120);   // a bar = 2 s
+            pu.addAudioTrack ("Vox");
+            pu.setLoop (false, 8.0, 12.0);
+            pu.setPunch (true);
+            CHECK (pu.punchOpenEnded());
+            pu.record();
+            const double openEnd = pu.loopEnd();
+            pu.stop();
+            pu.finishPunchTake (21.5);   // the take went on past the old range, to 21.5 s
+            std::printf ("  open punch: range opened to %.0f s while recording, then %.1f-%.1f s; playhead at %.1f s\n",
+                         openEnd, pu.loopStart(), pu.loopEnd(), pu.position());
+            CHECK (openEnd > 1000 && std::abs (pu.loopStart() - 8.0) < 1e-6 && std::abs (pu.loopEnd() - 21.5) < 1e-6);
+            CHECK (std::abs (pu.position() - 6.0) < 1e-6);   // one bar of pre-roll before the punch-in
+            pu.setPunchOpenEnded (false);   // the fixed range, as before: it stays, the playhead still comes back
+            pu.record();
+            CHECK (std::abs (pu.loopEnd() - 21.5) < 1e-6);
+            pu.stop();
+            pu.finishPunchTake (30.0);
+            CHECK (std::abs (pu.loopEnd() - 21.5) < 1e-6 && std::abs (pu.position() - 6.0) < 1e-6);
+        }
+
+        {
             // swing per track: the off-beat 1/16 plays late, the notes themselves don't move
             auto onsetAfter = [&] (const juce::File& f, double from) {
                 juce::AudioFormatManager fm; fm.registerBasicFormats();

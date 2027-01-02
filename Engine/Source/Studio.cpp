@@ -90,6 +90,8 @@ struct Studio::Impl : private juce::ChangeListener
     double barSeconds() const;
     std::set<uint64_t> clipsBefore;
     bool wasRecording = false;
+    bool punchTake = false, openPunch = false;   // this take is a punch take (open-ended: its range was opened up)
+    double lastRecPos = 0;
     // the audio inputs can be swapped for new ones when the audio device changes: their meter hooks are let go
     // without touching the (maybe gone) inputs
     void dropInputMeters() { for (auto& [d, m] : inputMeters) (void) m.release(); inputMeters.clear(); inputReadings.clear(); }
@@ -2353,6 +2355,20 @@ void Studio::Impl::applyRecordMode()
 }
 
 bool Studio::punch() const { return impl->edit && impl->edit->recordingPunchInOut; }
+bool Studio::punchOpenEnded() const { return ! impl->edit || (bool) impl->edit->state.getProperty ("roomtonePunchOpen", true); }
+void Studio::setPunchOpenEnded (bool on) { if (impl->edit) impl->edit->state.setProperty ("roomtonePunchOpen", on, nullptr); }
+
+void Studio::finishPunchTake (double stoppedAt)
+{
+    if (! impl->edit || ! impl->punchTake) return;
+    auto& tr = impl->edit->getTransport();
+    const double a = loopStart();
+    if (impl->openPunch)   // the range now ends where you stopped (at least a beat long)
+        tr.setLoopRange ({ impl->tp (a), impl->tp (juce::jmax (a + beatsToSeconds (1), stoppedAt)) });
+    impl->punchTake = impl->openPunch = false;
+    if (! isPlaying()) setPosition (juce::jmax (0.0, a - preRoll() * impl->barSeconds()));   // ready for the next take
+}
+
 void Studio::setPunch (bool on)
 {
     if (! impl->edit) return;
@@ -2427,12 +2443,14 @@ void Studio::tick()
     if (! impl->edit) return;
     auto& tr = impl->edit->getTransport();
     const bool rec = tr.isRecording();
-    if (rec && punch() && position() > loopEnd() + postRoll() * impl->barSeconds())
+    if (rec) impl->lastRecPos = position();
+    if (rec && punch() && ! impl->openPunch && position() > loopEnd() + postRoll() * impl->barSeconds())
         tr.stop (false, false);
     if (impl->wasRecording && ! tr.isRecording())
     {
         impl->applyLowLatency (false);
         impl->tidyNewTakes();
+        finishPunchTake (impl->lastRecPos);
     }
     impl->wasRecording = tr.isRecording();
 }
@@ -2488,6 +2506,10 @@ void Studio::record()
         for (auto* c : t->getClips()) impl->clipsBefore.insert (c->itemID.getRawID());
     if (punch() && ! isPlaying())   // start a little before the punch range: the pre-roll
         setPosition (juce::jmax (0.0, loopStart() - preRoll() * impl->barSeconds()));
+    impl->punchTake = punch();
+    impl->openPunch = punch() && punchOpenEnded();
+    if (impl->openPunch)   // nothing cuts the take off: the punch-out goes far away until you stop
+        impl->edit->getTransport().setLoopRange ({ impl->tp (loopStart()), impl->tp (loopStart() + 6 * 3600.0) });
     impl->applyLowLatency (true);
     impl->wasRecording = true;
     if (! impl->liveMidi) impl->liveMidi = std::make_unique<Impl::LiveMidi> (*impl);

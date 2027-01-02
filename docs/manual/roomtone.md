@@ -217,7 +217,8 @@ Click **OVR** in the top bar:
 |---|---|
 | Overdub | Records on top of what's there: both play |
 | Replace | Records over what's there |
-| Punch in / out | Records only inside the loop range on the ruler |
+| Punch in / out | Records from the start of the loop range on the ruler |
+| Punch: keep recording until I stop | On by default. The take keeps going past the range until you press Stop; the range then ends where you stopped and the playhead goes back to the pre-roll, ready for the next take. Off: recording stops at the end of the range |
 | Pre-roll | Plays a little before the punch-in, so you can come in on time |
 | Post-roll | Keeps playing after the punch-out |
 | Auto crossfades | No clicks where takes meet |
@@ -674,13 +675,14 @@ Click **Community** in the top bar, then sign in or create an account.
 
 **Back to the studio** returns to your song.
 
-## Using an MPC
+## Using an MPC or other gear
 
-**Menu › MPC** works with an MPC (or any drum machine) connected by USB:
+**Menu › MIDI & external gear** has the MIDI and audio ins and outs for an MPC, a drum machine or a keyboard
+connected by USB. Nothing is set up by itself: turn on what you want.
 
-- **Follow the MPC's clock**: Roomtune takes the MPC's tempo, and starts, stops and jumps when it does. On the MPC,
+- **Follow external MIDI clock**: Roomtune takes the MPC's tempo, and starts, stops and jumps when it does. On the MPC,
   turn on sending MIDI clock to the USB port.
-- **Use the MPC as the sound card**: Roomtune plays out through the MPC, and the MPC's outputs come in as inputs:
+- **Use the device as the sound card**: Roomtune plays out through the MPC, and the MPC's outputs come in as inputs:
   set an audio track's input to them and turn on **MON** to hear them, or **R** to record them.
 - The MPC's pads play Roomtune's sounds and your VSTs: give a MIDI track on the MPC the computer (USB) port as its
   output; it plays the selected or armed track.
@@ -688,11 +690,9 @@ Click **Community** in the top bar, then sign in or create an account.
   instrument tracks channels 1, 2, 3...; set each MPC MIDI track to the same channel. Change a track's channel by
   right-clicking its header > **MIDI channel** (it works for any MIDI keyboard or controller too). A track with a
   channel records from that channel when armed; channels no track has keep playing the selected track.
-- **New MPC channels get their own track**: when an MPC MIDI channel that no track has starts playing, Roomtune
-  adds an instrument track for it ("MPC ch 5") and routes that channel there. Pick its sound or VST and play on.
-- When Roomtune recognises an MPC plugged in by USB, it asks once whether to set itself up for it (all of the above);
-  **Set Roomtune up for my MPC** does the same any time.
-- **How to set up the MPC...** lists the steps.
+- **New MIDI channels get their own track**: when a MIDI channel that no track has starts playing, Roomtune
+  adds an instrument track for it and routes that channel there. Pick its sound or VST and play on.
+- **How to connect an MPC or other gear...** lists the steps.
 
 ### An MPC template for Roomtune
 
