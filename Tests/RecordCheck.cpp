@@ -127,6 +127,7 @@ int main()
         st.setOverdub (false);
         st.setLoop (false, 2.0, 4.0);
         st.setPunch (true);
+        st.setPunchOpenEnded (false);   // the fixed range: recording stops at the punch-out
         st.setPosition (3.0);
         st.record();
         pump (st, 300);
@@ -141,6 +142,25 @@ int main()
         for (auto& r : pr) std::printf (" [%.2f..%.2f fade in %.3f out %.3f]", r.start, r.start + r.length, r.fadeIn, r.fadeOut);
         std::printf ("\n");
         CHECK (inRange);
+
+        // 4. open-ended punch: keeps recording past the range until Stop, then the range ends there and the
+        //    playhead waits at the pre-roll for the next take
+        st.setPunchOpenEnded (true);
+        st.setLoop (false, 2.0, 4.0);
+        st.setPosition (3.0);
+        st.record();
+        pump (st, 7000);   // pre-roll 0..2 s, then 5 s of take: well past the old 4 s punch-out
+        const bool still = st.isRecording();
+        st.stop();
+        pump (st, 1200);
+        std::printf ("open punch: still recording at 7 s: %d; range now %.2f..%.2f s, playhead %.2f s\n",
+                     (int) still, st.loopStart(), st.loopEnd(), st.position());
+        CHECK (still);
+        CHECK (std::abs (st.loopStart() - 2.0) < 1e-6 && st.loopEnd() > 5.0 && st.loopEnd() < 8.0);
+        CHECK (std::abs (st.position() - 0.0) < 0.05);
+        bool longTake = false;
+        for (auto& r : st.regions (t)) if (std::abs (r.start - 2.0) < 0.05 && r.length > 3.0) longTake = true;
+        CHECK (longTake);
         st.setPunch (false);
 
         CHECK (st.save());
