@@ -1,0 +1,26 @@
+{
+  "name": "My Synth",
+  "midi_out": "loopMIDI",
+  "midi_channel": 1,
+  "audio_in": null,
+  "samplerate": 48000,
+  "channels": 2,
+
+  "notes": { "low": "C2", "high": "C7", "step": 3 },
+  "velocities": [64, 120],
+  "hold": 2.0,
+  "release": 1.5,
+  "gap": 0.15,
+
+  "presets": [
+    { "name": "Warm Pad" },
+    { "name": "Bright Keys" },
+    { "name": "Deep Bass" }
+  ],
+
+  "next_preset": { "type": "key", "key": "right", "focus": { "x": 900, "y": 400 }, "wait": 1.5 },
+
+  "ready_pixel": { "x": 1200, "y": 140, "changes": true, "tolerance": 30, "timeout": 15, "settle": 0.5 },
+
+  "output": "~/Documents/AutoSampler"
+}
